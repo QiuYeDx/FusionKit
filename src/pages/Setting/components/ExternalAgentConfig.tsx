@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import { ArrowRight, BellRing, Bot, Boxes, Check, Copy, Eye, EyeOff, ExternalLink, FilePen, FolderOpen, KeySquare, Network, Plug, RotateCcw, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Zap, type LucideIcon } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { ClipPathTabs } from "@/components/qiuye-ui/clip-path-tabs";

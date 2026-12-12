@@ -74,7 +74,7 @@ import {
   ExternalLink,
   PlugZap,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------

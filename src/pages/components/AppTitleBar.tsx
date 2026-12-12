@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import ExternalAgentIndicator from "./ExternalAgentIndicator";
+import NotificationCenter from "./notification-center/NotificationCenter";
 
 const isMac = navigator.userAgent.includes("Mac");
 const isWindows = navigator.userAgent.includes("Windows");
@@ -33,10 +33,10 @@ function AppTitleBar() {
       {isMac && (
         <div className="absolute left-1.5 top-1/2 -translate-y-1/2 h-7 w-[72px] rounded-full bg-background/60 backdrop-blur-md border border-border/40 pointer-events-none" />
       )}
-      {/* Top right, away from the centred name and its Windows hover buttons; it grows downwards into a panel.
+      {/* Top right, away from the centred name and its Windows hover buttons; the notification center grows downwards into a panel.
           The 28px capsule is centred in the 40px bar (6px above and below), so the right inset is 6px too. */}
       <div className="absolute right-1.5 top-1.5">
-        <ExternalAgentIndicator />
+        <NotificationCenter />
       </div>
       <div
         className={`h-7 px-4 flex items-center justify-center rounded-full text-xs font-mono bg-background/60 backdrop-blur-md border border-border/40 select-none ${

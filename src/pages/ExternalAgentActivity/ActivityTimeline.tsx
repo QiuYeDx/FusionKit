@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { AudioLines, BookOpenText, ChevronRight, Eye, FileInput, FileOutput, Files, FolderOpen, Languages, Loader2, PencilLine, Scissors, Undo2, type LucideIcon } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import { Button } from "@/components/ui/button";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";

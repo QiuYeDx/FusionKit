@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import type { DeleteRecordsRequest, KnowledgeEntity, KnowledgeErrorCode, KnowledgeResult, LibrarySnapshot, SaveItem } from "@/translation-knowledge/ipc-contract";
 import type { Diagnostic } from "@/translation-knowledge/validation";
 import { announceKnowledgeChange, KNOWLEDGE_CHANGED_EVENT, newerSnapshot } from "@/translation-knowledge/library-events";

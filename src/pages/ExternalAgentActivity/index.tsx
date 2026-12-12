@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
 import { Bot, PlugZap, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import ToolPageHeader from "@/pages/Tools/_shared/ToolPageHeader";
 import { ToolDetailLayout } from "@/pages/Tools/_shared/ui/ToolDetailLayout";
 import { ToolPanel } from "@/pages/Tools/_shared/ui/ToolPanel";

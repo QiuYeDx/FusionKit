@@ -112,7 +112,9 @@ describe('external agent activity', () => {
       clients.push(agent);
       expect((await call(agent, 'get_fusionkit_status')).error).toBeNull();
       await uiExpect(indicator).toBeVisible();
-      await uiExpect(indicator).toContainText('claude-code');
+      // The capsule is an icon with a state dot; the connection is named in its tooltip and, on opening, in the panel.
+      await uiExpect(indicator).toHaveAttribute('title', /1 个外部 Agent 已连接/);
+      await uiExpect(indicator.getByTestId('agent-glyph')).toHaveAttribute('data-live', 'true');
 
       // Import and a track, each allowed for the rest of the connection.
       const importing = call(agent, 'import_studio_subtitles', { paths: [subtitles] });
@@ -171,6 +173,20 @@ describe('external agent activity', () => {
       await uiExpect(panel).toContainText('当前权限：修改前询问');
       await uiExpect(page.getByTestId('titlebar-external-agent-root')).toHaveAttribute('data-open', 'true');
       await shot(page, 'titlebar-panel-zh-light-1280');
+      // The title bar under the panel is a drag region and the OS gives it the mouse, so a click on the tabs would do nothing for a real user.
+      // Playwright clicks bypass that region, so check the cause: the shell is a no-drag region and, once grown, covers the whole panel.
+      await uiExpect.poll(() => page.evaluate(() => {
+        const shell = document.querySelector('[data-testid="titlebar-external-shell"]')!.getBoundingClientRect();
+        const inner = document.querySelector('[data-testid="titlebar-external-panel"]')!.getBoundingClientRect();
+        const region = getComputedStyle(document.querySelector('[data-testid="titlebar-external-shell"]')!).getPropertyValue('-webkit-app-region');
+        return { region, covers: inner.left >= shell.left - 1 && inner.right <= shell.right + 1 && inner.top >= shell.top - 1 && inner.bottom <= shell.bottom + 1 };
+      })).toEqual({ region: 'no-drag', covers: true });
+      // The tabs run in the capsule's order (agents, then the bell), and each switches the view.
+      await uiExpect(page.getByRole('tab')).toHaveText([/外部 Agent/, /通知/]);
+      await page.getByTestId('notification-center-tab-notifications').click();
+      await uiExpect(page.getByTestId('titlebar-external-agent-root')).toHaveAttribute('data-tab', 'notifications');
+      await page.getByTestId('notification-center-tab-agent').click();
+      await uiExpect(page.getByTestId('titlebar-external-agent-root')).toHaveAttribute('data-tab', 'agent');
       await page.keyboard.press('Escape');
       await uiExpect(indicator).toBeVisible();
       await uiExpect(page.getByTestId('titlebar-external-agent-root')).not.toHaveAttribute('data-open', 'true');

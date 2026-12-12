@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import { BookOpen, CircleHelp, ClipboardPaste, Download, Ellipsis, FolderPlus, LoaderCircle, Search, Subtitles, Upload, X } from "lucide-react";
 import { useAgentPageContext } from "@/agent/page-context";
 import { ClipPathTabs } from "@/components/qiuye-ui/clip-path-tabs";

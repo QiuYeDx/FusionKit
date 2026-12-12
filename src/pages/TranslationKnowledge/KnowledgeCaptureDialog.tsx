@@ -3,7 +3,7 @@ import { AnimatePresence } from 'motion/react';
 import { DialogTransition } from '@/components/qiuye-ui/dialog-motion';
 import { useTranslation } from 'react-i18next';
 import { BookOpen, LoaderCircle } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';

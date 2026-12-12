@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { smoothCorners } from "@qiuyedx/smooth-corners";
 import { Loader2, MoreHorizontal, Pencil, Pin, PinOff, Trash2, Upload } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import useAgentStore from "@/store/agent/useAgentStore";
 import { groupSessions, type SessionGroupKey } from "@/agent/session-list";
 import { deleteSession, exportSessionById, openSession, renameSession, setSessionPinned, useSessionPersistenceStore } from "@/agent/session-persistence";

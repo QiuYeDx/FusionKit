@@ -293,6 +293,25 @@
     "left_notice": "貼り付けたキーは保持しています。ネットワーク設定を直したら「ガイドに戻る」で続けられます。「AI モデル」設定から開き直すこともできます。",
     "resume": "ガイドに戻る"
   },
+  "notification_center": {
+    "title": "通知センター",
+    "tab_notifications": "通知",
+    "tab_agent": "外部 Agent",
+    "close": "閉じる",
+    "unread": "未読 {{count}} 件",
+    "unread_one": "未読 {{count}} 件",
+    "empty_title": "通知はありません",
+    "empty_hint": "操作の結果やお知らせがここにまとまります。",
+    "mark_all_read": "すべて既読にする",
+    "clear": "すべて消去",
+    "dismiss": "この通知を削除",
+    "just_now": "たった今",
+    "agent_state_off": "オフ",
+    "agent_empty_title": "接続中の外部 Agent はありません",
+    "agent_empty_hint": "Claude Code や Cursor などが MCP で接続すると、その操作がここに記録されます。",
+    "agent_off_title": "外部 Agent の接続はオフです",
+    "agent_off_hint": "設定でオンにすると、ほかの Agent が FusionKit に接続して使えるようになります。"
+  },
   "system_setup": {
     "vc_runtime": {
       "title": "Microsoft ランタイムが必要です",

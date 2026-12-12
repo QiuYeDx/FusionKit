@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 import i18n from "@/i18n";
 import { ranUnasked, type ActivityRecord } from "./activity";
 import { activitySentence } from "./activity-text";
@@ -87,6 +87,7 @@ function notify(record: ActivityRecord, options: { now?: number; open?: (session
   toast(message, {
     id: `external-activity-${record.sessionId}`,
     duration: 6000,
+    source: "external-agent",
     ...(options.open ? { action: { label: t("setting:external_agent.activity.notice.view"), onClick: () => options.open?.(record.sessionId) } } : {}),
   });
 }

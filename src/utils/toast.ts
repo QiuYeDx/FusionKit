@@ -1,7 +1,11 @@
-import { toast } from "sonner";
+import type { ReactNode } from "react";
+import { toast as sonner, type ExternalToast } from "sonner";
+import { useNoticeCenterStore, type NoticeAction, type NoticeKind, type NoticeSource } from "@/store/useNoticeCenterStore";
 
 const DEDUP_WINDOW_MS = 1500;
 const recentToasts = new Map<string, number>();
+/** Sonner's own default, which an action in the notification center follows. */
+const DEFAULT_DURATION_MS = 4000;
 
 function isDuplicate(key: string): boolean {
   const now = Date.now();
@@ -16,27 +20,96 @@ function isDuplicate(key: string): boolean {
   return false;
 }
 
+export type ToastOptions = ExternalToast & {
+  /** false keeps a passing hint (such as "press Esc again") out of the notification center. */
+  inbox?: boolean;
+  /** Who the notice is from; the notification center shows a matching icon. */
+  source?: NoticeSource;
+};
+
+type ToastMessage = Parameters<typeof sonner>[0];
+
+/** Sonner ids restart every launch, so the center gets its own keys; a toast's explicit id stays its key. */
+const launch = Date.now().toString(36);
+const keyBySonnerId = new Map<string, string>();
+
+function plainText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function noticeAction(value: unknown): NoticeAction | undefined {
+  if (!value || typeof value !== "object" || !("onClick" in value) || !("label" in value)) return undefined;
+  const { label, onClick } = value as { label: ReactNode; onClick: (event: never) => unknown };
+  const text = plainText(label);
+  if (!text || typeof onClick !== "function") return undefined;
+  return { label: text, onClick: () => { void onClick(undefined as never); } };
+}
+
+function emit(kind: NoticeKind, message: ToastMessage, options: ToastOptions = {}): string | number {
+  const { inbox = true, source = "app", ...toastOptions } = options;
+  const id = kind === "default" ? sonner(message, toastOptions) : sonner[kind](message, toastOptions);
+
+  const title = plainText(message);
+  if (inbox && title) {
+    const key = toastOptions.id !== undefined ? `id:${toastOptions.id}` : `auto:${launch}:${id}`;
+    keyBySonnerId.set(String(id), key);
+    if (keyBySonnerId.size > 200) keyBySonnerId.delete(keyBySonnerId.keys().next().value as string);
+    useNoticeCenterStore.getState().push({
+      key, kind, title, source,
+      description: plainText(toastOptions.description),
+      action: noticeAction(toastOptions.action),
+      actionMs: toastOptions.duration ?? DEFAULT_DURATION_MS,
+    });
+  }
+  return id;
+}
+
+/**
+ * Sonner's `toast`, plus a copy of every notice in the notification center. Use this instead of importing
+ * from "sonner". Loading toasts are progress, not news, and stay out of the center.
+ */
+export const toast = Object.assign(
+  (message: ToastMessage, options?: ToastOptions) => emit("default", message, options),
+  {
+    message: (message: ToastMessage, options?: ToastOptions) => emit("default", message, options),
+    success: (message: ToastMessage, options?: ToastOptions) => emit("success", message, options),
+    error: (message: ToastMessage, options?: ToastOptions) => emit("error", message, options),
+    warning: (message: ToastMessage, options?: ToastOptions) => emit("warning", message, options),
+    info: (message: ToastMessage, options?: ToastOptions) => emit("info", message, options),
+    loading: (message: ToastMessage, options?: ExternalToast) => sonner.loading(message, options),
+    /** Closing a toast from code means what it said is handled, so its entry in the center counts as read. */
+    dismiss: (id?: string | number) => {
+      if (id !== undefined) {
+        const key = keyBySonnerId.get(String(id)) ?? `id:${id}`;
+        useNoticeCenterStore.getState().markRead(key);
+      }
+      return sonner.dismiss(id);
+    },
+  },
+);
+
 export const showToast = (
   message: string,
   type: "default" | "success" | "error" | "warning" | "loading" = "default",
+  options?: ToastOptions,
 ) => {
   if (isDuplicate(`${type}:${message}`)) return;
 
   switch (type) {
     case "success":
-      toast.success(message);
+      toast.success(message, options);
       break;
     case "error":
-      toast.error(message);
+      toast.error(message, options);
       break;
     case "warning":
-      toast.warning(message);
+      toast.warning(message, options);
       break;
     case "loading":
-      toast.loading(message);
+      toast.loading(message, options);
       break;
     default:
-      toast(message);
+      toast(message, options);
       break;
   }
 };

@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { ThemeTransitionToggle } from "@/components/qiuye-ui/theme-transition-toggle";
 import { cn } from "@/lib/utils";
 import { ESCAPE_CONFIRM_MS, useToolPageEscape } from "@/pages/Tools/_shared/useToolPageEscape";
-import { toast } from "sonner";
+import { toast } from "@/utils/toast";
 
 /** Heavy editing pages: Escape goes back only when pressed twice. */
 const CONFIRM_ESCAPE = new Set(["/tools/subtitle/studio"]);
@@ -40,7 +40,7 @@ const BottomNavigation: React.FC = () => {
     }
     navigate("/tools");
   }, [navigate, location.pathname]);
-  const armEscape = useCallback(() => toast(t("menu.escape_again"), { id: "tool-escape", duration: ESCAPE_CONFIRM_MS }), [t]);
+  const armEscape = useCallback(() => toast(t("menu.escape_again"), { id: "tool-escape", duration: ESCAPE_CONFIRM_MS, inbox: false }), [t]);
   useToolPageEscape(location.pathname, backToTools, { confirm: confirmEscape, onArm: armEscape });
 
   const currentToolName = useMemo(() => {

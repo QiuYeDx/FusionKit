@@ -293,6 +293,25 @@
     "left_notice": "刚才粘贴的密钥已保留。改好网络设置后，点“回到新手引导”继续；也可以在设置的“AI 模型”页重新打开。",
     "resume": "回到新手引导"
   },
+  "notification_center": {
+    "title": "通知中心",
+    "tab_notifications": "通知",
+    "tab_agent": "外部 Agent",
+    "close": "收起",
+    "unread": "{{count}} 条未读",
+    "unread_one": "{{count}} 条未读",
+    "empty_title": "暂无通知",
+    "empty_hint": "操作结果和提醒会收在这里。",
+    "mark_all_read": "全部已读",
+    "clear": "清空",
+    "dismiss": "移除这条通知",
+    "just_now": "刚刚",
+    "agent_state_off": "未开启",
+    "agent_empty_title": "没有外部 Agent 连接",
+    "agent_empty_hint": "Claude Code、Cursor 等通过 MCP 接入后，它们的操作会记录在这里。",
+    "agent_off_title": "外部 Agent 接入已关闭",
+    "agent_off_hint": "在设置中开启后，其他 Agent 就能连接并使用 FusionKit。"
+  },
   "system_setup": {
     "vc_runtime": {
       "title": "需要安装微软运行库",

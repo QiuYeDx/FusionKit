@@ -293,6 +293,25 @@
     "left_notice": "剛才貼上的金鑰已保留。改好網路設定後，點「回到新手引導」繼續；也可以在設定的「AI 模型」頁重新開啟。",
     "resume": "回到新手引導"
   },
+  "notification_center": {
+    "title": "通知中心",
+    "tab_notifications": "通知",
+    "tab_agent": "外部 Agent",
+    "close": "收起",
+    "unread": "{{count}} 則未讀",
+    "unread_one": "{{count}} 則未讀",
+    "empty_title": "暫無通知",
+    "empty_hint": "操作結果和提醒會收在這裡。",
+    "mark_all_read": "全部已讀",
+    "clear": "清空",
+    "dismiss": "移除這則通知",
+    "just_now": "剛剛",
+    "agent_state_off": "未開啟",
+    "agent_empty_title": "沒有外部 Agent 連線",
+    "agent_empty_hint": "Claude Code、Cursor 等透過 MCP 接入後，它們的操作會記錄在這裡。",
+    "agent_off_title": "外部 Agent 接入已關閉",
+    "agent_off_hint": "在設定中開啟後，其他 Agent 就能連線並使用 FusionKit。"
+  },
   "system_setup": {
     "vc_runtime": {
       "title": "需要安裝微軟執行庫",
