@@ -22,7 +22,7 @@ Renderer layers (dialogs, menus, popovers), tool page file drops, page-level Esc
 
 ## Root cause
 
-`ExternalAgentIndicator` kept its closed panel as `role="dialog"` with `aria-hidden`. Opacity 0 still has client
+The title bar capsule (then `ExternalAgentIndicator`, now `notification-center/NotificationCenter.tsx`) kept its closed panel as `role="dialog"` with `aria-hidden`. Opacity 0 still has client
 rects, so `ToolFileDropScope.hasOpenDialog()` always answered yes and set `dropEffect = "none"`;
 `isLocalEscape`, `hasOpenLayer` and the knowledge tour read the same phantom dialog.
 
@@ -59,7 +59,7 @@ that Escape leaves the tool page. It runs in every `pnpm test`, without an env f
 
 ## Related files
 
-- `src/lib/layers.ts`, `src/pages/components/ExternalAgentIndicator.tsx`, `src/pages/AgentDock/index.tsx`
+- `src/lib/layers.ts`, `src/pages/components/notification-center/NotificationCenter.tsx`, `src/pages/AgentDock/index.tsx`
 - `src/pages/Tools/_shared/ui/ToolFileDropScope.tsx`, `src/pages/Tools/_shared/useToolPageEscape.ts`
 - `src/pages/Tools/Text/LongTextTranslator/hooks/usePageShortcuts.ts`, `src/pages/TranslationKnowledge/KnowledgeTour.tsx`
 - `test/tool-file-drop-panels.electron.test.ts`, `test/tool-file-drop.electron.test.ts`
