@@ -3,15 +3,17 @@ import { useTranslation } from "react-i18next";
 import { MonitorX } from "lucide-react";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import type { RecorderSnapshot, RecordingItem } from "@/audio-recorder/contract";
-import { getRecorderController, recorderErrorCodeOf, useRecorderState } from "@/services/audio-recorder/controller";
+import { getRecorderController, recorderErrorCodeOf, useRecorderState, type RecorderController } from "@/services/audio-recorder/controller";
+import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
 import { showToast } from "@/utils/toast";
 import ToolPageHeader from "../../_shared/ToolPageHeader";
 import { TOOL_META, isAudioRecorderSupported } from "../../_shared/toolMeta";
 import { ToolDetailLayout } from "../../_shared/ui/ToolDetailLayout";
-import { ERROR_LABELS } from "./labels";
+import { ERROR_LABELS, shortcutNotices } from "./labels";
 import { RecordPanel } from "./RecordPanel";
 import { RecorderSettings } from "./RecorderSettings";
 import { RecordingsList } from "./RecordingsList";
+import { ShortcutsPanel } from "./ShortcutsPanel";
 
 /**
  * 录音 (audio recorder): records what the computer plays, not the microphone, in the main process
@@ -56,6 +58,22 @@ function useBackgroundNotice(running: boolean) {
   }, []);
 }
 
+/**
+ * A recording started by a global shortcut is made by the main process, which has no access to the
+ * page's settings: it is told them whenever they change (and what to say, in this language).
+ */
+function useShortcutPreferences(controller: RecorderController) {
+  const { t } = useTranslation("recorder");
+  const { format, bitrateKbps, excludeOwnAudio, preventSleep } = useAudioRecorderPreferences();
+  const namePrefix = t("file_prefix");
+  useEffect(() => {
+    controller.syncPreferences({
+      start: { format, bitrateKbps, excludeOwnAudio, preventSleep, namePrefix },
+      notices: shortcutNotices(t),
+    }).catch(() => undefined);
+  }, [controller, format, bitrateKbps, excludeOwnAudio, preventSleep, namePrefix, t]);
+}
+
 function RecorderWorkbench({ header }: { header: ReactNode }) {
   const { t, i18n } = useTranslation("recorder");
   const controller = getRecorderController();
@@ -63,14 +81,20 @@ function RecorderWorkbench({ header }: { header: ReactNode }) {
   const snapshot = state.snapshot;
   const phase = snapshot?.phase ?? "idle";
   useRecordingOutcomes(snapshot);
+  useShortcutPreferences(controller);
   useBackgroundNotice(phase === "recording" || phase === "paused");
   const loadError = state.phase === "failed" && state.error ? t(ERROR_LABELS[state.error]) : null;
 
   return <div data-testid="audio-recorder" data-platform="supported" data-load={state.phase}>
     <ToolDetailLayout
       header={header}
-      aside={<RecorderSettings snapshot={snapshot} phase={phase} controller={controller} />}
-      asideClassName="order-2 lg:order-1"
+      aside={(
+        <div className="flex flex-col gap-4">
+          <RecorderSettings snapshot={snapshot} phase={phase} controller={controller} />
+          <ShortcutsPanel snapshot={snapshot} controller={controller} />
+        </div>
+      )}
+      asideClassName="order-2 lg:static lg:order-1"
       mainClassName="order-1 lg:order-2"
     >
       {loadError ? (

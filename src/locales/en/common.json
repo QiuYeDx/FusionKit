@@ -20,7 +20,7 @@
     },
     "media": {
       "converter": "Media Converter",
-      "recorder": "Audio Recorder"
+      "recorder": "System Audio Recorder"
     },
     "help": "Help"
   },

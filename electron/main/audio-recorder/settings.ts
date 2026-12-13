@@ -1,5 +1,10 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { z } from 'zod';
+import {
+  DEFAULT_BITRATE_KBPS, DEFAULT_RECORDING_FORMAT, DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, acceleratorSchema, preferencesRequestSchema,
+  type PreferencesRequest, type ShortcutAction,
+} from '../../../src/audio-recorder/contract';
 
 /**
  * The one thing the main process remembers for the recorder: the folder recordings go to. The
@@ -47,3 +52,70 @@ export class OutputDirectorySetting {
     await rename(temporary, this.#file);
   }
 }
+
+/** A small JSON file that holds one validated value; a missing or damaged file means the initial value. */
+export class JsonSetting<T> {
+  readonly #file: string;
+  readonly #schema: z.ZodType<T>;
+  readonly #initial: T;
+  #value: T;
+
+  constructor(options: { file: string; schema: z.ZodType<T>; initial: T }) {
+    this.#file = options.file;
+    this.#schema = options.schema;
+    this.#initial = options.initial;
+    this.#value = options.initial;
+  }
+
+  async load(): Promise<void> {
+    try {
+      const parsed = this.#schema.safeParse(JSON.parse(await readFile(this.#file, 'utf8')));
+      this.#value = parsed.success ? parsed.data : this.#initial;
+    } catch {
+      this.#value = this.#initial;
+    }
+  }
+
+  get(): T { return this.#value; }
+
+  async set(value: T): Promise<void> {
+    const parsed = this.#schema.parse(value);
+    await mkdir(path.dirname(this.#file), { recursive: true });
+    const temporary = `${this.#file}.tmp`;
+    await writeFile(temporary, JSON.stringify(parsed), 'utf8');
+    await rename(temporary, this.#file);
+    this.#value = parsed;
+  }
+}
+
+/** The global shortcuts the user chose: whether they are on, and the key of each action (null: none). */
+export const shortcutSettingsSchema = z.object({
+  enabled: z.boolean(),
+  bindings: z.object({
+    start: acceleratorSchema.nullable(),
+    pause: acceleratorSchema.nullable(),
+    stop: acceleratorSchema.nullable(),
+    discard: acceleratorSchema.nullable(),
+  }).strict(),
+}).strict();
+export type ShortcutSettings = z.infer<typeof shortcutSettingsSchema>;
+
+export const defaultShortcutSettings = (): ShortcutSettings => ({
+  enabled: true,
+  bindings: Object.fromEntries(SHORTCUT_ACTIONS.map(action => [action, DEFAULT_SHORTCUTS[action]])) as Record<ShortcutAction, string>,
+});
+
+export const createShortcutSettings = (file: string) =>
+  new JsonSetting<ShortcutSettings>({ file, schema: shortcutSettingsSchema, initial: defaultShortcutSettings() });
+
+/** What a recording started from a shortcut uses until the page says otherwise (it sends its own on every change). */
+export const defaultPreferences = (): PreferencesRequest => ({
+  start: { format: DEFAULT_RECORDING_FORMAT, bitrateKbps: DEFAULT_BITRATE_KBPS, excludeOwnAudio: true, preventSleep: true, namePrefix: 'System recording' },
+  notices: {
+    started: 'Recording started', paused: 'Recording paused', resumed: 'Recording resumed', stopped: 'Recording stopped, saving…',
+    discardArm: 'Press again to discard the recording', discarded: 'Recording discarded', failed: 'Could not start recording',
+  },
+});
+
+export const createPreferenceSettings = (file: string) =>
+  new JsonSetting<PreferencesRequest>({ file, schema: preferencesRequestSchema as unknown as z.ZodType<PreferencesRequest>, initial: defaultPreferences() });

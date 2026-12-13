@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { LevelEvent, RecorderSnapshot, StartRequest } from '../../src/audio-recorder/contract';
+import { RECORDER_LIMITS, type LevelEvent, type RecorderSnapshot, type ShortcutsState, type StartRequest } from '../../src/audio-recorder/contract';
 import { FinalizeError, RecordingFinalizer, type FfmpegRunner } from '../../electron/main/audio-recorder/finalize';
 import type { PcmBlock } from '../../electron/main/audio-recorder/pcm';
 import { RecorderError, RecorderService, recordingBaseName } from '../../electron/main/audio-recorder/service';
@@ -51,10 +51,19 @@ let counter: number;
 let store: SessionStore;
 let free: number | null;
 
+const SHORTCUTS: ShortcutsState = {
+  enabled: true,
+  bindings: {
+    start: { accelerator: 'Ctrl+Alt+R', status: 'active' }, pause: { accelerator: 'Ctrl+Alt+P', status: 'active' },
+    stop: { accelerator: 'Ctrl+Alt+S', status: 'active' }, discard: { accelerator: 'Ctrl+Alt+D', status: 'unavailable' },
+  },
+};
+
 function createService(finalizer = new RecordingFinalizer({ run: (tool, args, limits) => ffmpeg.run(tool, args, limits) }), heartbeatMs?: number) {
   return new RecorderService({
     heartbeatMs,
     source, store, finalizer, outputDirectory: () => ({ path: output, isDefault: false }),
+    shortcuts: () => SHORTCUTS,
     power: { start: () => 7, stop: () => undefined },
     now: () => clock, epoch: () => new Date(2026, 11, 12, 16, 45, 12).getTime(),
     freeDiskBytes: async () => free, newId: () => `rec-${++counter}`, sleep: async () => undefined,
@@ -419,5 +428,55 @@ describe('names', () => {
     expect(recordingBaseName('录音', at)).toBe('录音 2026-12-12 16.45.12');
     expect(recordingBaseName('a/b:c*', at)).toBe('a b c 2026-12-12 16.45.12');
     expect(recordingBaseName('  ...  ', at)).toBe('Recording 2026-12-12 16.45.12');
+  });
+});
+
+describe('the list of recordings', () => {
+  const record = async (service: RecorderService, options: Partial<StartRequest> = {}) => {
+    await service.start(request(options));
+    feed(1);
+    await service.stop();
+  };
+
+  it('puts the shortcuts into the snapshot', () => {
+    expect(createService().snapshot().shortcuts).toEqual(SHORTCUTS);
+  });
+
+  it('clears the finished records, keeps their files and the recordings that are not finished', async () => {
+    const service = createService();
+    await record(service);
+    await settle(service, s => s.recordings[0]?.status === 'done');
+    ffmpeg = { run: async () => ({ status: 'closed', exitCode: 1, timedOut: false, aborted: false, outputExceeded: false }) as never };
+    await record(service, { format: 'flac' });
+    const before = await settle(service, s => s.recordings.length === 2 && s.recordings.some(item => item.status === 'failed'));
+    const finishedItem = before.recordings.find(item => item.status === 'done')!;
+    const failedItem = before.recordings.find(item => item.status === 'failed')!;
+
+    expect(await service.clearFinished()).toBe(1);
+    const after = service.snapshot();
+    expect(after.recordings.map(item => item.id)).toEqual([failedItem.id]);
+    expect(await readdir(output)).toEqual([finishedItem.fileName]);
+    await stat(store.audioPath(failedItem.id));
+    await expect(stat(store.directory(finishedItem.id))).rejects.toThrow();
+    expect(await service.clearFinished()).toBe(0);
+  });
+
+  it('keeps the records after a restart and the newest ones only', async () => {
+    const service = createService();
+    for (let i = 0; i < RECORDER_LIMITS.historyItems + 2; i++) {
+      clock += 1;
+      await record(service);
+      // All records share one time here, so the list cannot tell the new one from the old: wait for its file.
+      for (let wait = 0; wait < 200 && (await readdir(output).catch(() => [])).length < i + 1; wait++) await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    for (let wait = 0; wait < 200 && (await readdir(store.root)).length > RECORDER_LIMITS.historyItems; wait++) await new Promise(resolve => setTimeout(resolve, 5));
+    const kept = service.snapshot().recordings;
+    expect(kept.length).toBe(RECORDER_LIMITS.historyItems);
+    expect((await readdir(store.root)).length).toBe(RECORDER_LIMITS.historyItems);
+    expect(await readdir(output)).toHaveLength(RECORDER_LIMITS.historyItems + 2);
+
+    const restarted = createService();
+    await restarted.initialize();
+    expect(restarted.snapshot().recordings.map(item => item.id).sort()).toEqual(kept.map(item => item.id).sort());
   });
 });

@@ -18,6 +18,13 @@ export const RECORDER_CHANNELS = {
   remove: 'audio-recorder:remove',
   reveal: 'audio-recorder:reveal',
   openInConverter: 'audio-recorder:open-in-converter',
+  trashRecording: 'audio-recorder:trash-recording',
+  clearFinished: 'audio-recorder:clear-finished',
+  setShortcutsEnabled: 'audio-recorder:set-shortcuts-enabled',
+  setShortcut: 'audio-recorder:set-shortcut',
+  resetShortcuts: 'audio-recorder:reset-shortcuts',
+  holdShortcuts: 'audio-recorder:hold-shortcuts',
+  syncPreferences: 'audio-recorder:sync-preferences',
   /** Main process → renderer: a whole `recorderSnapshotSchema`. */
   changed: 'audio-recorder:changed',
   /** Main process → renderer: `levelEventSchema`, about fifteen times a second while recording. */

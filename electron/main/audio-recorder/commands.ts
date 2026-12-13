@@ -1,0 +1,73 @@
+import type { PreferencesRequest, ShortcutAction } from '../../../src/audio-recorder/contract';
+import type { RecorderService } from './service';
+
+/**
+ * What a global shortcut does (the page is usually not in front, so every result is told with a
+ * short system notification). A shortcut that makes no sense now does nothing: pausing while idle,
+ * starting while a recording runs. Discarding loses audio for good, so it asks once more: the
+ * second press within a few seconds does it.
+ */
+
+export const DISCARD_CONFIRM_WINDOW_MS = 4_000;
+
+export interface RecorderCommandsOptions {
+  service: Pick<RecorderService, 'start' | 'pause' | 'resume' | 'stop' | 'discardActive' | 'snapshot'>;
+  /** The start settings and messages the page last sent. */
+  preferences: () => PreferencesRequest;
+  /** Shows a short message the system's way; it must stay silent (a sound would be recorded). */
+  notify: (message: string) => void;
+  /** A monotonic clock in ms. */
+  now: () => number;
+  log?: (message: string, error?: unknown) => void;
+}
+
+export class RecorderCommands {
+  readonly #options: RecorderCommandsOptions;
+  #discardArmedUntil = 0;
+
+  constructor(options: RecorderCommandsOptions) {
+    this.#options = options;
+  }
+
+  async run(action: ShortcutAction): Promise<void> {
+    const { service, notify, now } = this.#options;
+    const { notices, start } = this.#options.preferences();
+    const phase = service.snapshot().phase;
+    if (action !== 'discard') this.#discardArmedUntil = 0;
+
+    switch (action) {
+      case 'start':
+        if (phase !== 'idle') return;
+        try {
+          await service.start(start);
+          notify(notices.started);
+        } catch (error) {
+          this.#options.log?.('A recording could not be started from a shortcut.', error);
+          notify(notices.failed);
+        }
+        return;
+      case 'pause':
+        if (phase === 'recording') { service.pause(); notify(notices.paused); }
+        else if (phase === 'paused') { service.resume(); notify(notices.resumed); }
+        return;
+      case 'stop':
+        if (phase === 'idle') return;
+        await service.stop();
+        notify(notices.stopped);
+        return;
+      case 'discard': {
+        if (phase === 'idle') return;
+        const at = now();
+        if (at > this.#discardArmedUntil) {
+          this.#discardArmedUntil = at + DISCARD_CONFIRM_WINDOW_MS;
+          notify(notices.discardArm);
+          return;
+        }
+        this.#discardArmedUntil = 0;
+        await service.discardActive();
+        notify(notices.discarded);
+        return;
+      }
+    }
+  }
+}

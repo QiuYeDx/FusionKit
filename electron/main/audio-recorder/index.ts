@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { statfs } from 'node:fs/promises';
 import path from 'node:path';
-import { app, dialog, ipcMain, powerSaveBlocker, shell, type BrowserWindow, type Dialog, type IpcMainInvokeEvent, type Shell } from 'electron';
+import { app, dialog, globalShortcut, ipcMain, Notification, powerSaveBlocker, shell, type BrowserWindow, type Dialog, type IpcMainInvokeEvent, type Shell } from 'electron';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import { mainWindowTrust } from '../media-converter/ipc';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
+import { RecorderCommands } from './commands';
 import { RecordingFinalizer, type FfmpegRunner } from './finalize';
 import { HostFrameSource, isCaptureWindow } from './host';
 import { createRecorderHandlers, recorderEventSenders, registerRecorderIpc, type RecorderIpc } from './ipc';
 import { RecorderService } from './service';
-import { OutputDirectorySetting } from './settings';
+import { createPreferenceSettings, createShortcutSettings, OutputDirectorySetting } from './settings';
+import { RecorderShortcuts, type GlobalShortcutLike } from './shortcuts';
 import type { PcmFrameSource } from './source';
 import { SessionStore } from './store';
 
@@ -36,7 +38,11 @@ export interface RegisterAudioRecorderOptions {
   addToConverter: (filePath: string) => Promise<boolean>;
   ipc?: RecorderIpc;
   dialog?: Pick<Dialog, 'showOpenDialog'>;
-  shell?: Pick<Shell, 'showItemInFolder'>;
+  shell?: Pick<Shell, 'showItemInFolder' | 'trashItem'>;
+  /** Default: Electron's globalShortcut. */
+  globalShortcut?: GlobalShortcutLike;
+  /** Shows a short message to the user; default: a silent system notification (a sound would be recorded). */
+  notify?: (message: string) => void;
   /** Default: `FUSIONKIT_TEST_RECORDER_SOURCE=synthetic` in an unpackaged build, nothing otherwise. */
   synthetic?: boolean;
   /** For tests: replaces the capture window as the audio source. */
@@ -75,13 +81,21 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
   const root = path.join(options.userDataPath, 'audio-recorder');
   const store = new SessionStore(path.join(root, 'sessions'));
   const settings = new OutputDirectorySetting({ file: path.join(root, 'settings.json'), defaultDirectory: path.join(app.getPath('music'), 'FusionKit 录音') });
+  const shortcutSettings = createShortcutSettings(path.join(root, 'shortcuts.json'));
+  const preferences = createPreferenceSettings(path.join(root, 'preferences.json'));
+  let commands: RecorderCommands | undefined;
+  const shortcuts = new RecorderShortcuts({
+    settings: shortcutSettings, globalShortcut: options.globalShortcut ?? globalShortcut, log,
+    run: action => commands?.run(action), onChange: () => service?.notify(),
+  });
   const runtime = options.finalizerRuntime ?? new MediaRuntime({ environment: options.environment, workingDirectory: path.join(root, 'work'), platform });
   const source = options.source ?? new HostFrameSource({
     preloadPath: options.hostPreloadPath, loadPage: options.loadHostPage, log,
     synthetic: options.synthetic ?? resolveSyntheticSource(process.env, app.isPackaged),
   });
   const senders = recorderEventSenders(getWindow);
-  const service = new RecorderService({
+  const service: RecorderService = new RecorderService({
+    shortcuts: () => shortcuts.state(),
     source, store, finalizer: new RecordingFinalizer(runtime), outputDirectory: () => settings.get(),
     power: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
     now: () => performance.now(), epoch: () => Date.now(),
@@ -90,15 +104,23 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
     emit: senders.changed, emitLevel: senders.level, log,
   });
 
-  const ready = settings.load().then(() => service.initialize()).then(() => undefined, error => log('The audio recorder could not get ready.', error));
+  commands = new RecorderCommands({
+    service, preferences: () => preferences.get(), now: () => performance.now(), log,
+    notify: options.notify ?? (message => { if (Notification.isSupported()) new Notification({ title: 'FusionKit', body: message, silent: true }).show(); }),
+  });
+  const ready = Promise.all([settings.load(), shortcutSettings.load(), preferences.load()])
+    .then(() => service.initialize())
+    .then(() => shortcuts.initialize())
+    .then(() => undefined, error => log('The audio recorder could not get ready.', error));
   const handlers = createRecorderHandlers({
-    service, settings, dialog: options.dialog ?? dialog, getWindow, shell: options.shell ?? shell, addToConverter: options.addToConverter, log,
+    service, settings, shortcuts, preferences, dialog: options.dialog ?? dialog, getWindow, shell: options.shell ?? shell, addToConverter: options.addToConverter, log,
   });
   const registration = registerRecorderIpc({ ipc, handlers, ready, trust, log });
 
   let stopping: Promise<void> | undefined;
   const shutdown = () => stopping ??= (async () => {
     registration.close();
+    shortcuts.dispose();
     try { await service.shutdown(); }
     catch (error) { log('The audio recorder did not shut down cleanly.', error); }
     finally { await source.stop().catch(() => undefined); }

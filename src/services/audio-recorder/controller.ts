@@ -6,7 +6,9 @@ import {
   type RecorderApi,
   type RecorderErrorCode,
   type RecorderResult,
+  type PreferencesRequest,
   type RecorderSnapshot,
+  type ShortcutAction,
   type StartRequest,
 } from '@/audio-recorder/contract';
 
@@ -169,6 +171,16 @@ export class RecorderController {
   remove = async (id: string): Promise<void> => { await this.#invoke(api => api.remove({ id })); };
   reveal = async (id: string): Promise<void> => { await this.#invoke(api => api.reveal({ id })); };
   openInConverter = async (id: string): Promise<void> => { await this.#invoke(api => api.openInConverter({ id })); };
+  /** Moves the saved file to the recycle bin and removes the record. */
+  trashRecording = async (id: string): Promise<void> => { await this.#invoke(api => api.trashRecording({ id })); };
+  /** Removes the records of saved recordings (their files stay); how many went. */
+  clearFinished = async (): Promise<number> => (await this.#invoke(api => api.clearFinished())).removed;
+  setShortcutsEnabled = async (enabled: boolean): Promise<void> => { await this.#invoke(api => api.setShortcutsEnabled({ enabled })); };
+  setShortcut = async (action: ShortcutAction, accelerator: string | null): Promise<void> => { await this.#invoke(api => api.setShortcut({ action, accelerator })); };
+  resetShortcuts = async (): Promise<void> => { await this.#invoke(api => api.resetShortcuts()); };
+  holdShortcuts = async (hold: boolean): Promise<void> => { await this.#invoke(api => api.holdShortcuts({ hold })); };
+  /** Tells the main process what a recording started by a shortcut uses. */
+  syncPreferences = async (request: PreferencesRequest): Promise<void> => { await this.#invoke(api => api.syncPreferences(request)); };
 
   /** Test and application teardown only. */
   dispose = (): void => {

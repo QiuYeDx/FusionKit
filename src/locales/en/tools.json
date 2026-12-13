@@ -22,7 +22,7 @@
     "name_translator": "Name Translator",
     "text_translator": "Long Text Translator",
     "media_converter": "Media Converter",
-    "audio_recorder": "Audio Recorder"
+    "audio_recorder": "System Audio Recorder"
   },
   "field_desc": {
     "subtitle_translator": "Translate subtitle files with AI models",
@@ -32,7 +32,7 @@
     "name_translator": "Tick files and folders (including nested items), translate their names with AI, review and edit, then rename in one go with undo",
     "text_translator": "Import TXT or Markdown or paste text, compare source and translation segment by segment, try a sample, pause and resume, then review and export",
     "media_converter": "Compress videos, convert audio and video formats or extract audio, all on this computer with nothing uploaded",
-    "audio_recorder": "Record the sound your computer plays (not the microphone) as MP3, FLAC and more, all on this computer",
+    "audio_recorder": "Record the system sound your computer plays (no microphone) as MP3, FLAC and more, all on this computer",
     "subtitle_studio": "Transcribe, translate and batch export bilingual subtitles"
   },
   "chips": {

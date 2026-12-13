@@ -22,7 +22,7 @@
     "name_translator": "檔案名稱/資料夾名稱翻譯",
     "text_translator": "長文本翻譯",
     "media_converter": "影音轉換",
-    "audio_recorder": "錄音"
+    "audio_recorder": "系統錄音"
   },
   "field_desc": {
     "subtitle_translator": "使用AI模型翻譯字幕檔案",
@@ -32,7 +32,7 @@
     "name_translator": "勾選檔案和資料夾（含子項），AI 翻譯名稱，核對修改後一鍵重新命名，支援復原",
     "text_translator": "匯入 TXT、Markdown 或貼上文字，原文譯文逐段對照，可試譯、暫停續譯、校對後匯出",
     "media_converter": "壓縮影片、轉換影音格式、擷取音訊，全程在本機完成，不上傳檔案",
-    "audio_recorder": "錄製電腦播放的聲音（不是麥克風），儲存為 MP3、FLAC 等格式，全程在本機完成",
+    "audio_recorder": "錄製電腦正在播放的系統聲音（不含麥克風），儲存為 MP3、FLAC 等格式，全程在本機完成",
     "subtitle_studio": "本機轉寫音訊影片、AI 翻譯字幕，批次匯出雙語檔案"
   },
   "chips": {

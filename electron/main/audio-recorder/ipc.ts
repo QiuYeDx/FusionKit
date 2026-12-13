@@ -4,11 +4,12 @@ import type { z } from 'zod';
 import { RECORDER_CHANNELS } from '../../../src/audio-recorder/channels';
 import {
   recorderErrorCodeSchema, recorderRequestSchemas,
-  type LevelEvent, type RecorderErrorCode, type RecorderMethod, type RecorderResult, type RecorderSnapshot, type RecorderValues,
+  type LevelEvent, type PreferencesRequest, type RecorderErrorCode, type RecorderMethod, type RecorderResult, type RecorderSnapshot, type RecorderValues,
 } from '../../../src/audio-recorder/contract';
 import { FinalizeError } from './finalize';
 import { RecorderError, type RecorderService } from './service';
-import type { OutputDirectorySetting } from './settings';
+import type { JsonSetting, OutputDirectorySetting } from './settings';
+import type { RecorderShortcuts } from './shortcuts';
 
 /**
  * The `audio-recorder:` IPC of the main process (design §7.2). Every channel answers only the main
@@ -102,16 +103,19 @@ export function recorderEventSenders(getWindow: () => BrowserWindow | null) {
 export interface RecorderHandlerDependencies {
   service: RecorderService;
   settings: OutputDirectorySetting;
+  shortcuts: RecorderShortcuts;
+  /** What a recording started by a shortcut uses; the page keeps it current. */
+  preferences: JsonSetting<PreferencesRequest>;
   dialog: Pick<Dialog, 'showOpenDialog'>;
   getWindow: () => BrowserWindow | null;
-  shell: Pick<Shell, 'showItemInFolder'>;
+  shell: Pick<Shell, 'showItemInFolder' | 'trashItem'>;
   /** Adds a recording to the media converter's queue; false when the converter cannot take it. */
   addToConverter: (filePath: string) => Promise<boolean>;
   log?: (message: string, error?: unknown) => void;
 }
 
 export function createRecorderHandlers(dependencies: RecorderHandlerDependencies): RecorderHandlers {
-  const { service, settings, dialog, getWindow, shell, addToConverter } = dependencies;
+  const { service, settings, shortcuts, preferences, dialog, getWindow, shell, addToConverter } = dependencies;
 
   /** The published file of an id, which must still be a regular file. */
   const existingFile = async (id: string): Promise<string> => {
@@ -145,6 +149,21 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
     reveal: async ({ id }) => { shell.showItemInFolder(await existingFile(id)); return {}; },
     openInConverter: async ({ id }) => {
       if (!(await addToConverter(await existingFile(id)))) throw new RecorderError('busy', 'The converter cannot take the recording now.');
+      return {};
+    },
+    trashRecording: async ({ id }) => {
+      // Only a file this tool published, still a regular file, goes to the recycle bin; then its record goes.
+      await shell.trashItem(await existingFile(id));
+      await service.remove(id);
+      return {};
+    },
+    clearFinished: async () => ({ removed: await service.clearFinished() }),
+    setShortcutsEnabled: async ({ enabled }) => { await shortcuts.setEnabled(enabled); return {}; },
+    setShortcut: async ({ action, accelerator }) => { await shortcuts.setBinding(action, accelerator); return {}; },
+    resetShortcuts: async () => { await shortcuts.reset(); return {}; },
+    holdShortcuts: async ({ hold }) => { shortcuts.hold(hold); return {}; },
+    syncPreferences: async request => {
+      if (JSON.stringify(preferences.get()) !== JSON.stringify(request)) await preferences.set(request);
       return {};
     },
   };

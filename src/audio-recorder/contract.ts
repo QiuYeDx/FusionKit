@@ -29,6 +29,7 @@ export const RECORDER_ERROR_CODES = [
   'output_dir_unwritable',
   'disk_space_low',
   'size_limit',
+  'shortcut_conflict',
   'runtime_unavailable',
   'encode_failed',
   'publish_failed',
@@ -99,6 +100,44 @@ export const outputDirectorySummarySchema = z.object({
 }).strict();
 export type OutputDirectorySummary = z.infer<typeof outputDirectorySummarySchema>;
 
+/** What a global shortcut does. `pause` toggles between pausing and resuming; `discard` asks twice. */
+export const SHORTCUT_ACTIONS = ['start', 'pause', 'stop', 'discard'] as const;
+export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
+
+export const DEFAULT_SHORTCUTS: Readonly<Record<ShortcutAction, string>> = Object.freeze({
+  start: 'Ctrl+Alt+R',
+  pause: 'Ctrl+Alt+P',
+  stop: 'Ctrl+Alt+S',
+  discard: 'Ctrl+Alt+D',
+});
+
+/**
+ * Electron's accelerator in one canonical spelling: at least one of Ctrl, Alt and Shift (a bare key
+ * would be taken from every other program), in that order, then one key. The Windows key is left
+ * out: the system keeps most of its combinations.
+ */
+export const ACCELERATOR_PATTERN = /^(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Up|Down|Left|Right|Home|End|PageUp|PageDown|Insert|Delete)$/;
+export const acceleratorSchema = z.string().max(40).regex(ACCELERATOR_PATTERN).refine(value => value.includes('+'));
+
+/** `active`: registered with the system. `unavailable`: another program holds it. `inactive`: switched off or not set. */
+export const SHORTCUT_STATUSES = ['active', 'unavailable', 'inactive'] as const;
+export const shortcutBindingSchema = z.object({
+  accelerator: acceleratorSchema.nullable(),
+  status: z.enum(SHORTCUT_STATUSES),
+}).strict();
+export type ShortcutBinding = z.infer<typeof shortcutBindingSchema>;
+
+export const shortcutsStateSchema = z.object({
+  enabled: z.boolean(),
+  bindings: z.object({
+    start: shortcutBindingSchema,
+    pause: shortcutBindingSchema,
+    stop: shortcutBindingSchema,
+    discard: shortcutBindingSchema,
+  }).strict(),
+}).strict();
+export type ShortcutsState = z.infer<typeof shortcutsStateSchema>;
+
 export const recorderSnapshotSchema = z.object({
   /** Strictly increasing; a snapshot older than the one already applied is dropped. */
   revision: z.number().int().nonnegative(),
@@ -109,6 +148,7 @@ export const recorderSnapshotSchema = z.object({
   activeCapture: captureSpecSchema.nullable(),
   /** The disk is getting full while recording. */
   lowDisk: z.boolean(),
+  shortcuts: shortcutsStateSchema,
   outputDirectory: outputDirectorySummarySchema,
   recordings: z.array(recordingItemSchema).max(100),
 }).strict();
@@ -133,6 +173,18 @@ export const startRequestSchema = z.object({
 }).strict();
 export type StartRequest = { format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string };
 
+/**
+ * What the main process needs to act without the page (global shortcuts): the settings a recording
+ * starts with, and the short messages it shows in the system's notifications, in the interface language.
+ */
+const notice = z.string().min(1).max(120);
+export const shortcutNoticesSchema = z.object({
+  started: notice, paused: notice, resumed: notice, stopped: notice, discardArm: notice, discarded: notice, failed: notice,
+}).strict();
+export type ShortcutNotices = z.infer<typeof shortcutNoticesSchema>;
+export const preferencesRequestSchema = z.object({ start: startRequestSchema, notices: shortcutNoticesSchema }).strict();
+export type PreferencesRequest = { start: StartRequest; notices: ShortcutNotices };
+
 const idRequestSchema = z.object({ id: z.string().min(1).max(80) }).strict();
 const emptyRequestSchema = z.object({}).strict();
 
@@ -150,6 +202,13 @@ export const recorderRequestSchemas = {
   remove: idRequestSchema,
   reveal: idRequestSchema,
   openInConverter: idRequestSchema,
+  trashRecording: idRequestSchema,
+  clearFinished: emptyRequestSchema,
+  setShortcutsEnabled: z.object({ enabled: z.boolean() }).strict(),
+  setShortcut: z.object({ action: z.enum(SHORTCUT_ACTIONS), accelerator: acceleratorSchema.nullable() }).strict(),
+  resetShortcuts: emptyRequestSchema,
+  holdShortcuts: z.object({ hold: z.boolean() }).strict(),
+  syncPreferences: preferencesRequestSchema,
 } as const;
 export type RecorderMethod = keyof typeof recorderRequestSchemas;
 
@@ -167,6 +226,14 @@ export interface RecorderValues {
   remove: Record<string, never>;
   reveal: Record<string, never>;
   openInConverter: Record<string, never>;
+  trashRecording: Record<string, never>;
+  /** How many records left the list. */
+  clearFinished: { removed: number };
+  setShortcutsEnabled: Record<string, never>;
+  setShortcut: Record<string, never>;
+  resetShortcuts: Record<string, never>;
+  holdShortcuts: Record<string, never>;
+  syncPreferences: Record<string, never>;
 }
 
 export type RecorderResult<T> = { ok: true; value: T } | { ok: false; error: { code: RecorderErrorCode } };
@@ -186,6 +253,14 @@ export interface RecorderApi {
   remove(request: { id: string }): Promise<RecorderResult<RecorderValues['remove']>>;
   reveal(request: { id: string }): Promise<RecorderResult<RecorderValues['reveal']>>;
   openInConverter(request: { id: string }): Promise<RecorderResult<RecorderValues['openInConverter']>>;
+  trashRecording(request: { id: string }): Promise<RecorderResult<RecorderValues['trashRecording']>>;
+  clearFinished(): Promise<RecorderResult<RecorderValues['clearFinished']>>;
+  setShortcutsEnabled(request: { enabled: boolean }): Promise<RecorderResult<RecorderValues['setShortcutsEnabled']>>;
+  setShortcut(request: { action: ShortcutAction; accelerator: string | null }): Promise<RecorderResult<RecorderValues['setShortcut']>>;
+  resetShortcuts(): Promise<RecorderResult<RecorderValues['resetShortcuts']>>;
+  /** Lets go of every shortcut while a new one is being typed (they would act instead of being typed); it ends by itself after a while. */
+  holdShortcuts(request: { hold: boolean }): Promise<RecorderResult<RecorderValues['holdShortcuts']>>;
+  syncPreferences(request: PreferencesRequest): Promise<RecorderResult<RecorderValues['syncPreferences']>>;
   /** Returns the unsubscribe function. */
   onChanged(listener: (snapshot: RecorderSnapshot) => void): () => void;
   onLevel(listener: (level: LevelEvent) => void): () => void;

@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, FileAudio, FolderOpen, History, LoaderCircle, RefreshCw, RotateCcw, Shuffle, X } from "lucide-react";
+import { CircleAlert, Eraser, FileAudio, FolderOpen, History, LoaderCircle, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
+import { RECORDER_LIMITS, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
+import { Button } from "@/components/ui/button";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
 import { showToast } from "@/utils/toast";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
@@ -19,10 +20,21 @@ import { captureSummary, ERROR_LABELS, savedFormatSummary, STATUS_LABELS, warnin
 export function RecordingsList({ snapshot, controller, language }: { snapshot: RecorderSnapshot | null; controller: RecorderController; language: string }) {
   const { t } = useTranslation("recorder");
   const [removing, setRemoving] = useState<RecordingItem | null>(null);
+  const [trashing, setTrashing] = useState<RecordingItem | null>(null);
+  const [clearing, setClearing] = useState(false);
   const items = snapshot?.recordings ?? [];
+  const finished = items.filter(item => item.status === "done").length;
 
   const perform = (work: () => Promise<void>, success?: string) => {
     work().then(() => { if (success) showToast(success, "success"); }, error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"));
+  };
+
+  const clearFinished = async () => {
+    if (clearing) return;
+    setClearing(true);
+    try { showToast(t("toast.cleared", { count: await controller.clearFinished() }), "success"); }
+    catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); }
+    finally { setClearing(false); }
   };
 
   return (
@@ -30,6 +42,12 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
       icon={History}
       title={t("list.title")}
       badge={items.length ? <span className="text-xs font-normal text-muted-foreground tabular-nums">{items.length}</span> : undefined}
+      actions={items.length ? (
+        <Button type="button" variant="ghost" size="sm" data-testid="recorder-clear" title={t("list.clear_description")} disabled={finished === 0 || clearing} onClick={() => void clearFinished()}>
+          {clearing ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Eraser />}{t("list.clear")}
+        </Button>
+      ) : undefined}
+      footer={items.length ? <p data-testid="recorder-retention" className="py-1 text-[11px] leading-relaxed text-muted-foreground">{t("list.retention", { count: RECORDER_LIMITS.historyItems })}</p> : undefined}
     >
       {items.length === 0 ? (
         <p data-testid="recorder-empty" className="px-3 py-8 text-center text-xs leading-5 text-muted-foreground">{t("list.empty")}</p>
@@ -41,6 +59,7 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               item={item}
               language={language}
               onReveal={() => perform(() => controller.reveal(item.id))}
+              onTrash={() => setTrashing(item)}
               onConvert={() => perform(() => controller.openInConverter(item.id), t("toast.added_to_converter"))}
               onRecover={() => perform(() => controller.recover(item.id))}
               onRemove={() => (item.status === "done" || item.status === "encoding" ? perform(() => controller.remove(item.id)) : setRemoving(item))}
@@ -48,6 +67,14 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
           ))}
         </StudioTaskQueue>
       )}
+      <ConfirmDialog
+        open={trashing !== null}
+        onOpenChange={open => { if (!open) setTrashing(null); }}
+        title={t("item.trash_title")}
+        description={trashing ? `${trashing.fileName} — ${t("item.trash_description")}` : ""}
+        confirmText={t("item.trash_confirm")}
+        onConfirm={() => { if (trashing) perform(() => controller.trashRecording(trashing.id), t("toast.trashed", { name: trashing.fileName })); }}
+      />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={open => { if (!open) setRemoving(null); }}
@@ -60,8 +87,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   );
 }
 
-function RecordingRow({ item, language, onReveal, onConvert, onRecover, onRemove }: {
-  item: RecordingItem; language: string; onReveal: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
+function RecordingRow({ item, language, onReveal, onTrash, onConvert, onRecover, onRemove }: {
+  item: RecordingItem; language: string; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const statusIcon = item.status === "encoding" ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
@@ -85,6 +112,7 @@ function RecordingRow({ item, language, onReveal, onConvert, onRecover, onRemove
     {item.status === "done" && item.fileAvailable ? <>
       <StudioIconButton data-testid="recorder-item-reveal" label={t("item.reveal")} onClick={onReveal}><FolderOpen /></StudioIconButton>
       <StudioIconButton data-testid="recorder-item-convert" label={t("item.convert")} onClick={onConvert}><Shuffle /></StudioIconButton>
+      <StudioIconButton data-testid="recorder-item-trash" label={t("item.trash")} onClick={onTrash}><Trash2 /></StudioIconButton>
     </> : null}
     {unfinished ? <StudioIconButton data-testid="recorder-item-recover" label={t("item.recover")} onClick={onRecover}><RefreshCw /></StudioIconButton> : null}
     {item.status !== "encoding" ? (

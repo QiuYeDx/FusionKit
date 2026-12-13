@@ -1,10 +1,10 @@
 {
-  "title": "Audio Recorder",
+  "title": "System Audio Recorder",
   "description": "Record the sound your computer is playing, not the microphone. Everything stays on this computer.",
-  "file_prefix": "Recording",
+  "file_prefix": "System recording",
   "unsupported": {
     "title": "Not available on this platform",
-    "body": "The audio recorder is only available on Windows."
+    "body": "The system audio recorder is only available on Windows."
   },
   "settings": {
     "title": "Recording settings",
@@ -29,6 +29,26 @@
     "prevent_sleep": "Keep the computer awake while recording",
     "prevent_sleep_hint": "Stops a long recording from being cut off by sleep.",
     "locked": "A recording is running; changes apply to the next one."
+  },
+  "shortcuts": {
+    "title": "Shortcuts",
+    "enabled": "Global shortcuts",
+    "enabled_hint": "Control the recording while another program is in front.",
+    "action": {
+      "start": "Start recording",
+      "pause": "Pause / resume",
+      "stop": "Stop and save",
+      "discard": "Discard recording"
+    },
+    "none": "Not set",
+    "capture": "Press the new keys…",
+    "capture_hint": "Include Ctrl, Alt or Shift. Press Esc to cancel.",
+    "change": "Change the shortcut for “{{action}}”",
+    "clear": "Clear shortcut",
+    "reset": "Restore default shortcuts",
+    "unavailable": "Another program already uses these keys. Pick another combination.",
+    "discard_hint": "Discarding needs two presses within 4 seconds, so it cannot happen by accident.",
+    "tip": "{{label}} ({{keys}})"
   },
   "record": {
     "start": "Start recording",
@@ -58,7 +78,10 @@
   "list": {
     "title": "Recordings",
     "empty": "No recordings yet. Finished files appear here.",
-    "folder": "Saved in: {{name}}"
+    "folder": "Saved in: {{name}}",
+    "clear": "Clear list",
+    "clear_description": "Only the saved entries leave the list. The audio files are not deleted.",
+    "retention": "The list keeps the latest {{count}} entries, also after the app restarts. Removing an entry never deletes the audio file."
   },
   "spec": {
     "label": "Capture format",
@@ -88,7 +111,11 @@
     "recover": "Recover and save",
     "remove": "Remove from list",
     "remove_unfinished": "Delete this recording",
-    "recover_hint": "This recording was not saved before the app closed. Its audio is still kept and can be recovered."
+    "recover_hint": "This recording was not saved before the app closed. Its audio is still kept and can be recovered.",
+    "trash": "Move to Recycle Bin",
+    "trash_title": "Move this file to the Recycle Bin?",
+    "trash_description": "The file goes to the Recycle Bin and its entry leaves the list.",
+    "trash_confirm": "Move to Recycle Bin"
   },
   "warning": {
     "source_ended": "The sound source stopped partway; what came after was not recorded.",
@@ -100,7 +127,9 @@
     "failed": "The recording could not be saved: {{reason}}",
     "recovered": "Recovered and saved: {{name}}",
     "added_to_converter": "Added to Media Converter",
-    "background": "Still recording. Come back to this page to stop."
+    "background": "Still recording. Come back to this page to stop.",
+    "cleared": "Cleared {{count}} entries",
+    "trashed": "Moved to the Recycle Bin: {{name}}"
   },
   "errors": {
     "platform_unsupported": "Recording is not available on this platform.",
@@ -117,6 +146,16 @@
     "encode_failed": "Encoding failed. The audio is kept and can be recovered later.",
     "publish_failed": "The file could not be saved to the folder.",
     "not_found": "That recording was not found; it may have been removed.",
-    "unknown": "Something went wrong. Try again."
+    "unknown": "Something went wrong. Try again.",
+    "shortcut_conflict": "These keys are already used for another action."
+  },
+  "notice": {
+    "started": "Recording started",
+    "paused": "Recording paused",
+    "resumed": "Recording resumed",
+    "stopped": "Recording stopped, saving…",
+    "discardArm": "Press again to discard the recording",
+    "discarded": "Recording discarded",
+    "failed": "Could not start recording"
   }
 }

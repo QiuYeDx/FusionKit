@@ -1,10 +1,10 @@
 {
-  "title": "录音",
+  "title": "系统录音",
   "description": "录制电脑正在播放的声音，不是麦克风；全程在本机完成，不上传。",
-  "file_prefix": "录音",
+  "file_prefix": "系统录音",
   "unsupported": {
     "title": "暂不支持此平台",
-    "body": "录音目前只能在 Windows 上使用。"
+    "body": "系统录音目前只能在 Windows 上使用。"
   },
   "settings": {
     "title": "录音设置",
@@ -29,6 +29,26 @@
     "prevent_sleep": "录音时保持电脑唤醒",
     "prevent_sleep_hint": "防止长时间录音被休眠打断。",
     "locked": "录音进行中，改动将用于下一次录音。"
+  },
+  "shortcuts": {
+    "title": "快捷键",
+    "enabled": "全局快捷键",
+    "enabled_hint": "在其他程序前台时也能控制录音。",
+    "action": {
+      "start": "开始录音",
+      "pause": "暂停 / 继续",
+      "stop": "停止并保存",
+      "discard": "放弃录音"
+    },
+    "none": "未设置",
+    "capture": "按下新的组合键…",
+    "capture_hint": "需要包含 Ctrl、Alt 或 Shift；按 Esc 取消。",
+    "change": "更改“{{action}}”的快捷键",
+    "clear": "清除快捷键",
+    "reset": "恢复默认快捷键",
+    "unavailable": "已被其他程序占用，请换一个组合键。",
+    "discard_hint": "放弃录音需要在 4 秒内连按两次，避免误删。",
+    "tip": "{{label}}（{{keys}}）"
   },
   "record": {
     "start": "开始录音",
@@ -58,7 +78,10 @@
   "list": {
     "title": "录音记录",
     "empty": "还没有录音。录好的文件会出现在这里。",
-    "folder": "保存在：{{name}}"
+    "folder": "保存在：{{name}}",
+    "clear": "清空记录",
+    "clear_description": "只会移除列表里已保存的记录，音频文件不会被删除。",
+    "retention": "列表保留最近 {{count}} 条记录，关闭软件后仍在；移除记录不会删除音频文件。"
   },
   "spec": {
     "label": "采集规格",
@@ -88,7 +111,11 @@
     "recover": "恢复并保存",
     "remove": "移除记录",
     "remove_unfinished": "删除这段录音",
-    "recover_hint": "这段录音在上次关闭前没有保存完，音频仍然保留，可以恢复。"
+    "recover_hint": "这段录音在上次关闭前没有保存完，音频仍然保留，可以恢复。",
+    "trash": "移到回收站",
+    "trash_title": "把这个文件移到回收站？",
+    "trash_description": "文件会被移到回收站，列表里的记录也会一并移除。",
+    "trash_confirm": "移到回收站"
   },
   "warning": {
     "source_ended": "录音中途声音来源中断，之后的部分没有录下。",
@@ -100,7 +127,9 @@
     "failed": "录音未能保存：{{reason}}",
     "recovered": "已恢复并保存：{{name}}",
     "added_to_converter": "已加入音视频转换",
-    "background": "录音仍在进行，回到本页可停止。"
+    "background": "录音仍在进行，回到本页可停止。",
+    "cleared": "已清空 {{count}} 条记录",
+    "trashed": "已移到回收站：{{name}}"
   },
   "errors": {
     "platform_unsupported": "此平台不支持录音。",
@@ -117,6 +146,16 @@
     "encode_failed": "编码失败，音频已保留，可以稍后恢复。",
     "publish_failed": "无法把文件保存到目标文件夹。",
     "not_found": "找不到这段录音，可能已被移除。",
-    "unknown": "出了点问题，请重试。"
+    "unknown": "出了点问题，请重试。",
+    "shortcut_conflict": "这个快捷键已经用于其他操作。"
+  },
+  "notice": {
+    "started": "录音已开始",
+    "paused": "录音已暂停",
+    "resumed": "录音已继续",
+    "stopped": "录音已停止，正在保存…",
+    "discardArm": "再按一次放弃录音",
+    "discarded": "录音已放弃",
+    "failed": "无法开始录音"
   }
 }

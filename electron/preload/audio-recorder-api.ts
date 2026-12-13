@@ -39,6 +39,13 @@ export function createAudioRecorderApi(ipc: RecorderIpcRenderer, platform: strin
     remove: request => ipc.invoke(C.remove, { id: request?.id }),
     reveal: request => ipc.invoke(C.reveal, { id: request?.id }),
     openInConverter: request => ipc.invoke(C.openInConverter, { id: request?.id }),
+    trashRecording: request => ipc.invoke(C.trashRecording, { id: request?.id }),
+    clearFinished: () => ipc.invoke(C.clearFinished, {}),
+    setShortcutsEnabled: request => ipc.invoke(C.setShortcutsEnabled, { enabled: request?.enabled }),
+    setShortcut: request => ipc.invoke(C.setShortcut, { action: request?.action, accelerator: request?.accelerator }),
+    resetShortcuts: () => ipc.invoke(C.resetShortcuts, {}),
+    holdShortcuts: request => ipc.invoke(C.holdShortcuts, { hold: request?.hold }),
+    syncPreferences: request => ipc.invoke(C.syncPreferences, request),
     onChanged: subscribe(C.changed, payload => recorderChangedEventSchema.safeParse(payload)),
     onLevel: subscribe(C.level, payload => recorderLevelEventSchema.safeParse(payload)),
   } satisfies RecorderApi);

@@ -300,7 +300,7 @@ type ShellGlobals = typeof globalThis & { __mediaShellCalls?: { kind: string; ta
  * never fill the user's recycle bin; it is recorded too. A deletion is permanent, so only a path
  * inside the media test runs (MEDIA_ARTIFACTS) is deleted; anything else is refused, never touched.
  */
-export async function stubShell(app: ElectronApplication) {
+export async function stubShell(app: ElectronApplication, sandbox: string = MEDIA_ARTIFACTS) {
   await app.evaluate(({ shell }, runs) => {
     const globals = globalThis as ShellGlobals;
     const calls = globals.__mediaShellCalls ??= [];
@@ -315,7 +315,7 @@ export async function stubShell(app: ElectronApplication) {
       if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error(`The test shell refuses to delete ${target}, outside ${runs}`);
       await fs.promises.rm(target, { recursive: true, force: true });
     };
-  }, MEDIA_ARTIFACTS);
+  }, sandbox);
 }
 
 export const shellCalls = (app: ElectronApplication) => app.evaluate(() => [...((globalThis as ShellGlobals).__mediaShellCalls ?? [])]);

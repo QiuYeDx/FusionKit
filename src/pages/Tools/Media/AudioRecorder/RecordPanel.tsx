@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Circle, Pause, Play, Square, TriangleAlert, Trash2, LoaderCircle } from "lucide-react";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
@@ -6,10 +6,11 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { CAPTURE_BIT_DEPTH, CAPTURE_CHANNELS, CAPTURE_SAMPLE_RATE, type CaptureSpec, type RecorderSnapshot } from "@/audio-recorder/contract";
+import { CAPTURE_BIT_DEPTH, CAPTURE_CHANNELS, CAPTURE_SAMPLE_RATE, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
 import { recorderErrorCodeOf, useRecorderLevel, type RecorderController } from "@/services/audio-recorder/controller";
 import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
 import { showToast } from "@/utils/toast";
+import { formatAccelerator } from "./accelerator";
 import { captureOriginSummary, captureSummary, ERROR_LABELS, PHASE_LABELS, RECORDING_FORMAT_NAMES, savedFormatSummary } from "./labels";
 
 /** Nothing audible for this long: the page says so, as the likely reason is a muted or idle output. */
@@ -67,6 +68,10 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   // Before a recording the fixed format is shown; during one, what the capture really started with.
   const capture = active ? snapshot?.activeCapture ?? null : null;
   const specShown: CaptureSpec = capture ?? { sampleRate: CAPTURE_SAMPLE_RATE, channels: CAPTURE_CHANNELS, bitDepth: CAPTURE_BIT_DEPTH, sourceSampleRate: null, sourceChannels: null };
+  const keysOf = (action: ShortcutAction): string | null => {
+    const binding = snapshot?.shortcuts.bindings[action];
+    return binding?.status === "active" && binding.accelerator ? formatAccelerator(binding.accelerator) : null;
+  };
   const specNote = capture ? captureOriginSummary(t, capture) : phase === "idle" ? t("spec.fixed_hint") : null;
 
   return (
@@ -117,28 +122,31 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
 
         <div className="flex items-center justify-center gap-2">
           {phase === "idle" || phase === "starting" ? (
-            <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={busy || phase === "starting" || !snapshot} onClick={() => void start()}>
-              {pending === "start" || phase === "starting" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Circle className="fill-current text-red-500" />}
-              {t("record.start")}
-            </Button>
+            <ShortcutTip label={t("record.start")} keys={keysOf("start")}>
+              <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={busy || phase === "starting" || !snapshot} onClick={() => void start()}>
+                {pending === "start" || phase === "starting" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Circle className="fill-current text-red-500" />}
+                {t("record.start")}
+              </Button>
+            </ShortcutTip>
           ) : (
             <>
-              <Button data-testid="recorder-pause" variant="outline" size="lg" disabled={busy} onClick={() => void run("pause", phase === "paused" ? controller.resume : controller.pause)}>
-                {phase === "paused" ? <Play /> : <Pause />}
-                {phase === "paused" ? t("record.resume") : t("record.pause")}
-              </Button>
-              <Button data-testid="recorder-stop" size="lg" disabled={busy} onClick={() => void run("stop", controller.stop)}>
-                {pending === "stop" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Square className="fill-current" />}
-                {t("record.stop")}
-              </Button>
-              <Tooltip delayDuration={350}>
-                <TooltipTrigger asChild>
-                  <Button data-testid="recorder-discard" variant="ghost" size="icon-lg" disabled={busy} aria-label={t("record.discard")} onClick={() => setConfirmDiscard(true)}>
-                    <Trash2 />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent sideOffset={6}>{t("record.discard")}</TooltipContent>
-              </Tooltip>
+              <ShortcutTip label={phase === "paused" ? t("record.resume") : t("record.pause")} keys={keysOf("pause")}>
+                <Button data-testid="recorder-pause" variant="outline" size="lg" disabled={busy} onClick={() => void run("pause", phase === "paused" ? controller.resume : controller.pause)}>
+                  {phase === "paused" ? <Play /> : <Pause />}
+                  {phase === "paused" ? t("record.resume") : t("record.pause")}
+                </Button>
+              </ShortcutTip>
+              <ShortcutTip label={t("record.stop")} keys={keysOf("stop")}>
+                <Button data-testid="recorder-stop" size="lg" disabled={busy} onClick={() => void run("stop", controller.stop)}>
+                  {pending === "stop" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Square className="fill-current" />}
+                  {t("record.stop")}
+                </Button>
+              </ShortcutTip>
+              <ShortcutTip label={t("record.discard")} keys={keysOf("discard")} always>
+                <Button data-testid="recorder-discard" variant="ghost" size="icon-lg" disabled={busy} aria-label={t("record.discard")} onClick={() => setConfirmDiscard(true)}>
+                  <Trash2 />
+                </Button>
+              </ShortcutTip>
             </>
           )}
         </div>
@@ -153,6 +161,18 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
         />
       </section>
     </SmoothCorners>
+  );
+}
+
+/** A button's tooltip with its shortcut; without a shortcut only `always` buttons (icon-only ones) keep a tooltip. */
+function ShortcutTip({ label, keys, always, children }: { label: string; keys: string | null; always?: boolean; children: ReactElement }) {
+  const { t } = useTranslation("recorder");
+  if (!keys && !always) return children;
+  return (
+    <Tooltip delayDuration={350}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent sideOffset={6}>{keys ? t("shortcuts.tip", { label, keys }) : label}</TooltipContent>
+    </Tooltip>
   );
 }
 

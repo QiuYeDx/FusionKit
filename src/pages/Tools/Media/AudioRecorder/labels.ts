@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { isLossyFormat, type CaptureSpec, type RecorderErrorCode, type RecorderPhase, type RecordingFormat, type RecordingStatus } from "@/audio-recorder/contract";
+import { isLossyFormat, type CaptureSpec, type RecorderErrorCode, type RecorderPhase, type RecordingFormat, type RecordingStatus, type ShortcutAction, type ShortcutNotices } from "@/audio-recorder/contract";
 
 /** The names formats go by everywhere; they are not translated. */
 export const RECORDING_FORMAT_NAMES = {
@@ -31,6 +31,7 @@ export const ERROR_LABELS = {
   output_dir_unwritable: "errors.output_dir_unwritable",
   disk_space_low: "errors.disk_space_low",
   size_limit: "errors.size_limit",
+  shortcut_conflict: "errors.shortcut_conflict",
   runtime_unavailable: "errors.runtime_unavailable",
   encode_failed: "errors.encode_failed",
   publish_failed: "errors.publish_failed",
@@ -47,6 +48,21 @@ export const WARNING_LABELS = {
 
 export const warningLabel = (code: RecorderErrorCode | null) =>
   code && Object.hasOwn(WARNING_LABELS, code) ? WARNING_LABELS[code as keyof typeof WARNING_LABELS] : null;
+
+export const SHORTCUT_LABELS = {
+  start: "shortcuts.action.start",
+  pause: "shortcuts.action.pause",
+  stop: "shortcuts.action.stop",
+  discard: "shortcuts.action.discard",
+} as const satisfies Record<ShortcutAction, string>;
+
+/** The messages the main process shows in system notifications for a shortcut, in the interface language. */
+export function shortcutNotices(t: TFunction<"recorder">): ShortcutNotices {
+  return {
+    started: t("notice.started"), paused: t("notice.paused"), resumed: t("notice.resumed"), stopped: t("notice.stopped"),
+    discardArm: t("notice.discardArm"), discarded: t("notice.discarded"), failed: t("notice.failed"),
+  };
+}
 
 export const STATUS_LABELS = {
   encoding: "item.status.encoding",

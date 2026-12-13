@@ -2,7 +2,7 @@ import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   CAPTURE_BIT_DEPTH, RECORDER_LIMITS, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
-  type RecordingItem, type RecordingStatus, type StartRequest,
+  type RecordingItem, type RecordingStatus, type ShortcutsState, type StartRequest,
 } from '../../../src/audio-recorder/contract';
 import { FinalizeError, recordingExtension, partialFileName, type FinalizeJob, type FinalizeResult } from './finalize';
 import { AUDIBLE_PEAK, convertBlock, measureBlock, Timeline, type PcmBlock } from './pcm';
@@ -34,6 +34,8 @@ export interface RecorderDependencies {
   outputDirectory: () => { path: string; isDefault: boolean };
   /** `powerSaveBlocker`-like; the id is passed back to `stop`. */
   power: { start(): number; stop(id: number): void };
+  /** The global shortcuts as they stand now (they live outside the session). */
+  shortcuts: () => ShortcutsState;
   /** A monotonic clock in ms. */
   now: () => number;
   /** Wall-clock time, for the file name and `createdAt`. */
@@ -181,6 +183,7 @@ export class RecorderService {
       activeFormat: this.#active?.request.format ?? null,
       activeCapture: this.#phase === 'recording' || this.#phase === 'paused' ? this.#active ? captureOf(this.#active.journal) : null : null,
       lowDisk: this.#lowDisk,
+      shortcuts: this.#deps.shortcuts(),
       outputDirectory: output,
       recordings,
     };
@@ -451,6 +454,7 @@ export class RecorderService {
       // Seen as saved only once the audio it came from is gone.
       this.#journals.set(id, done);
       this.#fileAvailable.set(id, true);
+      await this.#trimHistory();
     } catch (error) {
       const code: RecorderErrorCode = error instanceof FinalizeError ? error.code : 'publish_failed';
       // A save stopped by the shutdown is not a failure: the audio is kept and offered again next time.
@@ -484,6 +488,28 @@ export class RecorderService {
     this.#fileAvailable.delete(id);
     await this.#deps.store.remove(id).catch(error => this.#deps.log('A recording could not be removed.', error));
     this.#publish();
+  }
+
+  /** Drops every finished record at once: their files stay where they are. Recordings that are not finished are kept. */
+  async clearFinished(): Promise<number> {
+    const finished = [...this.#journals.values()].filter(journal => journal.state === 'published');
+    for (const journal of finished) {
+      this.#journals.delete(journal.id);
+      this.#fileAvailable.delete(journal.id);
+    }
+    await Promise.all(finished.map(journal => this.#deps.store.remove(journal.id).catch(error => this.#deps.log('A recording could not be removed.', error))));
+    this.#publish();
+    return finished.length;
+  }
+
+  /** The list keeps the newest records only; the oldest finished ones go (never their files). */
+  async #trimHistory(): Promise<void> {
+    const finished = [...this.#journals.values()].filter(journal => journal.state === 'published').sort((a, b) => b.createdAt - a.createdAt);
+    for (const old of finished.slice(RECORDER_LIMITS.historyItems)) {
+      this.#journals.delete(old.id);
+      this.#fileAvailable.delete(old.id);
+      await this.#deps.store.remove(old.id).catch(() => undefined);
+    }
   }
 
   // ── Source trouble and shutdown ────────────────────────────────────────────────────────────

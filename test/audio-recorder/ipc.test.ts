@@ -1,6 +1,9 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { RECORDER_CHANNELS } from '../../src/audio-recorder/channels';
-import { RECORDER_METHODS, registerRecorderIpc, toRecorderErrorCode, type RecorderHandlers } from '../../electron/main/audio-recorder/ipc';
+import { RECORDER_METHODS, createRecorderHandlers, registerRecorderIpc, toRecorderErrorCode, type RecorderHandlers } from '../../electron/main/audio-recorder/ipc';
 import { RecorderError } from '../../electron/main/audio-recorder/service';
 import { createAudioRecorderApi } from '../../electron/preload/audio-recorder-api';
 import { assertLegacyAudioRecorderChannelAllowed } from '../../electron/preload/audio-recorder-channel-policy';
@@ -90,5 +93,58 @@ describe('audio recorder preload bridge', () => {
     expect(() => assertLegacyAudioRecorderChannelAllowed(RECORDER_CHANNELS.start)).toThrow();
     expect(() => assertLegacyAudioRecorderChannelAllowed('audio-recorder-host:pcm')).toThrow();
     expect(() => assertLegacyAudioRecorderChannelAllowed('something-else')).not.toThrow();
+  });
+});
+
+describe('audio recorder handlers for the list', () => {
+  async function setup(published: Record<string, string>) {
+    const calls: string[] = [];
+    const service = {
+      publishedPath: (id: string) => published[id] ?? null,
+      remove: vi.fn(async (id: string) => { calls.push(`remove ${id}`); }),
+      clearFinished: vi.fn(async () => 3),
+    };
+    const preferences = { get: () => ({ a: 1 }), set: vi.fn(async () => undefined) };
+    const shell = { showItemInFolder: vi.fn(), trashItem: vi.fn(async (file: string) => { calls.push(`trash ${path.basename(file)}`); }) };
+    const handlers = createRecorderHandlers({
+      service: service as never, settings: {} as never, shortcuts: { setEnabled: vi.fn(), setBinding: vi.fn(), reset: vi.fn(), hold: vi.fn() } as never,
+      preferences: preferences as never,
+      dialog: {} as never, getWindow: () => null, shell, addToConverter: async () => true, log: silent,
+    });
+    return { handlers, service, shell, calls, preferences };
+  }
+
+  it('moves the file of a recording to the recycle bin and then drops its record', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'fk-ipc-'));
+    try {
+      const file = path.join(dir, 'a.mp3');
+      await writeFile(file, 'x');
+      const { handlers, calls } = await setup({ one: file });
+      await handlers.trashRecording({ id: 'one' });
+      expect(calls).toEqual(['trash a.mp3', 'remove one']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('trashes nothing for an unknown recording or a file that is gone, and keeps the record', async () => {
+    const { handlers, shell, service } = await setup({ gone: path.join(os.tmpdir(), 'fk-never-there.mp3') });
+    await expect(handlers.trashRecording({ id: 'nope' })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(handlers.trashRecording({ id: 'gone' })).rejects.toMatchObject({ code: 'not_found' });
+    expect(shell.trashItem).not.toHaveBeenCalled();
+    expect(service.remove).not.toHaveBeenCalled();
+  });
+
+  it('answers how many records were cleared', async () => {
+    const { handlers } = await setup({});
+    expect(await handlers.clearFinished({})).toEqual({ removed: 3 });
+  });
+
+  it('writes the preferences only when they changed', async () => {
+    const { handlers, preferences } = await setup({});
+    await handlers.syncPreferences({ a: 1 } as never);
+    expect(preferences.set).not.toHaveBeenCalled();
+    await handlers.syncPreferences({ a: 2 } as never);
+    expect(preferences.set).toHaveBeenCalledTimes(1);
   });
 });

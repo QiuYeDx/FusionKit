@@ -1,10 +1,10 @@
 {
-  "title": "錄音",
+  "title": "系統錄音",
   "description": "錄製電腦正在播放的聲音，不是麥克風；全程在本機完成，不會上傳。",
-  "file_prefix": "錄音",
+  "file_prefix": "系統錄音",
   "unsupported": {
     "title": "暫不支援此平台",
-    "body": "錄音目前只能在 Windows 上使用。"
+    "body": "系統錄音目前只能在 Windows 上使用。"
   },
   "settings": {
     "title": "錄音設定",
@@ -29,6 +29,26 @@
     "prevent_sleep": "錄音時保持電腦喚醒",
     "prevent_sleep_hint": "避免長時間錄音被休眠中斷。",
     "locked": "錄音進行中，變更將用於下一次錄音。"
+  },
+  "shortcuts": {
+    "title": "快速鍵",
+    "enabled": "全域快速鍵",
+    "enabled_hint": "在其他程式位於前景時也能控制錄音。",
+    "action": {
+      "start": "開始錄音",
+      "pause": "暫停 / 繼續",
+      "stop": "停止並儲存",
+      "discard": "放棄錄音"
+    },
+    "none": "未設定",
+    "capture": "按下新的組合鍵…",
+    "capture_hint": "需要包含 Ctrl、Alt 或 Shift；按 Esc 取消。",
+    "change": "變更「{{action}}」的快速鍵",
+    "clear": "清除快速鍵",
+    "reset": "還原預設快速鍵",
+    "unavailable": "已被其他程式佔用，請換一個組合鍵。",
+    "discard_hint": "放棄錄音需要在 4 秒內連按兩次，避免誤刪。",
+    "tip": "{{label}}（{{keys}}）"
   },
   "record": {
     "start": "開始錄音",
@@ -58,7 +78,10 @@
   "list": {
     "title": "錄音紀錄",
     "empty": "還沒有錄音。錄好的檔案會出現在這裡。",
-    "folder": "儲存在：{{name}}"
+    "folder": "儲存在：{{name}}",
+    "clear": "清空紀錄",
+    "clear_description": "只會移除清單中已儲存的紀錄，音訊檔案不會被刪除。",
+    "retention": "清單保留最近 {{count}} 筆紀錄，關閉軟體後仍在；移除紀錄不會刪除音訊檔案。"
   },
   "spec": {
     "label": "擷取規格",
@@ -88,7 +111,11 @@
     "recover": "復原並儲存",
     "remove": "移除紀錄",
     "remove_unfinished": "刪除這段錄音",
-    "recover_hint": "這段錄音在上次關閉前沒有儲存完，音訊仍然保留，可以復原。"
+    "recover_hint": "這段錄音在上次關閉前沒有儲存完，音訊仍然保留，可以復原。",
+    "trash": "移到資源回收筒",
+    "trash_title": "把這個檔案移到資源回收筒？",
+    "trash_description": "檔案會被移到資源回收筒，清單中的紀錄也會一併移除。",
+    "trash_confirm": "移到資源回收筒"
   },
   "warning": {
     "source_ended": "錄音中途聲音來源中斷，之後的部分沒有錄下。",
@@ -100,7 +127,9 @@
     "failed": "錄音未能儲存：{{reason}}",
     "recovered": "已復原並儲存：{{name}}",
     "added_to_converter": "已加入影音轉換",
-    "background": "錄音仍在進行，回到本頁可停止。"
+    "background": "錄音仍在進行，回到本頁可停止。",
+    "cleared": "已清空 {{count}} 筆紀錄",
+    "trashed": "已移到資源回收筒：{{name}}"
   },
   "errors": {
     "platform_unsupported": "此平台不支援錄音。",
@@ -117,6 +146,16 @@
     "encode_failed": "編碼失敗，音訊已保留，可以稍後復原。",
     "publish_failed": "無法把檔案儲存到目標資料夾。",
     "not_found": "找不到這段錄音，可能已被移除。",
-    "unknown": "發生問題，請重試。"
+    "unknown": "發生問題，請重試。",
+    "shortcut_conflict": "這個快速鍵已經用於其他操作。"
+  },
+  "notice": {
+    "started": "錄音已開始",
+    "paused": "錄音已暫停",
+    "resumed": "錄音已繼續",
+    "stopped": "錄音已停止，正在儲存…",
+    "discardArm": "再按一次放棄錄音",
+    "discarded": "錄音已放棄",
+    "failed": "無法開始錄音"
   }
 }

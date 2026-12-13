@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import type { ElectronApplication } from 'playwright/test';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { BUNDLED_FFMPEG, launchMediaApp, openRoute, settle, shoot, shellCalls, stubDialogs, setAppearance } from '../media-converter/helpers/media-ui';
+import { BUNDLED_FFMPEG, launchMediaApp, openRoute, settle, shoot, shellCalls, stubDialogs, stubShell, setAppearance } from '../media-converter/helpers/media-ui';
 
 /**
  * The audio recorder in the real app, quiet. The system sound is replaced by a tone
@@ -74,6 +75,7 @@ describe.runIf(process.env.FUSIONKIT_RECORDER_E2E === 'real')('audio recorder wi
       const { page, app } = media;
       await setAppearance(page, { theme: 'light', language: 'zh', route: ROUTE });
       await stubDialogs(app, { directory: output });
+      await stubShell(app, path.resolve(run));
       await page.waitForFunction(() => document.querySelector('[data-testid=audio-recorder]')?.getAttribute('data-load') === 'ready');
       await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
       await page.waitForFunction(name => (document.querySelector('[data-slot=tool-config-panel] input') as HTMLInputElement | null)?.value === name, path.basename(output));
@@ -116,6 +118,57 @@ describe.runIf(process.env.FUSIONKIT_RECORDER_E2E === 'real')('audio recorder wi
   }, 180_000);
 });
 
+/**
+ * Presses a key chord for real (a keyboard event of the system, not of the page), so a global
+ * shortcut of the application answers it whichever window is in front.
+ */
+function pressChord(virtualKeys: readonly number[]): Promise<void> {
+  const script = [
+    "Add-Type -Namespace K -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte vk, byte scan, int flags, int extra);'",
+    `$keys = @(${virtualKeys.join(',')})`,
+    'foreach ($key in $keys) { [K.U]::keybd_event($key, 0, 0, 0) }',
+    'Start-Sleep -Milliseconds 80',
+    '[array]::Reverse($keys)',
+    'foreach ($key in $keys) { [K.U]::keybd_event($key, 0, 2, 0) }',
+  ].join('; ');
+  return new Promise((resolve, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('close', code => (code === 0 ? resolve() : reject(new Error(`keybd_event exit ${code}`))));
+  });
+}
+const VK = { ctrl: 0x11, alt: 0x12, shift: 0x10, f9: 0x78, f10: 0x79, f11: 0x7a, f12: 0x7b } as const;
+const chord = (key: number) => [VK.ctrl, VK.alt, VK.shift, key];
+
+/**
+ * By default a press of a key goes straight to the callback the main process gave the system
+ * (`globalShortcut.register` is wrapped), so a test run never types on the user's keyboard.
+ * With FUSIONKIT_RECORDER_E2E_KEYS=1 the keys are pressed for real, which also proves the system
+ * delivers them to the application.
+ */
+const REAL_KEYS = process.env.FUSIONKIT_RECORDER_E2E_KEYS === '1';
+type ShortcutGlobals = typeof globalThis & { __recorderKeys?: Map<string, () => void> };
+
+async function captureShortcuts(app: ElectronApplication) {
+  if (REAL_KEYS) return;
+  await app.evaluate(({ globalShortcut }) => {
+    const keys = (globalThis as ShortcutGlobals).__recorderKeys ??= new Map();
+    const unregister = globalShortcut.unregister.bind(globalShortcut);
+    globalShortcut.register = ((accelerator: string, callback: () => void) => { keys.set(accelerator, callback); return true; }) as typeof globalShortcut.register;
+    globalShortcut.unregister = ((accelerator: string) => { keys.delete(accelerator); unregister(accelerator); }) as typeof globalShortcut.unregister;
+  });
+}
+
+async function press(app: ElectronApplication, number: 9 | 10 | 11 | 12, { registered = true } = {}) {
+  if (REAL_KEYS) return pressChord(chord(VK[`f${number}` as 'f9']));
+  const pressed = await app.evaluate((_, accelerator) => {
+    const callback = (globalThis as ShortcutGlobals).__recorderKeys?.get(accelerator);
+    callback?.();
+    return Boolean(callback);
+  }, `Ctrl+Alt+Shift+F${number}`);
+  if (pressed !== registered) throw new Error(registered ? `No shortcut is registered for Ctrl+Alt+Shift+F${number}` : `Ctrl+Alt+Shift+F${number} is still registered`);
+}
+
 describe.runIf(RECORDER_E2E)('audio recorder (Electron)', () => {
   it('records the synthetic system sound, pauses, saves an MP3 and lists it', async () => {
     process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
@@ -131,7 +184,7 @@ describe.runIf(RECORDER_E2E)('audio recorder (Electron)', () => {
       await root.waitFor();
       expect(await root.getAttribute('data-platform')).toBe('supported');
       await page.waitForFunction(() => document.querySelector('[data-testid=audio-recorder]')?.getAttribute('data-load') === 'ready');
-      expect(await page.locator('h1').innerText()).toBe('录音');
+      expect(await page.locator('h1').innerText()).toBe('系统录音');
 
       // The folder comes from the (stubbed) main-process dialog.
       await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
@@ -169,7 +222,7 @@ describe.runIf(RECORDER_E2E)('audio recorder (Electron)', () => {
 
       const files = (await readdir(output)).filter(name => !name.startsWith('.'));
       expect(files).toHaveLength(1);
-      expect(files[0]).toMatch(/^录音 .*\.mp3$/);
+      expect(files[0]).toMatch(/^系统录音 .*\.mp3$/);
       expect(await readdir(output)).toEqual(files);
       const file = path.join(output, files[0]);
       expect((await stat(file)).size).toBeGreaterThan(10_000);
@@ -186,4 +239,121 @@ describe.runIf(RECORDER_E2E)('audio recorder (Electron)', () => {
       await media.close();
     }
   }, 180_000);
-});
+
+  it('is controlled by global shortcuts, rebinds a key, and tidies the list', async () => {
+    process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
+    const run = await createTestRun(ARTIFACTS, 'keys-');
+    const output = path.join(run, 'out');
+    await mkdir(output, { recursive: true });
+    const media = await launchMediaApp({ run, size: { width: 1080, height: 1100 } });
+    try {
+      const { page, app } = media;
+      await setAppearance(page, { theme: 'light', language: 'zh', route: ROUTE });
+      await stubDialogs(app, { directory: output });
+      await stubShell(app, path.resolve(run));
+      await captureShortcuts(app);
+      await page.waitForFunction(() => document.querySelector('[data-testid=audio-recorder]')?.getAttribute('data-load') === 'ready');
+      await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
+      await page.waitForFunction(name => (document.querySelector('[data-slot=tool-config-panel] input') as HTMLInputElement | null)?.value === name, path.basename(output));
+      await page.locator('[data-testid=recorder-format-wav]').click();
+
+      const phase = () => page.locator('[data-testid=recorder-panel]').getAttribute('data-phase');
+      const waitPhase = (expected: string) => page.waitForFunction(value => document.querySelector('[data-testid=recorder-panel]')?.getAttribute('data-phase') === value, expected, { timeout: 20_000 });
+      const key = (action: string) => page.locator(`[data-testid=recorder-shortcut-${action}-key]`);
+
+      // The defaults, spelled out.
+      expect(await key('start').innerText()).toBe('Ctrl + Alt + R');
+      expect(await key('pause').innerText()).toBe('Ctrl + Alt + P');
+      expect(await key('stop').innerText()).toBe('Ctrl + Alt + S');
+      expect(await key('discard').innerText()).toBe('Ctrl + Alt + D');
+
+      // Typing a new key: Escape cancels (and does not leave the page), a key another action uses is refused.
+      const url = page.url();
+      await key('start').click();
+      expect(await key('start').getAttribute('data-capturing')).toBe('true');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      expect(await key('start').getAttribute('data-capturing')).toBeNull();
+      expect(page.url()).toBe(url);
+      await key('start').click();
+      await page.keyboard.press('Control+Alt+P');
+      await page.waitForTimeout(300);
+      expect(await key('start').innerText()).toBe('Ctrl + Alt + R');
+      expect(await page.locator('[data-sonner-toast]').allInnerTexts()).toEqual(expect.arrayContaining([expect.stringContaining('已经用于其他操作')]));
+
+      // Rare keys, so a running copy of the application does not get in the way of the test.
+      for (const [action, combo, shown] of [
+        ['start', 'Control+Alt+Shift+F9', 'Ctrl + Alt + Shift + F9'], ['pause', 'Control+Alt+Shift+F10', 'Ctrl + Alt + Shift + F10'],
+        ['stop', 'Control+Alt+Shift+F11', 'Ctrl + Alt + Shift + F11'], ['discard', 'Control+Alt+Shift+F12', 'Ctrl + Alt + Shift + F12'],
+      ] as const) {
+        await key(action).click();
+        await page.keyboard.press(combo);
+        await page.waitForFunction(([name, text]) => document.querySelector(`[data-testid=recorder-shortcut-${name}-key]`)?.textContent === text, [action, shown]);
+      }
+      for (const action of ['start', 'pause', 'stop', 'discard']) {
+        await page.waitForFunction(name => document.querySelector(`[data-testid=recorder-shortcut-${name}]`)?.getAttribute('data-status') === 'active', action, { timeout: 10_000 });
+      }
+      await shoot(page, run, '1-shortcuts');
+
+      // Start, pause, resume and stop, by the real keyboard.
+      await press(app, 9);
+      await waitPhase('recording');
+      expect(await page.locator('[data-testid=recorder-spec]').getAttribute('data-actual')).toBe('true');
+      await press(app, 10);
+      await waitPhase('paused');
+      await press(app, 10);
+      await waitPhase('recording');
+      await page.waitForTimeout(1500);
+      await press(app, 11);
+      await page.locator('[data-testid=recorder-item][data-status=done]').waitFor({ timeout: 60_000 });
+      expect(await phase()).toBe('idle');
+      expect((await readdir(output)).filter(name => name.endsWith('.wav'))).toHaveLength(1);
+
+      // Discarding needs two presses.
+      await press(app, 9);
+      await waitPhase('recording');
+      await press(app, 12);
+      await page.waitForTimeout(600);
+      expect(await phase()).toBe('recording');
+      await press(app, 12);
+      await waitPhase('idle');
+      await page.waitForTimeout(500);
+      expect(await page.locator('[data-testid=recorder-item]').count()).toBe(1);
+
+      // Switched off, a key does nothing.
+      await page.locator('[data-testid=recorder-shortcuts-enabled] button[role=switch]').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=recorder-shortcut-start]')?.getAttribute('data-status') === 'inactive');
+      await press(app, 9, { registered: false });
+      await page.waitForTimeout(1200);
+      expect(await phase()).toBe('idle');
+      await page.locator('[data-testid=recorder-shortcuts-enabled] button[role=switch]').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=recorder-shortcut-start]')?.getAttribute('data-status') === 'active');
+
+      // The list: clearing keeps the file; a file can be sent to the recycle bin.
+      await shoot(page, run, '2-list');
+      expect(await page.locator('[data-testid=recorder-retention]').innerText()).toContain('30');
+      await page.locator('[data-testid=recorder-clear]').click();
+      await page.locator('[data-testid=recorder-empty]').waitFor();
+      expect((await readdir(output)).filter(name => name.endsWith('.wav'))).toHaveLength(1);
+
+      await press(app, 9);
+      await waitPhase('recording');
+      await page.waitForTimeout(1200);
+      await press(app, 11);
+      await page.locator('[data-testid=recorder-item][data-status=done]').waitFor({ timeout: 60_000 });
+      expect((await readdir(output)).filter(name => name.endsWith('.wav'))).toHaveLength(2);
+      await page.locator('[data-testid=recorder-item-trash]').click();
+      await shoot(page, run, '3-trash-confirm');
+      await page.locator('[role=dialog] button', { hasText: '移到回收站' }).click();
+      await page.locator('[data-testid=recorder-empty]').waitFor();
+      expect((await readdir(output)).filter(name => name.endsWith('.wav'))).toHaveLength(1);
+      expect((await shellCalls(app)).filter(call => call.kind === 'trashItem')).toHaveLength(1);
+
+      // The default keys come back.
+      await page.locator('[data-testid=recorder-shortcuts-reset]').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=recorder-shortcut-start-key]')?.textContent === 'Ctrl + Alt + R');
+      expect(media.errors).toEqual([]);
+    } finally {
+      await media.close();
+    }
+  }, 240_000);});
