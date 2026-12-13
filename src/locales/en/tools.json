@@ -21,7 +21,8 @@
     "local_subtitle_transcriber": "Local Subtitle Transcriber",
     "name_translator": "Name Translator",
     "text_translator": "Long Text Translator",
-    "media_converter": "Media Converter"
+    "media_converter": "Media Converter",
+    "audio_recorder": "Audio Recorder"
   },
   "field_desc": {
     "subtitle_translator": "Translate subtitle files with AI models",
@@ -31,6 +32,7 @@
     "name_translator": "Tick files and folders (including nested items), translate their names with AI, review and edit, then rename in one go with undo",
     "text_translator": "Import TXT or Markdown or paste text, compare source and translation segment by segment, try a sample, pause and resume, then review and export",
     "media_converter": "Compress videos, convert audio and video formats or extract audio, all on this computer with nothing uploaded",
+    "audio_recorder": "Record the sound your computer plays (not the microphone) as MP3, FLAC and more, all on this computer",
     "subtitle_studio": "Transcribe, translate and batch export bilingual subtitles"
   },
   "chips": {
@@ -40,6 +42,8 @@
     "text_translator_markdown": "Markdown",
     "media_converter_tasks": "Compress · Convert · Extract audio",
     "media_converter_local": "On this computer · No upload",
+    "audio_recorder_source": "System sound · No microphone",
+    "audio_recorder_formats": "MP3 · FLAC · WAV",
     "local_offline": "Offline transcription",
     "local_batch_formats": "Batch · SRT/LRC",
     "studio_transcription": "Local transcription",

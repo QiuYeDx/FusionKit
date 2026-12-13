@@ -19,7 +19,8 @@
       "translator": "長文本翻譯"
     },
     "media": {
-      "converter": "影音轉換"
+      "converter": "影音轉換",
+      "recorder": "錄音"
     },
     "help": "說明"
   },

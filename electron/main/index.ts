@@ -76,6 +76,7 @@ import { registerSubtitleStudio } from "./subtitle-studio";
 import { registerTranslationKnowledge } from "./translation-knowledge";
 import { registerLongText } from "./long-text";
 import { registerMediaConverter } from "./media-converter";
+import { registerAudioRecorder, isCaptureWindow } from "./audio-recorder";
 import { createSharedResourceApplicationShutdown, createResourceConsumerLifecycle } from "./app-shutdown";
 import { SpeechResourceService } from "./speech-resources/service";
 import { SPEECH_CUDA_RESOURCE_ID } from "./speech-resources/catalog";
@@ -130,6 +131,7 @@ let win: BrowserWindow | null = null;
 let subtitleStudio: ReturnType<typeof registerSubtitleStudio> | undefined;
 let translationKnowledge: ReturnType<typeof registerTranslationKnowledge> | undefined;
 let mediaConverter: ReturnType<typeof registerMediaConverter> | undefined;
+let audioRecorder: ReturnType<typeof registerAudioRecorder> | undefined;
 let localSubtitleServerLifecycle: LocalSubtitleServerAppLifecycle | undefined;
 let translationService: TranslationService = new TranslationService();
 const subtitleTranslationDirectoryCapabilities =
@@ -312,6 +314,14 @@ app.whenReady().then(async () => {
   try { mediaConverter = registerMediaConverter({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
     userDataPath: app.getPath("userData"), platform: process.platform }); }
   catch { console.error("Media converter initialization failed."); }
+  try { audioRecorder = registerAudioRecorder({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
+    userDataPath: app.getPath("userData"), platform: process.platform,
+    hostPreloadPath: path.join(__dirname, "../preload/audio-recorder-host.mjs"),
+    loadHostPage: (window) => VITE_DEV_SERVER_URL
+      ? window.loadURL(new URL("audio-recorder-host.html", VITE_DEV_SERVER_URL).href)
+      : window.loadFile(path.join(RENDERER_DIST, "audio-recorder-host.html")),
+    addToConverter: (filePath) => mediaConverter?.addPaths([filePath]) ?? Promise.resolve(false) }); }
+  catch { console.error("Audio recorder initialization failed."); }
   const localSubtitleInputAuthorizations =
     new LocalSubtitleInputAuthorizationRegistry();
   const localSubtitleOutputAuthorizations =
@@ -431,6 +441,7 @@ app.whenReady().then(async () => {
     createSharedResourceApplicationShutdown({
       resources: { fence: () => speechResources.fence(), async shutdown() { await speechResources.shutdown(); detachSpeechResources(); } },
       runtimes: [localSubtitleResourceConsumer, { shutdown: reason => subtitleStudio?.dispose(reason) ?? Promise.resolve() }, { shutdown: () => translationKnowledge?.dispose() ?? Promise.resolve() },
+        { shutdown: () => audioRecorder?.shutdown() ?? Promise.resolve() },
         { shutdown: reason => mediaConverter?.shutdown(reason) ?? Promise.resolve() }],
       smokeServer: speechResourceSmoke,
     }),
@@ -536,12 +547,19 @@ app.whenReady().then(async () => {
   setupSystemSetupIPC({ resourcesPath: app.isPackaged ? process.resourcesPath : undefined });
 
   app.on("activate", () => {
-    const allWindows = BrowserWindow.getAllWindows();
+    const allWindows = BrowserWindow.getAllWindows().filter((window) => !isCaptureWindow(window));
     if (allWindows.length) {
       allWindows[0].focus();
     } else {
       createWindow();
     }
+  });
+});
+
+// The hidden audio-capture window must not keep the application alive once its last real window is gone.
+app.on("browser-window-created", (_event, created) => {
+  created.once("closed", () => {
+    if (process.platform !== "darwin" && BrowserWindow.getAllWindows().every((window) => isCaptureWindow(window))) app.quit();
   });
 });
 

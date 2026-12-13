@@ -150,6 +150,7 @@ export const I18N_USAGE_MANIFEST = [
       "tools:fields.name_translator",
       "tools:fields.text_translator",
       "tools:fields.media_converter",
+      "tools:fields.audio_recorder",
     ],
   },
   {
@@ -162,6 +163,7 @@ export const I18N_USAGE_MANIFEST = [
       "tools:field_desc.name_translator",
       "tools:field_desc.text_translator",
       "tools:field_desc.media_converter",
+      "tools:field_desc.audio_recorder",
     ],
   },
   {
@@ -176,6 +178,8 @@ export const I18N_USAGE_MANIFEST = [
       "tools:chips.text_translator_markdown",
       "tools:chips.media_converter_tasks",
       "tools:chips.media_converter_local",
+      "tools:chips.audio_recorder_source",
+      "tools:chips.audio_recorder_formats",
     ],
   },
   {
@@ -192,6 +196,7 @@ export const I18N_USAGE_MANIFEST = [
       "common:menu.rename.name_translator",
       "common:menu.text.translator",
       "common:menu.media.converter",
+      "common:menu.media.recorder",
     ],
   },
   {

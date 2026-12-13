@@ -1,0 +1,113 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { CircleAlert, FileAudio, FolderOpen, History, LoaderCircle, RefreshCw, RotateCcw, Shuffle, X } from "lucide-react";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import { type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
+import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
+import { showToast } from "@/utils/toast";
+import { ToolPanel } from "../../_shared/ui/ToolPanel";
+import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
+import { StudioTaskQueue, StudioTaskQueueRow } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
+import { formatBytes, formatDurationMs } from "../MediaConverter/format";
+import { captureSummary, ERROR_LABELS, savedFormatSummary, STATUS_LABELS, warningLabel } from "./labels";
+
+/**
+ * Earlier recordings, newest first, in the queue-row layout of the other tools: the name, what
+ * happened to it, and the actions its state allows. A recording the last run did not finish keeps
+ * its audio and offers to recover it.
+ */
+export function RecordingsList({ snapshot, controller, language }: { snapshot: RecorderSnapshot | null; controller: RecorderController; language: string }) {
+  const { t } = useTranslation("recorder");
+  const [removing, setRemoving] = useState<RecordingItem | null>(null);
+  const items = snapshot?.recordings ?? [];
+
+  const perform = (work: () => Promise<void>, success?: string) => {
+    work().then(() => { if (success) showToast(success, "success"); }, error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"));
+  };
+
+  return (
+    <ToolPanel
+      icon={History}
+      title={t("list.title")}
+      badge={items.length ? <span className="text-xs font-normal text-muted-foreground tabular-nums">{items.length}</span> : undefined}
+    >
+      {items.length === 0 ? (
+        <p data-testid="recorder-empty" className="px-3 py-8 text-center text-xs leading-5 text-muted-foreground">{t("list.empty")}</p>
+      ) : (
+        <StudioTaskQueue data-testid="recorder-list" aria-label={t("list.title")}>
+          {items.map(item => (
+            <RecordingRow
+              key={item.id}
+              item={item}
+              language={language}
+              onReveal={() => perform(() => controller.reveal(item.id))}
+              onConvert={() => perform(() => controller.openInConverter(item.id), t("toast.added_to_converter"))}
+              onRecover={() => perform(() => controller.recover(item.id))}
+              onRemove={() => (item.status === "done" || item.status === "encoding" ? perform(() => controller.remove(item.id)) : setRemoving(item))}
+            />
+          ))}
+        </StudioTaskQueue>
+      )}
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={open => { if (!open) setRemoving(null); }}
+        title={t("item.remove_unfinished")}
+        description={removing?.fileName ?? ""}
+        confirmText={t("item.remove_unfinished")}
+        onConfirm={() => { if (removing) perform(() => controller.remove(removing.id)); }}
+      />
+    </ToolPanel>
+  );
+}
+
+function RecordingRow({ item, language, onReveal, onConvert, onRecover, onRemove }: {
+  item: RecordingItem; language: string; onReveal: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
+}) {
+  const { t } = useTranslation("recorder");
+  const statusIcon = item.status === "encoding" ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
+    : item.status === "done" && item.fileAvailable ? <FileAudio aria-hidden className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+    : item.status === "done" ? <CircleAlert aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+    : item.status === "interrupted" ? <RotateCcw aria-hidden className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+    : <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />;
+  const duration = formatDurationMs(item.durationMs, language);
+  const format = savedFormatSummary(t, item.format, item.bitrateKbps);
+  const meta = item.sizeBytes === null
+    ? t("item.meta_no_size", { duration, format })
+    : t("item.meta", { duration, size: formatBytes(item.sizeBytes, language), format });
+  const warning = warningLabel(item.warning);
+  const note = item.status === "failed" && item.failure ? t(ERROR_LABELS[item.failure])
+    : item.status === "interrupted" ? t("item.recover_hint")
+    : item.status === "done" && !item.fileAvailable ? t("item.file_missing")
+    : warning ? t(warning) : null;
+  const unfinished = item.status === "failed" || item.status === "interrupted";
+
+  const actions = <>
+    {item.status === "done" && item.fileAvailable ? <>
+      <StudioIconButton data-testid="recorder-item-reveal" label={t("item.reveal")} onClick={onReveal}><FolderOpen /></StudioIconButton>
+      <StudioIconButton data-testid="recorder-item-convert" label={t("item.convert")} onClick={onConvert}><Shuffle /></StudioIconButton>
+    </> : null}
+    {unfinished ? <StudioIconButton data-testid="recorder-item-recover" label={t("item.recover")} onClick={onRecover}><RefreshCw /></StudioIconButton> : null}
+    {item.status !== "encoding" ? (
+      <StudioIconButton data-testid="recorder-item-remove" label={unfinished ? t("item.remove_unfinished") : t("item.remove")} onClick={onRemove}><X /></StudioIconButton>
+    ) : null}
+  </>;
+
+  return (
+    <StudioTaskQueueRow
+      data-testid="recorder-item"
+      data-status={item.status}
+      name={item.fileName}
+      icon={statusIcon}
+      actions={actions}
+      metadata={<>
+        <span>{t(STATUS_LABELS[item.status])}</span>
+        <span aria-hidden>·</span>
+        <span>{meta}</span>
+        <span aria-hidden>·</span>
+        <span data-testid="recorder-item-spec" className="tabular-nums">{captureSummary(t, item.capture)}</span>
+      </>}
+    >
+      {note ? <p data-testid="recorder-item-note" className="mt-0.5 pl-[23px] text-[11px] leading-relaxed text-muted-foreground">{note}</p> : null}
+    </StudioTaskQueueRow>
+  );
+}

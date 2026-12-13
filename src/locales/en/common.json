@@ -19,7 +19,8 @@
       "translator": "Long Text Translator"
     },
     "media": {
-      "converter": "Media Converter"
+      "converter": "Media Converter",
+      "recorder": "Audio Recorder"
     },
     "help": "Help"
   },

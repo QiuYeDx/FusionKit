@@ -1,0 +1,122 @@
+{
+  "title": "Audio Recorder",
+  "description": "Record the sound your computer is playing, not the microphone. Everything stays on this computer.",
+  "file_prefix": "Recording",
+  "unsupported": {
+    "title": "Not available on this platform",
+    "body": "The audio recorder is only available on Windows."
+  },
+  "settings": {
+    "title": "Recording settings",
+    "source_label": "Source",
+    "source_value": "System sound (no microphone)",
+    "source_hint": "Records everything the computer plays, such as a browser, a player or the other side of a meeting.",
+    "format_label": "Format",
+    "format_hint": {
+      "mp3": "Universal and small; plays almost everywhere.",
+      "flac": "Lossless compression: the same quality in a larger file.",
+      "wav": "Uncompressed and the largest, good for editing afterwards.",
+      "m4a": "AAC: small files, good for phones and Apple devices.",
+      "opus": "The smallest file at the same quality, good for speech."
+    },
+    "quality_label": "Quality",
+    "quality_option": "{{kbps}} kbps",
+    "output_label": "Save to",
+    "output_select": "Choose a folder",
+    "output_reset": "Use the default folder",
+    "exclude_own": "Leave out FusionKit's own sound",
+    "exclude_own_hint": "Keeps notification sounds of this app out of the recording.",
+    "prevent_sleep": "Keep the computer awake while recording",
+    "prevent_sleep_hint": "Stops a long recording from being cut off by sleep.",
+    "locked": "A recording is running; changes apply to the next one."
+  },
+  "record": {
+    "start": "Start recording",
+    "pause": "Pause",
+    "resume": "Resume",
+    "stop": "Stop and save",
+    "discard": "Discard recording",
+    "status": {
+      "idle": "Ready",
+      "starting": "Starting…",
+      "recording": "Recording",
+      "paused": "Paused"
+    },
+    "idle_hint": "Press “Start recording”, then play the sound you want to capture.",
+    "starting_hint": "Connecting to the system sound…",
+    "paused_hint": "Paused. Sound played meanwhile is not recorded.",
+    "silence_hint": "No sound for {{seconds}} seconds. Check that something is playing and the output device is not muted.",
+    "low_disk": "Disk space is running low. What is recorded will be saved before it runs out.",
+    "meter_left": "L",
+    "meter_right": "R",
+    "meter_label": "Sound level",
+    "elapsed_label": "Recorded time",
+    "discard_title": "Discard this recording?",
+    "discard_description": "What has been recorded will be deleted and cannot be restored.",
+    "discard_confirm": "Discard"
+  },
+  "list": {
+    "title": "Recordings",
+    "empty": "No recordings yet. Finished files appear here.",
+    "folder": "Saved in: {{name}}"
+  },
+  "spec": {
+    "label": "Capture format",
+    "actual_label": "Captured as",
+    "line": "{{rate}} · {{depth}}-bit · {{channels}}",
+    "stereo": "Stereo",
+    "mono": "Mono",
+    "channels_count": "{{count}} channels",
+    "fixed_hint": "A fixed format. MP3, M4A and Opus are compressed again when saved; WAV and FLAC lose nothing.",
+    "system_output": "System output: {{format}}",
+    "converted": ", converted",
+    "lossless": "Lossless",
+    "lossy": "{{format}} {{kbps}} kbps"
+  },
+  "item": {
+    "status": {
+      "encoding": "Saving…",
+      "done": "Saved",
+      "failed": "Could not save",
+      "interrupted": "Not finished last time"
+    },
+    "meta": "{{duration}} · {{size}} · {{format}}",
+    "meta_no_size": "{{duration}} · {{format}}",
+    "file_missing": "The file is no longer there",
+    "reveal": "Show in folder",
+    "convert": "Convert format",
+    "recover": "Recover and save",
+    "remove": "Remove from list",
+    "remove_unfinished": "Delete this recording",
+    "recover_hint": "This recording was not saved before the app closed. Its audio is still kept and can be recovered."
+  },
+  "warning": {
+    "source_ended": "The sound source stopped partway; what came after was not recorded.",
+    "disk_space_low": "The disk ran low on space, so the recording ended early.",
+    "size_limit": "The file reached its size limit and the recording ended."
+  },
+  "toast": {
+    "saved": "Saved: {{name}}",
+    "failed": "The recording could not be saved: {{reason}}",
+    "recovered": "Recovered and saved: {{name}}",
+    "added_to_converter": "Added to Media Converter",
+    "background": "Still recording. Come back to this page to stop."
+  },
+  "errors": {
+    "platform_unsupported": "Recording is not available on this platform.",
+    "invalid_request": "The request was not valid. Try again.",
+    "busy": "The recorder is busy. Try again in a moment.",
+    "already_recording": "Already recording.",
+    "not_recording": "Nothing is being recorded.",
+    "capture_failed": "The system sound could not be captured. Check that an output device is available and try again.",
+    "source_ended": "The sound source stopped.",
+    "output_dir_unwritable": "The save folder cannot be written to. Choose another one.",
+    "disk_space_low": "The disk is low on space.",
+    "size_limit": "The file reached its size limit.",
+    "runtime_unavailable": "The encoder is not available. Check the local components in Settings, or use WAV.",
+    "encode_failed": "Encoding failed. The audio is kept and can be recovered later.",
+    "publish_failed": "The file could not be saved to the folder.",
+    "not_found": "That recording was not found; it may have been removed.",
+    "unknown": "Something went wrong. Try again."
+  }
+}

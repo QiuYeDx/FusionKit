@@ -1,0 +1,122 @@
+{
+  "title": "录音",
+  "description": "录制电脑正在播放的声音，不是麦克风；全程在本机完成，不上传。",
+  "file_prefix": "录音",
+  "unsupported": {
+    "title": "暂不支持此平台",
+    "body": "录音目前只能在 Windows 上使用。"
+  },
+  "settings": {
+    "title": "录音设置",
+    "source_label": "录制来源",
+    "source_value": "系统声音（不含麦克风）",
+    "source_hint": "录下电脑播放的所有声音，例如浏览器、播放器和会议里对方的声音。",
+    "format_label": "保存格式",
+    "format_hint": {
+      "mp3": "通用，体积小，几乎所有设备都能播放。",
+      "flac": "无损压缩，音质不变，体积较大。",
+      "wav": "不压缩，体积最大，适合后期处理。",
+      "m4a": "AAC 编码，体积小，适合手机和 Apple 设备。",
+      "opus": "同等音质下体积最小，适合语音。"
+    },
+    "quality_label": "音质",
+    "quality_option": "{{kbps}} kbps",
+    "output_label": "保存位置",
+    "output_select": "选择保存文件夹",
+    "output_reset": "恢复默认位置",
+    "exclude_own": "不录制 FusionKit 自己的声音",
+    "exclude_own_hint": "避免把提示音等本软件发出的声音录进去。",
+    "prevent_sleep": "录音时保持电脑唤醒",
+    "prevent_sleep_hint": "防止长时间录音被休眠打断。",
+    "locked": "录音进行中，改动将用于下一次录音。"
+  },
+  "record": {
+    "start": "开始录音",
+    "pause": "暂停",
+    "resume": "继续",
+    "stop": "停止并保存",
+    "discard": "放弃录音",
+    "status": {
+      "idle": "准备就绪",
+      "starting": "正在启动…",
+      "recording": "正在录音",
+      "paused": "已暂停"
+    },
+    "idle_hint": "点击“开始录音”，再播放想录的声音。",
+    "starting_hint": "正在连接系统声音…",
+    "paused_hint": "录音已暂停，暂停期间的声音不会被录下。",
+    "silence_hint": "已有 {{seconds}} 秒没有听到声音。请确认声音正在播放，且输出设备没有静音。",
+    "low_disk": "磁盘剩余空间不足，空间耗尽前会自动保存已录的内容。",
+    "meter_left": "左",
+    "meter_right": "右",
+    "meter_label": "声音电平",
+    "elapsed_label": "已录制时长",
+    "discard_title": "放弃这段录音？",
+    "discard_description": "已录制的内容将被删除，无法恢复。",
+    "discard_confirm": "放弃"
+  },
+  "list": {
+    "title": "录音记录",
+    "empty": "还没有录音。录好的文件会出现在这里。",
+    "folder": "保存在：{{name}}"
+  },
+  "spec": {
+    "label": "采集规格",
+    "actual_label": "实际采集",
+    "line": "{{rate}} · {{depth}} 位 · {{channels}}",
+    "stereo": "立体声",
+    "mono": "单声道",
+    "channels_count": "{{count}} 声道",
+    "fixed_hint": "固定规格；保存为 MP3、M4A、Opus 时会再压缩，WAV、FLAC 不损失音质。",
+    "system_output": "系统输出：{{format}}",
+    "converted": "，已转换",
+    "lossless": "无损",
+    "lossy": "{{format}} {{kbps}} kbps"
+  },
+  "item": {
+    "status": {
+      "encoding": "正在保存…",
+      "done": "已保存",
+      "failed": "未能保存",
+      "interrupted": "上次未正常结束"
+    },
+    "meta": "{{duration}} · {{size}} · {{format}}",
+    "meta_no_size": "{{duration}} · {{format}}",
+    "file_missing": "文件已不在原位置",
+    "reveal": "在文件夹中显示",
+    "convert": "转换格式",
+    "recover": "恢复并保存",
+    "remove": "移除记录",
+    "remove_unfinished": "删除这段录音",
+    "recover_hint": "这段录音在上次关闭前没有保存完，音频仍然保留，可以恢复。"
+  },
+  "warning": {
+    "source_ended": "录音中途声音来源中断，之后的部分没有录下。",
+    "disk_space_low": "磁盘空间不足，录音提前结束。",
+    "size_limit": "已达到单个文件的大小上限，录音自动结束。"
+  },
+  "toast": {
+    "saved": "已保存：{{name}}",
+    "failed": "录音未能保存：{{reason}}",
+    "recovered": "已恢复并保存：{{name}}",
+    "added_to_converter": "已加入音视频转换",
+    "background": "录音仍在进行，回到本页可停止。"
+  },
+  "errors": {
+    "platform_unsupported": "此平台不支持录音。",
+    "invalid_request": "请求无效，请重试。",
+    "busy": "录音工具正忙，请稍后重试。",
+    "already_recording": "已经在录音了。",
+    "not_recording": "当前没有在录音。",
+    "capture_failed": "无法获取系统声音。请检查系统是否有可用的输出设备后重试。",
+    "source_ended": "声音来源中断了。",
+    "output_dir_unwritable": "无法写入保存文件夹，请选择其他位置。",
+    "disk_space_low": "磁盘空间不足。",
+    "size_limit": "已达到单个文件的大小上限。",
+    "runtime_unavailable": "编码组件不可用，请到设置里检查本地组件，或改用 WAV 格式。",
+    "encode_failed": "编码失败，音频已保留，可以稍后恢复。",
+    "publish_failed": "无法把文件保存到目标文件夹。",
+    "not_found": "找不到这段录音，可能已被移除。",
+    "unknown": "出了点问题，请重试。"
+  }
+}

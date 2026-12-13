@@ -1,0 +1,195 @@
+import { useSyncExternalStore } from 'react';
+import {
+  RECORDER_ERROR_CODES,
+  recorderSnapshotSchema,
+  type LevelEvent,
+  type RecorderApi,
+  type RecorderErrorCode,
+  type RecorderResult,
+  type RecorderSnapshot,
+  type StartRequest,
+} from '@/audio-recorder/contract';
+
+/**
+ * The renderer's view of the audio recorder: one module singleton that pages read through
+ * `useSyncExternalStore`. The main process owns the recording; this keeps its last snapshot (a
+ * snapshot older than the one applied is dropped), and the meter lives in a store of its own so the
+ * fifteen events a second re-render only the meter and the timer. The controller stays subscribed
+ * when the page unmounts, so a recording made in the background is still followed.
+ */
+
+/** A failed `window.audioRecorder` call; `code` selects the message (`recorder:errors.<code>`). */
+export class RecorderClientError extends Error {
+  constructor(readonly code: RecorderErrorCode, options?: ErrorOptions) {
+    super(code, options);
+    this.name = 'RecorderClientError';
+  }
+}
+
+export const recorderErrorCodeOf = (error: unknown): RecorderErrorCode => error instanceof RecorderClientError ? error.code : 'unknown';
+
+const isErrorCode = (value: unknown): value is RecorderErrorCode => typeof value === 'string' && (RECORDER_ERROR_CODES as readonly string[]).includes(value);
+
+/** The value of a successful call, else a `RecorderClientError`; a rejected invoke or a malformed answer is `unknown`. */
+export async function unwrapRecorderResult<T>(pending: Promise<RecorderResult<T>>): Promise<T> {
+  let result: RecorderResult<T>;
+  try {
+    result = await pending;
+  } catch (cause) {
+    throw new RecorderClientError('unknown', { cause });
+  }
+  if (result?.ok === true) return result.value;
+  const code: unknown = result?.ok === false ? result.error?.code : undefined;
+  throw new RecorderClientError(isErrorCode(code) ? code : 'unknown');
+}
+
+export interface RecorderState {
+  /** `idle` before the first subscriber; `failed` when the snapshot could not be read (see `error`). */
+  readonly phase: 'idle' | 'loading' | 'ready' | 'failed';
+  readonly error: RecorderErrorCode | null;
+  readonly snapshot: RecorderSnapshot | null;
+}
+
+const EMPTY_STATE: RecorderState = Object.freeze({ phase: 'idle', error: null, snapshot: null });
+
+/** What the meter and the timer show; `recordedMs` is the main process's own count. */
+export interface RecorderLevel {
+  readonly recordedMs: number;
+  readonly peak: readonly [number, number];
+  readonly silentMs: number;
+}
+const NO_LEVEL: RecorderLevel = Object.freeze({ recordedMs: 0, peak: Object.freeze([0, 0]) as readonly [number, number], silentMs: 0 });
+
+export interface RecorderControllerOptions {
+  readonly getApi?: () => RecorderApi | undefined;
+}
+
+type Listener = () => void;
+
+export class RecorderController {
+  readonly #getApi: () => RecorderApi | undefined;
+  readonly #listeners = new Set<Listener>();
+  readonly #levelListeners = new Set<Listener>();
+  #state: RecorderState = EMPTY_STATE;
+  #level: RecorderLevel = NO_LEVEL;
+  #load?: Promise<void>;
+  #unsubscribe: Array<() => void> = [];
+  /** Snapshots that arrive while the first one is being read; the newest wins. */
+  #buffer: RecorderSnapshot[] | null = null;
+
+  constructor(options: RecorderControllerOptions = {}) {
+    this.#getApi = options.getApi ?? (() => (typeof window === 'undefined' ? undefined : window.audioRecorder));
+  }
+
+  getState = (): RecorderState => this.#state;
+  getLevel = (): RecorderLevel => this.#level;
+
+  /** The first subscriber reads the snapshot; a failed read is tried again by the next one. */
+  subscribe = (listener: Listener): (() => void) => {
+    this.#listeners.add(listener);
+    if (this.#state.phase === 'idle' || this.#state.phase === 'failed') void this.load();
+    return () => { this.#listeners.delete(listener); };
+  };
+
+  subscribeLevel = (listener: Listener): (() => void) => {
+    this.#levelListeners.add(listener);
+    return () => { this.#levelListeners.delete(listener); };
+  };
+
+  #emit(change: Partial<RecorderState>) {
+    this.#state = Object.freeze({ ...this.#state, ...change });
+    for (const listener of [...this.#listeners]) { try { listener(); } catch { /* A view cannot stop the others. */ } }
+  }
+
+  #emitLevel(level: RecorderLevel) {
+    this.#level = level;
+    for (const listener of [...this.#levelListeners]) { try { listener(); } catch { /* Same. */ } }
+  }
+
+  #apply(snapshot: RecorderSnapshot) {
+    const current = this.#state.snapshot;
+    if (current && snapshot.revision <= current.revision) return;
+    // The meter is only meaningful while a recording runs.
+    if (snapshot.phase === 'idle' && this.#level !== NO_LEVEL) this.#emitLevel(NO_LEVEL);
+    this.#emit({ phase: 'ready', error: null, snapshot });
+  }
+
+  load = (): Promise<void> => {
+    if (this.#load) return this.#load;
+    const api = this.#getApi();
+    if (!api || !api.supported) {
+      this.#emit({ phase: 'failed', error: 'platform_unsupported' });
+      return Promise.resolve();
+    }
+    if (!this.#unsubscribe.length) {
+      this.#unsubscribe = [
+        api.onChanged(snapshot => { if (this.#buffer) this.#buffer.push(snapshot); else this.#apply(snapshot); }),
+        api.onLevel(event => this.#onLevel(event)),
+      ];
+    }
+    this.#buffer = [];
+    this.#load = Promise.resolve().then(async () => {
+      const raw = await unwrapRecorderResult(api.getSnapshot());
+      const parsed = recorderSnapshotSchema.safeParse(raw);
+      if (!parsed.success) throw new RecorderClientError('unknown');
+      const buffered = this.#buffer ?? [];
+      this.#buffer = null;
+      this.#apply(parsed.data);
+      for (const snapshot of buffered) this.#apply(snapshot);
+    }).catch(error => {
+      this.#buffer = null;
+      this.#emit({ phase: 'failed', error: recorderErrorCodeOf(error) });
+    }).finally(() => { this.#load = undefined; });
+    this.#emit({ phase: 'loading', error: null });
+    return this.#load;
+  };
+
+  #onLevel(event: LevelEvent) {
+    if (this.#state.snapshot?.phase !== 'recording') return;
+    this.#emitLevel({ recordedMs: event.recordedMs, peak: event.peak, silentMs: event.silentMs });
+  }
+
+  #invoke<T>(send: (api: RecorderApi) => Promise<RecorderResult<T>>): Promise<T> {
+    const api = this.#getApi();
+    if (!api || !api.supported) return Promise.reject(new RecorderClientError('platform_unsupported'));
+    let pending: Promise<RecorderResult<T>>;
+    try { pending = send(api); } catch (cause) { return Promise.reject(new RecorderClientError('unknown', { cause })); }
+    return unwrapRecorderResult(pending);
+  }
+
+  start = async (request: StartRequest): Promise<void> => { await this.#invoke(api => api.start(request)); };
+  pause = async (): Promise<void> => { await this.#invoke(api => api.pause()); };
+  resume = async (): Promise<void> => { await this.#invoke(api => api.resume()); };
+  stop = async (): Promise<void> => { await this.#invoke(api => api.stop()); };
+  discardActive = async (): Promise<void> => { await this.#invoke(api => api.discardActive()); };
+  /** False when the dialog was cancelled. */
+  pickOutputDirectory = async (): Promise<boolean> => (await this.#invoke(api => api.pickOutputDirectory())).changed;
+  resetOutputDirectory = async (): Promise<void> => { await this.#invoke(api => api.resetOutputDirectory()); };
+  recover = async (id: string): Promise<void> => { await this.#invoke(api => api.recover({ id })); };
+  remove = async (id: string): Promise<void> => { await this.#invoke(api => api.remove({ id })); };
+  reveal = async (id: string): Promise<void> => { await this.#invoke(api => api.reveal({ id })); };
+  openInConverter = async (id: string): Promise<void> => { await this.#invoke(api => api.openInConverter({ id })); };
+
+  /** Test and application teardown only. */
+  dispose = (): void => {
+    for (const off of this.#unsubscribe) off();
+    this.#unsubscribe = [];
+    this.#listeners.clear();
+    this.#levelListeners.clear();
+  };
+}
+
+export const createRecorderController = (options: RecorderControllerOptions = {}) => new RecorderController(options);
+
+let controller: RecorderController | undefined;
+export function getRecorderController(): RecorderController {
+  return controller ??= createRecorderController();
+}
+
+export function useRecorderState(target: RecorderController = getRecorderController()): RecorderState {
+  return useSyncExternalStore(target.subscribe, target.getState, target.getState);
+}
+
+export function useRecorderLevel(target: RecorderController = getRecorderController()): RecorderLevel {
+  return useSyncExternalStore(target.subscribeLevel, target.getLevel, target.getLevel);
+}

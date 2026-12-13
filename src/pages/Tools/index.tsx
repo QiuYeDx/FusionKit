@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { BookOpenText, Sparkles } from "lucide-react";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { TemplateMenuButton } from "@/pages/HomeAgent/components/PromptTemplates";
-import { TOOL_META, isMediaConverterSupported } from "./_shared/toolMeta";
+import { TOOL_META, isAudioRecorderSupported, isMediaConverterSupported } from "./_shared/toolMeta";
 import { FeaturedToolCard, type FeaturedKind } from "./FeaturedToolCard";
 import { ToolTile, type ToolTileItem } from "./ToolTile";
 import "./tools.css";
@@ -39,7 +39,13 @@ const EXPERIMENTAL_TOOLS: ToolTileItem[] = [
 const MEDIA_TOOLS: ToolTileItem[] = [
   { id: "mediaConverter", titleKey: "tools:fields.media_converter", descKey: "tools:field_desc.media_converter",
     chips: ["tools:chips.media_converter_tasks", "tools:chips.media_converter_local"], translateChips: true },
+  { id: "audioRecorder", titleKey: "tools:fields.audio_recorder", descKey: "tools:field_desc.audio_recorder",
+    chips: ["tools:chips.audio_recorder_source", "tools:chips.audio_recorder_formats"], translateChips: true },
 ];
+
+/** Each media tool shows only where its own engine runs. */
+const mediaToolSupported = (item: ToolTileItem): boolean =>
+  item.id === "audioRecorder" ? isAudioRecorderSupported() : isMediaConverterSupported();
 
 type FeaturedItem = { id: "subtitleStudio" | "translationKnowledge"; kind: FeaturedKind; titleKey: string; descKey: string; chipKeys: readonly string[]; details: readonly (readonly [string, string])[]; ctaKey: string };
 
@@ -74,7 +80,7 @@ function SectionHeading({ id, testId, title, count, description, badge }: {
 const Tools: React.FC = () => {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotionPreference();
-  const mediaTools = isMediaConverterSupported() ? MEDIA_TOOLS : [];
+  const mediaTools = MEDIA_TOOLS.filter(mediaToolSupported);
   const toolCount = CLASSIC_TOOLS.length + mediaTools.length + EXPERIMENTAL_TOOLS.length + FEATURED_TOOLS.length;
   return (
     <main className="tools-catalog mx-auto max-w-7xl px-4 pb-[104px] pt-5 sm:px-8" data-testid="tools-catalog">

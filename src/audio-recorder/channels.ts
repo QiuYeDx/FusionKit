@@ -1,0 +1,47 @@
+import { levelEventSchema, recorderSnapshotSchema } from './contract';
+
+/**
+ * IPC channel names of the audio recorder. The preload bundle imports this file at runtime, so it
+ * depends on zod only (through `contract.ts`).
+ */
+export const RECORDER_CHANNEL_PREFIX = 'audio-recorder:';
+export const RECORDER_CHANNELS = {
+  getSnapshot: 'audio-recorder:get-snapshot',
+  start: 'audio-recorder:start',
+  pause: 'audio-recorder:pause',
+  resume: 'audio-recorder:resume',
+  stop: 'audio-recorder:stop',
+  discardActive: 'audio-recorder:discard-active',
+  pickOutputDirectory: 'audio-recorder:pick-output-directory',
+  resetOutputDirectory: 'audio-recorder:reset-output-directory',
+  recover: 'audio-recorder:recover',
+  remove: 'audio-recorder:remove',
+  reveal: 'audio-recorder:reveal',
+  openInConverter: 'audio-recorder:open-in-converter',
+  /** Main process → renderer: a whole `recorderSnapshotSchema`. */
+  changed: 'audio-recorder:changed',
+  /** Main process → renderer: `levelEventSchema`, about fifteen times a second while recording. */
+  level: 'audio-recorder:level',
+} as const;
+
+export const recorderChangedEventSchema = recorderSnapshotSchema;
+export const recorderLevelEventSchema = levelEventSchema;
+
+/**
+ * The channels between the main process and the hidden capture window. They are internal: the
+ * public bridge and the legacy `ipcRenderer` bridge never reach them (FK-PIT-0007).
+ */
+export const RECORDER_HOST_CHANNELS = {
+  /** host → main: the page is loaded and listens. */
+  ready: 'audio-recorder-host:ready',
+  /** main → host: `{type:'start', restrictOwnAudio, synthetic}` or `{type:'stop'}`. */
+  command: 'audio-recorder-host:command',
+  /** host → main: capture is running; carries `{sampleRate, channels}`. */
+  started: 'audio-recorder-host:started',
+  /** host → main: one block of interleaved float32 PCM, as an ArrayBuffer. */
+  pcm: 'audio-recorder-host:pcm',
+  /** host → main: the capture track ended; carries `{reason}`. */
+  ended: 'audio-recorder-host:ended',
+  /** host → main: capture could not start; carries `{message}`. */
+  failed: 'audio-recorder-host:failed',
+} as const;

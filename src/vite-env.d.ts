@@ -17,6 +17,8 @@ interface Window {
   longText: import('./long-text/contract').LongTextApi;
   /** Exposed on every platform; `supported` is false outside Windows. */
   mediaConverter?: import('./media-converter/contract').MediaConverterApi;
+  /** Exposed on every platform; `supported` is false outside Windows. */
+  audioRecorder?: import('./audio-recorder/contract').RecorderApi;
   webLookup: import('./web-lookup/contract').WebLookupApi;
   agentSessions?: import('./agent/session-store-contract').AgentSessionsApi;
   externalAgent?: import('./agent/external/contract').ExternalAgentApi;

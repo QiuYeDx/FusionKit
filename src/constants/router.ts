@@ -3,6 +3,8 @@ export const LOCAL_SUBTITLE_TRANSCRIBER_ROUTE =
 
 export const MEDIA_CONVERTER_ROUTE = "/tools/media/converter" as const;
 
+export const AUDIO_RECORDER_ROUTE = "/tools/media/recorder" as const;
+
 export const ToolNameMap: { [key: string]: string } = {
   "/tools/translation-knowledge": "knowledge:title",
   "/tools/subtitle/studio": "studio:title",
@@ -13,5 +15,6 @@ export const ToolNameMap: { [key: string]: string } = {
   "/tools/rename/name-translator": "menu.rename.name_translator",
   "/tools/text/translator": "menu.text.translator",
   [MEDIA_CONVERTER_ROUTE]: "menu.media.converter",
+  [AUDIO_RECORDER_ROUTE]: "menu.media.recorder",
   "/external-agent": "setting:external_agent.activity.title",
 };

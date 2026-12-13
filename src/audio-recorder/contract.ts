@@ -1,0 +1,205 @@
+import { z } from 'zod';
+
+/**
+ * The shared contract of the audio recorder (docs/features/audio-recorder/design.md §7). It depends
+ * on zod only, because the preload bundle imports it at runtime. The renderer never passes a path:
+ * the output folder comes from a main-process dialog and a recording is named by its id.
+ */
+
+export const RECORDING_FORMATS = ['mp3', 'flac', 'wav', 'm4a', 'opus'] as const;
+export type RecordingFormat = (typeof RECORDING_FORMATS)[number];
+
+/** Formats whose size depends on a bitrate choice. */
+export const LOSSY_FORMATS = ['mp3', 'm4a', 'opus'] as const satisfies readonly RecordingFormat[];
+export const isLossyFormat = (format: RecordingFormat): boolean => (LOSSY_FORMATS as readonly string[]).includes(format);
+
+export const BITRATES_KBPS = [96, 128, 192, 256, 320] as const;
+export type BitrateKbps = (typeof BITRATES_KBPS)[number];
+export const DEFAULT_RECORDING_FORMAT: RecordingFormat = 'mp3';
+export const DEFAULT_BITRATE_KBPS: BitrateKbps = 192;
+
+export const RECORDER_ERROR_CODES = [
+  'platform_unsupported',
+  'invalid_request',
+  'busy',
+  'already_recording',
+  'not_recording',
+  'capture_failed',
+  'source_ended',
+  'output_dir_unwritable',
+  'disk_space_low',
+  'size_limit',
+  'runtime_unavailable',
+  'encode_failed',
+  'publish_failed',
+  'not_found',
+  'unknown',
+] as const;
+export const recorderErrorCodeSchema = z.enum(RECORDER_ERROR_CODES);
+export type RecorderErrorCode = z.infer<typeof recorderErrorCodeSchema>;
+
+/** The recording that is being made right now. */
+export const RECORDER_PHASES = ['idle', 'starting', 'recording', 'paused'] as const;
+export const recorderPhaseSchema = z.enum(RECORDER_PHASES);
+export type RecorderPhase = z.infer<typeof recorderPhaseSchema>;
+
+/**
+ * One recording in the list. `encoding` is the background step after stop; `interrupted` is what an
+ * earlier run left behind (its audio is still kept and can be recovered); `failed` keeps the audio too.
+ */
+export const RECORDING_STATUSES = ['encoding', 'done', 'failed', 'interrupted'] as const;
+export const recordingStatusSchema = z.enum(RECORDING_STATUSES);
+export type RecordingStatus = z.infer<typeof recordingStatusSchema>;
+
+/** The bit depth of everything that is recorded (the spool is 16-bit PCM). */
+export const CAPTURE_BIT_DEPTH = 16;
+
+/**
+ * What a recording was actually captured as: the format of the audio that was written down, and,
+ * when the system reports it, the format the system delivered (they differ when it had to be converted).
+ */
+export const captureSpecSchema = z.object({
+  sampleRate: z.number().int().positive(),
+  channels: z.number().int().min(1).max(8),
+  bitDepth: z.literal(CAPTURE_BIT_DEPTH),
+  sourceSampleRate: z.number().int().positive().nullable(),
+  sourceChannels: z.number().int().min(1).max(8).nullable(),
+}).strict();
+export type CaptureSpec = z.infer<typeof captureSpecSchema>;
+
+/** What every recording is written down as; whatever the system delivers is converted to it. */
+export const CAPTURE_SAMPLE_RATE = 48_000;
+export const CAPTURE_CHANNELS = 2;
+
+export const recordingItemSchema = z.object({
+  id: z.string().min(1).max(80),
+  status: recordingStatusSchema,
+  format: z.enum(RECORDING_FORMATS),
+  /** The bitrate chosen for a lossy format. */
+  bitrateKbps: z.number().int().positive(),
+  capture: captureSpecSchema,
+  /** The published file's name; before that, the name it will get. */
+  fileName: z.string().max(260),
+  durationMs: z.number().int().nonnegative(),
+  /** The published file's size; null until it exists. */
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  createdAt: z.number().int().nonnegative(),
+  failure: recorderErrorCodeSchema.nullable(),
+  /** The recording lost something on the way (the source ended early, the disk filled up, a size limit). */
+  warning: recorderErrorCodeSchema.nullable(),
+  /** Whether the published file is still on disk. */
+  fileAvailable: z.boolean(),
+}).strict();
+export type RecordingItem = z.infer<typeof recordingItemSchema>;
+
+export const outputDirectorySummarySchema = z.object({
+  /** The folder's own name, never its full path. */
+  displayName: z.string().max(260),
+  isDefault: z.boolean(),
+}).strict();
+export type OutputDirectorySummary = z.infer<typeof outputDirectorySummarySchema>;
+
+export const recorderSnapshotSchema = z.object({
+  /** Strictly increasing; a snapshot older than the one already applied is dropped. */
+  revision: z.number().int().nonnegative(),
+  phase: recorderPhaseSchema,
+  activeId: z.string().nullable(),
+  activeFormat: z.enum(RECORDING_FORMATS).nullable(),
+  /** The format of the running recording; null until the capture has started. */
+  activeCapture: captureSpecSchema.nullable(),
+  /** The disk is getting full while recording. */
+  lowDisk: z.boolean(),
+  outputDirectory: outputDirectorySummarySchema,
+  recordings: z.array(recordingItemSchema).max(100),
+}).strict();
+export type RecorderSnapshot = z.infer<typeof recorderSnapshotSchema>;
+
+/** The meter: sent often, never part of the snapshot. Peaks are 0..1. */
+export const levelEventSchema = z.object({
+  recordedMs: z.number().int().nonnegative(),
+  peak: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]),
+  /** How long nothing audible has been heard, in ms. */
+  silentMs: z.number().int().nonnegative(),
+}).strict();
+export type LevelEvent = z.infer<typeof levelEventSchema>;
+
+export const startRequestSchema = z.object({
+  format: z.enum(RECORDING_FORMATS),
+  bitrateKbps: z.literal(BITRATES_KBPS),
+  excludeOwnAudio: z.boolean(),
+  preventSleep: z.boolean(),
+  /** The localized start of the file name (`Recording`, `录音`); the main process adds the time and removes unsafe characters. */
+  namePrefix: z.string().min(1).max(40),
+}).strict();
+export type StartRequest = { format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string };
+
+const idRequestSchema = z.object({ id: z.string().min(1).max(80) }).strict();
+const emptyRequestSchema = z.object({}).strict();
+
+/** Every request and the value it answers with; the schemas are what the main process validates. */
+export const recorderRequestSchemas = {
+  getSnapshot: emptyRequestSchema,
+  start: startRequestSchema,
+  pause: emptyRequestSchema,
+  resume: emptyRequestSchema,
+  stop: emptyRequestSchema,
+  discardActive: emptyRequestSchema,
+  pickOutputDirectory: emptyRequestSchema,
+  resetOutputDirectory: emptyRequestSchema,
+  recover: idRequestSchema,
+  remove: idRequestSchema,
+  reveal: idRequestSchema,
+  openInConverter: idRequestSchema,
+} as const;
+export type RecorderMethod = keyof typeof recorderRequestSchemas;
+
+export interface RecorderValues {
+  getSnapshot: RecorderSnapshot;
+  start: Record<string, never>;
+  pause: Record<string, never>;
+  resume: Record<string, never>;
+  stop: Record<string, never>;
+  discardActive: Record<string, never>;
+  /** False when the dialog was cancelled. */
+  pickOutputDirectory: { changed: boolean };
+  resetOutputDirectory: Record<string, never>;
+  recover: Record<string, never>;
+  remove: Record<string, never>;
+  reveal: Record<string, never>;
+  openInConverter: Record<string, never>;
+}
+
+export type RecorderResult<T> = { ok: true; value: T } | { ok: false; error: { code: RecorderErrorCode } };
+
+export interface RecorderApi {
+  /** True only where the recorder runs (Windows). */
+  readonly supported: boolean;
+  getSnapshot(): Promise<RecorderResult<RecorderSnapshot>>;
+  start(request: StartRequest): Promise<RecorderResult<RecorderValues['start']>>;
+  pause(): Promise<RecorderResult<RecorderValues['pause']>>;
+  resume(): Promise<RecorderResult<RecorderValues['resume']>>;
+  stop(): Promise<RecorderResult<RecorderValues['stop']>>;
+  discardActive(): Promise<RecorderResult<RecorderValues['discardActive']>>;
+  pickOutputDirectory(): Promise<RecorderResult<RecorderValues['pickOutputDirectory']>>;
+  resetOutputDirectory(): Promise<RecorderResult<RecorderValues['resetOutputDirectory']>>;
+  recover(request: { id: string }): Promise<RecorderResult<RecorderValues['recover']>>;
+  remove(request: { id: string }): Promise<RecorderResult<RecorderValues['remove']>>;
+  reveal(request: { id: string }): Promise<RecorderResult<RecorderValues['reveal']>>;
+  openInConverter(request: { id: string }): Promise<RecorderResult<RecorderValues['openInConverter']>>;
+  /** Returns the unsubscribe function. */
+  onChanged(listener: (snapshot: RecorderSnapshot) => void): () => void;
+  onLevel(listener: (level: LevelEvent) => void): () => void;
+}
+
+/** Limits that the main process enforces and the interface explains. */
+export const RECORDER_LIMITS = Object.freeze({
+  /** A WAV file cannot carry more data than this (the header's 32-bit size). */
+  maxSpoolBytes: 4 * 1024 ** 3 - 4 * 1024 ** 2,
+  /** A warning is shown below this much free space on the drive that holds the audio. */
+  lowDiskBytes: 500 * 1024 ** 2,
+  /** The recording stops, and keeps what it has, below this. */
+  stopDiskBytes: 100 * 1024 ** 2,
+  /** How much recent history the list keeps. */
+  historyItems: 30,
+});
+

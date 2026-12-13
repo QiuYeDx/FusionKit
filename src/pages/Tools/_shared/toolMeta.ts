@@ -8,8 +8,9 @@ import {
   Captions,
   Clapperboard,
   FileVideoCamera,
+  Mic,
 } from "lucide-react";
-import { LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 
 export type ToolKey =
   | "translationKnowledge"
@@ -20,7 +21,8 @@ export type ToolKey =
   | "localSubtitleTranscriber"
   | "nameTranslator"
   | "textTranslator"
-  | "mediaConverter";
+  | "mediaConverter"
+  | "audioRecorder";
 
 export type ToolMeta = {
   id: ToolKey;
@@ -105,6 +107,14 @@ export const TOOL_META: Record<ToolKey, ToolMeta> = {
     status: "stable",
     route: MEDIA_CONVERTER_ROUTE,
   },
+  audioRecorder: {
+    id: "audioRecorder",
+    toneVar: "--tool-media",
+    icon: Mic,
+    category: "media",
+    status: "stable",
+    route: AUDIO_RECORDER_ROUTE,
+  },
 };
 
 export const toneCss = (meta: Pick<ToolMeta, "toneVar">) => `var(${meta.toneVar})`;
@@ -116,3 +126,7 @@ export const toneCss = (meta: Pick<ToolMeta, "toneVar">) => `var(${meta.toneVar}
  */
 export const isMediaConverterSupported = (): boolean =>
   typeof window !== "undefined" && window.mediaConverter?.supported === true;
+
+/** Whether the audio recorder runs here: the preload's `supported`, true only on Windows. Elsewhere the catalog leaves the tool out and its route explains why. */
+export const isAudioRecorderSupported = (): boolean =>
+  typeof window !== "undefined" && window.audioRecorder?.supported === true;

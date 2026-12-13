@@ -1,0 +1,98 @@
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { RECORDING_FORMATS, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
+
+/**
+ * One folder per recording under `<userData>/audio-recorder/sessions/<id>/`: `audio.wav` (the spool)
+ * and `journal.json` (metadata only, never audio; design D-4). A published recording keeps only its
+ * journal, which is also the history the list shows.
+ */
+
+export const JOURNAL_STATES = ['recording', 'finalizing', 'failed', 'interrupted', 'published'] as const;
+
+export const journalSchema = z.object({
+  version: z.literal(1),
+  id: z.string().regex(/^[A-Za-z0-9-]{1,80}$/),
+  state: z.enum(JOURNAL_STATES),
+  createdAt: z.number().int().nonnegative(),
+  format: z.enum(RECORDING_FORMATS),
+  bitrateKbps: z.number().int().positive(),
+  sampleRate: z.number().int().positive(),
+  channels: z.number().int().min(1).max(8),
+  /** What the system reported for the captured stream; absent in journals of earlier builds and when it did not say. */
+  sourceSampleRate: z.number().int().positive().nullable().optional(),
+  sourceChannels: z.number().int().min(1).max(8).nullable().optional(),
+  durationMs: z.number().int().nonnegative(),
+  /** The name the file gets, without extension. */
+  baseName: z.string().min(1).max(200),
+  /** Where it is published; only the main process ever sees this path. */
+  outputDirectory: z.string().min(1).max(32_767),
+  publishedPath: z.string().max(32_767).nullable(),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  failure: recorderErrorCodeSchema.nullable(),
+  warning: recorderErrorCodeSchema.nullable(),
+}).strict();
+export type Journal = z.infer<typeof journalSchema>;
+
+const RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 } as const;
+
+export class SessionStore {
+  readonly #root: string;
+
+  constructor(root: string) {
+    this.#root = root;
+  }
+
+  get root(): string { return this.#root; }
+  directory(id: string): string { return path.join(this.#root, assertId(id)); }
+  audioPath(id: string): string { return path.join(this.directory(id), 'audio.wav'); }
+  journalPath(id: string): string { return path.join(this.directory(id), 'journal.json'); }
+
+  async ensure(id: string): Promise<void> {
+    await mkdir(this.directory(id), { recursive: true });
+  }
+
+  /** Written whole to a temporary name and renamed, so a crash leaves the old journal or the new one. */
+  async write(journal: Journal): Promise<void> {
+    const target = this.journalPath(journal.id);
+    const temporary = `${target}.tmp`;
+    await writeFile(temporary, JSON.stringify(journal), 'utf8');
+    await rename(temporary, target);
+  }
+
+  async read(id: string): Promise<Journal | null> {
+    try {
+      const parsed = journalSchema.safeParse(JSON.parse(await readFile(this.journalPath(id), 'utf8')));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The ids of the session folders; a folder without a readable journal is reported as `null` journal. */
+  async list(): Promise<{ id: string; journal: Journal | null }[]> {
+    let names: string[];
+    try { names = await readdir(this.#root); }
+    catch { return []; }
+    const result: { id: string; journal: Journal | null }[] = [];
+    for (const name of names) {
+      if (!/^[A-Za-z0-9-]{1,80}$/.test(name)) continue;
+      result.push({ id: name, journal: await this.read(name) });
+    }
+    return result;
+  }
+
+  async removeAudio(id: string): Promise<void> {
+    await rm(this.audioPath(id), RM_OPTIONS);
+  }
+
+  async remove(id: string): Promise<void> {
+    await rm(this.directory(id), RM_OPTIONS);
+  }
+}
+
+function assertId(id: string): string {
+  if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) throw new TypeError('The recording id is invalid.');
+  return id;
+}

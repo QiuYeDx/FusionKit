@@ -1,0 +1,151 @@
+import { lstat } from 'node:fs/promises';
+import type { BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent, Shell } from 'electron';
+import type { z } from 'zod';
+import { RECORDER_CHANNELS } from '../../../src/audio-recorder/channels';
+import {
+  recorderErrorCodeSchema, recorderRequestSchemas,
+  type LevelEvent, type RecorderErrorCode, type RecorderMethod, type RecorderResult, type RecorderSnapshot, type RecorderValues,
+} from '../../../src/audio-recorder/contract';
+import { FinalizeError } from './finalize';
+import { RecorderError, type RecorderService } from './service';
+import type { OutputDirectorySetting } from './settings';
+
+/**
+ * The `audio-recorder:` IPC of the main process (design §7.2). Every channel answers only the main
+ * frame of the application window (`trust`); anything else, and any request that fails its strict
+ * schema, is `invalid_request` and reaches no handler. Outside Windows every channel stays
+ * registered and answers `platform_unsupported`. No request carries a path: the output folder
+ * comes from the dialog here and a recording is named by its id.
+ */
+
+export type RecorderHandlers = { [K in RecorderMethod]: (request: z.infer<(typeof recorderRequestSchemas)[K]>) => Promise<RecorderValues[K]> };
+export type RecorderIpc = Pick<IpcMain, 'handle' | 'removeHandler'>;
+export const RECORDER_METHODS = Object.freeze(Object.keys(recorderRequestSchemas) as RecorderMethod[]);
+
+const defaultLog = (message: string, error?: unknown) => console.warn(`[audio-recorder] ${message}`, error ?? '');
+const failure = (code: RecorderErrorCode): { ok: false; error: { code: RecorderErrorCode } } => ({ ok: false, error: { code } });
+
+/** The code a renderer sees: anything unexpected is logged here and answered `unknown`. */
+export function toRecorderErrorCode(error: unknown, log: (message: string, error?: unknown) => void = defaultLog): RecorderErrorCode {
+  if (error instanceof RecorderError || error instanceof FinalizeError) {
+    const code = recorderErrorCodeSchema.safeParse(error.code);
+    if (code.success) return code.data;
+  }
+  log('An audio recorder request failed.', error);
+  return 'unknown';
+}
+
+export interface RecorderIpcOptions {
+  ipc: RecorderIpc;
+  /** Null outside Windows. */
+  handlers: RecorderHandlers | null;
+  /** Every request waits for it (the startup scan); it never rejects. */
+  ready?: Promise<unknown>;
+  trust: (event: IpcMainInvokeEvent) => boolean;
+  log?: (message: string, error?: unknown) => void;
+}
+
+export interface RecorderIpcRegistration {
+  /** From now on every request answers `busy`; the channels stay registered. */
+  close(): void;
+  dispose(): void;
+}
+
+export function registerRecorderIpc(options: RecorderIpcOptions): RecorderIpcRegistration {
+  const { ipc, handlers, trust } = options;
+  const ready = options.ready ?? Promise.resolve();
+  const log = options.log ?? defaultLog;
+  let open = true;
+
+  const invoke = async <K extends RecorderMethod>(method: K, event: IpcMainInvokeEvent, input: unknown): Promise<RecorderResult<RecorderValues[K]>> => {
+    if (!handlers) return failure('platform_unsupported');
+    if (!open) return failure('busy');
+    let trusted = false;
+    try { trusted = trust(event); } catch { trusted = false; }
+    if (!trusted) return failure('invalid_request');
+    const schema: z.ZodType = recorderRequestSchemas[method];
+    const parsed = schema.safeParse(input);
+    if (!parsed.success) return failure('invalid_request');
+    try { await ready; } catch { return failure('busy'); }
+    if (!open) return failure('busy');
+    try {
+      return { ok: true, value: await (handlers[method] as (request: unknown) => Promise<RecorderValues[K]>)(parsed.data) };
+    } catch (error) {
+      return failure(toRecorderErrorCode(error, log));
+    }
+  };
+
+  for (const method of RECORDER_METHODS) ipc.handle(RECORDER_CHANNELS[method], (event, input: unknown) => invoke(method, event, input));
+  return {
+    close: () => { open = false; },
+    dispose: () => {
+      open = false;
+      for (const method of RECORDER_METHODS) ipc.removeHandler(RECORDER_CHANNELS[method]);
+    },
+  };
+}
+
+/** Sends the recorder's events to the application window while it is alive. */
+export function recorderEventSenders(getWindow: () => BrowserWindow | null) {
+  const send = (channel: string, payload: unknown) => {
+    const window = getWindow();
+    if (!window || window.isDestroyed()) return;
+    const contents = window.webContents;
+    if (contents && !contents.isDestroyed()) contents.send(channel, payload);
+  };
+  return {
+    changed: (snapshot: RecorderSnapshot) => send(RECORDER_CHANNELS.changed, snapshot),
+    level: (level: LevelEvent) => send(RECORDER_CHANNELS.level, level),
+  };
+}
+
+export interface RecorderHandlerDependencies {
+  service: RecorderService;
+  settings: OutputDirectorySetting;
+  dialog: Pick<Dialog, 'showOpenDialog'>;
+  getWindow: () => BrowserWindow | null;
+  shell: Pick<Shell, 'showItemInFolder'>;
+  /** Adds a recording to the media converter's queue; false when the converter cannot take it. */
+  addToConverter: (filePath: string) => Promise<boolean>;
+  log?: (message: string, error?: unknown) => void;
+}
+
+export function createRecorderHandlers(dependencies: RecorderHandlerDependencies): RecorderHandlers {
+  const { service, settings, dialog, getWindow, shell, addToConverter } = dependencies;
+
+  /** The published file of an id, which must still be a regular file. */
+  const existingFile = async (id: string): Promise<string> => {
+    const filePath = service.publishedPath(id);
+    if (!filePath) throw new RecorderError('not_found', 'Only a recording this tool published can be used.');
+    const stats = await lstat(filePath).catch(() => null);
+    if (!stats?.isFile() || stats.isSymbolicLink()) throw new RecorderError('not_found', 'The recording is no longer there.');
+    return filePath;
+  };
+
+  return {
+    getSnapshot: async () => { await service.refreshAvailability(); return service.snapshot(); },
+    start: async request => { await service.start(request); return {}; },
+    pause: async () => { service.pause(); return {}; },
+    resume: async () => { service.resume(); return {}; },
+    stop: async () => { await service.stop(); return {}; },
+    discardActive: async () => { await service.discardActive(); return {}; },
+    pickOutputDirectory: async () => {
+      const window = getWindow();
+      const options = { properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
+      const selection = window && !window.isDestroyed() ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+      const directory = selection.canceled ? undefined : selection.filePaths[0];
+      if (!directory) return { changed: false };
+      await settings.set(directory);
+      service.notify();
+      return { changed: true };
+    },
+    resetOutputDirectory: async () => { await settings.reset(); service.notify(); return {}; },
+    recover: async ({ id }) => { service.recover(id); return {}; },
+    remove: async ({ id }) => { await service.remove(id); return {}; },
+    reveal: async ({ id }) => { shell.showItemInFolder(await existingFile(id)); return {}; },
+    openInConverter: async ({ id }) => {
+      if (!(await addToConverter(await existingFile(id)))) throw new RecorderError('busy', 'The converter cannot take the recording now.');
+      return {};
+    },
+  };
+}

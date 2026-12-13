@@ -21,7 +21,8 @@
     "local_subtitle_transcriber": "本地字幕转写",
     "name_translator": "文件名/文件夹名翻译",
     "text_translator": "长文本翻译",
-    "media_converter": "音视频转换"
+    "media_converter": "音视频转换",
+    "audio_recorder": "录音"
   },
   "field_desc": {
     "subtitle_translator": "使用AI模型翻译字幕文件",
@@ -31,6 +32,7 @@
     "name_translator": "勾选文件和文件夹（含子项），AI 翻译名称，核对修改后一键重命名，支持撤销",
     "text_translator": "导入 TXT、Markdown 或粘贴文本，原文译文逐段对照，可试译、暂停续译、校对后导出",
     "media_converter": "压缩视频、转换音视频格式、提取音频，全程在本机完成，不上传文件",
+    "audio_recorder": "录制电脑播放的声音（不是麦克风），保存为 MP3、FLAC 等格式，全程在本机完成",
     "subtitle_studio": "本地转写音视频、AI 翻译字幕，批量导出双语文件"
   },
   "chips": {
@@ -40,6 +42,8 @@
     "text_translator_markdown": "Markdown",
     "media_converter_tasks": "压缩 · 转换 · 提取音频",
     "media_converter_local": "本机处理 · 不上传",
+    "audio_recorder_source": "系统声音 · 非麦克风",
+    "audio_recorder_formats": "MP3 · FLAC · WAV",
     "local_offline": "离线转写",
     "local_batch_formats": "批量 · SRT/LRC",
     "studio_transcription": "本地转写",
