@@ -77,7 +77,7 @@ function Fold({ children, className }: { children: React.ReactNode; className?: 
 }
 
 /** The notices, newest first, with what came before today under its own label; or one quiet line when there are none. */
-export default function NoticesView({ now, onUndoClear }: { now: number; onUndoClear?: () => void }) {
+export default function NoticesView({ now, quietWhenEmpty, onUndoClear }: { now: number; /** Something above already fills the panel: no "nothing here" under it. */ quietWhenEmpty?: boolean; onUndoClear?: () => void }) {
   const { t } = useTranslation("common");
   const reduceMotion = useReducedMotion();
   const items = useNoticeCenterStore((state) => state.items);
@@ -95,7 +95,7 @@ export default function NoticesView({ now, onUndoClear }: { now: number; onUndoC
     // starts resizing at once instead of after the old content is gone. The wrapper is what the leaver is placed against.
     <div className="relative">
       <AnimatePresence mode="popLayout" initial={false}>
-        {items.length === 0 ? (
+        {items.length === 0 && quietWhenEmpty && !onUndoClear ? <div key="quiet" className="h-0.5 w-full" /> : items.length === 0 ? (
           <motion.div key="empty" {...fade} className="w-full px-8 pb-8 pt-6 text-center" data-testid="notification-empty">
             <p className="text-[13px] leading-5 text-foreground/80">{onUndoClear ? t("notification_center.cleared") : t("notification_center.empty_title")}</p>
             {onUndoClear

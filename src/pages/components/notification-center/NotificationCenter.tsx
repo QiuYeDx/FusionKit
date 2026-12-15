@@ -6,8 +6,11 @@ import { Bell, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { selectUnreadCount, selectUnreadError, useNoticeCenterStore, type NoticeItem } from "@/store/useNoticeCenterStore";
+import { toast } from "@/utils/toast";
+import { OVERWRITE_RECOVERY_TOAST_ID, useOverwriteRecoveryDialog, usePendingOverwriteRecoveryCount } from "@/components/local-subtitle/overwrite-recovery-view";
 import AgentView from "./AgentView";
 import NoticesView from "./NoticesView";
+import PendingView from "./PendingView";
 import { AgentGlyph, countLabel, useAgentState } from "./agent-state";
 
 const PANEL_WIDTH = 344;
@@ -47,6 +50,11 @@ export default function NotificationCenter() {
   const { status, running, total, count, waiting, present } = useAgentState();
   const unread = useNoticeCenterStore(selectUnreadCount);
   const unreadError = useNoticeCenterStore(selectUnreadError);
+  /** Work that waits for the user: counted until it is done, not until it was seen. */
+  const pending = usePendingOverwriteRecoveryCount();
+  const openPending = useOverwriteRecoveryDialog((state) => state.setOpen);
+  const { t: ts } = useTranslation("subtitle");
+  const badge = unread + pending;
   const newest = useNoticeCenterStore((state) => state.items[0]);
 
   const [open, setOpen] = useState(false);
@@ -113,6 +121,9 @@ export default function NotificationCenter() {
     return () => { document.documentElement.style.setProperty("--titlebar-panel-push", "0px"); };
   }, [open, panelHeight]);
 
+  // The panel shows what waits in a row of its own, so the toast saying the same goes.
+  useEffect(() => { if (open && pending > 0) toast.dismiss(OVERWRITE_RECOVERY_TOAST_ID); }, [open, pending]);
+
   // Notices count as read once the list has been on screen: the dots stay while it is open and fold away with it.
   useEffect(() => {
     if (!open) return;
@@ -136,7 +147,7 @@ export default function NotificationCenter() {
     waiting ? t("external_agent.activity.titlebar.pending") : running ? t("external_agent.activity.titlebar.running") : null,
     t("external_agent.activity.titlebar.open"),
   ].filter(Boolean).join(" · ");
-  const bellLabel = [tc("notification_center.title"), unread ? tc("notification_center.unread", { count: unread }) : null].filter(Boolean).join(" · ");
+  const bellLabel = [tc("notification_center.title"), pending ? ts("local_transcriber.overwrite_recovery.notice_title", { count: pending }) : null, unread ? tc("notification_center.unread", { count: unread }) : null].filter(Boolean).join(" · ");
 
   // The hidden copy that measures the capsule carries no test ids, so each id stays unique.
   const capsule = (measuring = false) => <>
@@ -149,10 +160,10 @@ export default function NotificationCenter() {
     )}
     <span className="flex items-center gap-1" title={bellLabel}>
       {measuring ? <Bell className="size-3.5" /> : <motion.span className="flex origin-top" animate={bell}><Bell className="size-3.5" /></motion.span>}
-      {unread > 0 && <span className={cn(COUNT, unreadError && "text-destructive")} data-testid={measuring ? undefined : "titlebar-notifications-unread"}>{countLabel(unread)}</span>}
+      {badge > 0 && <span className={cn(COUNT, unreadError ? "text-destructive" : pending > 0 && "text-amber-600 dark:text-amber-400")} data-testid={measuring ? undefined : "titlebar-notifications-unread"}>{countLabel(badge)}</span>}
     </span>
   </>;
-  const capsuleClass = cn(CAPSULE, (present || unread > 0) && "px-2.5");
+  const capsuleClass = cn(CAPSULE, (present || badge > 0) && "px-2.5");
 
   const go = (path: string) => { close(false); navigate(path); };
   const clearAll = () => {
@@ -230,8 +241,9 @@ export default function NotificationCenter() {
                 data-testid="titlebar-external-close" onClick={() => close()}><X className="size-4" /></Button>
             </span>
           </div>
+          {pending > 0 && <PendingView count={pending} onOpen={() => { close(false); openPending(true); }} />}
           {(present || status?.enabled) && <AgentView now={now} onGo={go} />}
-          <NoticesView now={now} onUndoClear={cleared?.length ? undoClear : undefined} />
+          <NoticesView now={now} quietWhenEmpty={pending > 0} onUndoClear={cleared?.length ? undoClear : undefined} />
         </motion.div>
       </motion.div>
     </div>

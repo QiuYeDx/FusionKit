@@ -606,53 +606,33 @@
       "confirm": "Create CPU task"
     },
     "overwrite_recovery": {
-      "title": "Output recovery",
-      "trigger_label": "Open output recovery, {{count}} pending",
-      "pending_count": "Pending output recovery items: {{count}}",
-      "loading": "Checking output recovery...",
-      "empty_title": "No output recovery is pending",
-      "refresh": "Refresh",
-      "close": "Close",
-      "item_title": "Recovery {{code}}",
-      "choose_original_directory": "Choose original folder",
-      "retry": "Retry recovery",
-      "working": "Recovering...",
-      "selection_cancelled": "Folder selection was cancelled",
+      "title": "Unfinished subtitle replacements",
+      "description": "Saving over these subtitles was interrupted. Choose the folder they were saved to and FusionKit will finish the job.",
+      "notice_title": "Subtitle files not fully replaced: {{count}}",
+      "notice_description": "Saving over them was interrupted.",
+      "handle": "Review",
+      "empty_title": "No subtitle files need attention",
+      "item_title": "{{format}} subtitle",
+      "choose_original_directory": "Choose folder",
+      "retry": "Retry",
+      "working": "Working…",
+      "failed_before": "The last attempt did not succeed",
       "settled": {
-        "finalized": "Output replacement completed",
-        "rolled_back": "Previous output restored"
+        "finalized": "Subtitle replaced",
+        "rolled_back": "Previous subtitle restored"
       },
       "direction": {
-        "finalize": "Complete replacement",
-        "rollback": "Restore previous file"
-      },
-      "state": {
-        "not_started": "Awaiting confirmation",
-        "pending": "Recovery pending",
-        "retry_failed": "Retry required",
-        "settled": "Cleanup pending"
-      },
-      "blocked": {
-        "title": "Recovery state unavailable",
-        "description": "FusionKit could not read the recovery state. Existing files were left unchanged."
-      },
-      "unavailable": {
-        "title": "Output recovery unavailable",
-        "description": "The required recovery component is unavailable. Existing files were left unchanged."
+        "finalize": "The new subtitle is written; the replacement will be completed",
+        "rollback": "The new subtitle is incomplete; the previous file will be restored"
       },
       "error": {
-        "recovery_pending": "Recovery is not complete. Choose the original output folder and try again.",
-        "directory_authorization_required": "Choose the original output folder to continue recovery.",
-        "persistence_failed": "Recovery state could not be saved safely. Try again later.",
-        "invalid_request": "This recovery item changed. Refresh and try again.",
-        "invalid_state": "This recovery item cannot be processed now. Refresh and try again.",
-        "invalid_result": "The recovery result could not be confirmed. The files remain protected.",
-        "generic": "Recovery could not be completed. Try again later."
-      },
-      "field": {
-        "recovery_code": "Recovery code",
-        "format": "Format",
-        "created_at": "Created"
+        "recovery_pending": "Not finished yet. Check that you chose the original output folder, then try again.",
+        "directory_authorization_required": "Choose the original output folder.",
+        "persistence_failed": "Progress could not be saved. Check the free disk space and try again.",
+        "invalid_request": "This item has just changed. Close this window and open it again.",
+        "invalid_state": "This item is being processed or is not available right now. Try again later.",
+        "invalid_result": "The result could not be confirmed. The files were not changed further. Try again later.",
+        "generic": "That did not work. Try again later."
       }
     },
     "tour": {

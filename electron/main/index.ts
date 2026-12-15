@@ -384,6 +384,9 @@ app.whenReady().then(async () => {
       managedResourceRoot: localSubtitleManagedResourceRoot,
       artifacts: localSubtitleArtifacts,
     });
+  // The user is only told where it matters, beside the transcriber's "overwrite" option; this line is for us.
+  if (localSubtitleOverwriteRuntime.status !== "ready")
+    console.warn(`[local-subtitle] Overwriting is off: ${localSubtitleOverwriteRuntime.reason}`);
   const localSubtitleExporter = new LocalSubtitleExporter(
     localSubtitleArtifacts,
     localSubtitleOverwriteRuntime.status === "ready"

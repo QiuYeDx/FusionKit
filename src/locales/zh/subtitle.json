@@ -606,53 +606,33 @@
       "confirm": "创建 CPU 任务"
     },
     "overwrite_recovery": {
-      "title": "输出恢复",
-      "trigger_label": "打开输出恢复，{{count}} 项待处理",
-      "pending_count": "{{count}} 项输出操作需要处理",
-      "loading": "正在检查输出恢复...",
-      "empty_title": "没有待处理的输出恢复",
-      "refresh": "刷新",
-      "close": "关闭",
-      "item_title": "恢复项 {{code}}",
-      "choose_original_directory": "选择原输出目录",
-      "retry": "重试恢复",
-      "working": "正在恢复...",
-      "selection_cancelled": "已取消选择目录",
+      "title": "未完成的字幕替换",
+      "description": "这些字幕在覆盖保存时被中断了。选择它们当时的输出文件夹，FusionKit 会把文件处理完整。",
+      "notice_title": "有 {{count}} 个字幕文件没有替换完",
+      "notice_description": "上次覆盖保存时被中断，需要处理。",
+      "handle": "去处理",
+      "empty_title": "没有需要处理的字幕文件",
+      "item_title": "{{format}} 字幕",
+      "choose_original_directory": "选择输出文件夹",
+      "retry": "重试",
+      "working": "正在处理…",
+      "failed_before": "上次处理没有成功",
       "settled": {
-        "finalized": "已完成输出替换",
-        "rolled_back": "已恢复原输出"
+        "finalized": "已完成字幕替换",
+        "rolled_back": "已恢复原来的字幕文件"
       },
       "direction": {
-        "finalize": "完成替换",
-        "rollback": "恢复原文件"
-      },
-      "state": {
-        "not_started": "等待确认",
-        "pending": "等待恢复",
-        "retry_failed": "需要重试",
-        "settled": "等待清理"
-      },
-      "blocked": {
-        "title": "恢复状态不可用",
-        "description": "FusionKit 无法读取恢复状态，现有文件保持不变。"
-      },
-      "unavailable": {
-        "title": "输出恢复不可用",
-        "description": "所需的恢复组件当前不可用，现有文件保持不变。"
+        "finalize": "新字幕已经写好，将完成替换",
+        "rollback": "新字幕没有写完，将恢复原来的文件"
       },
       "error": {
-        "recovery_pending": "恢复尚未完成，请选择原输出目录后重试。",
-        "directory_authorization_required": "请选择原输出目录后继续恢复。",
-        "persistence_failed": "无法安全保存恢复状态，请稍后重试。",
-        "invalid_request": "此恢复项已变化，请刷新后重试。",
-        "invalid_state": "此恢复项当前无法处理，请刷新后重试。",
-        "invalid_result": "无法确认恢复结果，文件将继续保持受保护状态。",
-        "generic": "无法完成恢复，请稍后重试。"
-      },
-      "field": {
-        "recovery_code": "恢复码",
-        "format": "格式",
-        "created_at": "创建时间"
+        "recovery_pending": "没有处理完，请确认选择的是当时的输出文件夹，然后重试。",
+        "directory_authorization_required": "请选择当时的输出文件夹。",
+        "persistence_failed": "无法保存处理进度，请检查磁盘空间后重试。",
+        "invalid_request": "这一项刚刚发生了变化，请关闭窗口后重新打开。",
+        "invalid_state": "这一项正在处理或暂时无法处理，请稍后重试。",
+        "invalid_result": "无法确认处理结果，文件没有再改动，请稍后重试。",
+        "generic": "没有处理成功，请稍后重试。"
       }
     },
     "tour": {

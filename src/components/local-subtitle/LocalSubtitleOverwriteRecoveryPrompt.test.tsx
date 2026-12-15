@@ -5,6 +5,7 @@ import {
   LocalSubtitleOverwriteRecoveryList,
   RecoveryError,
 } from "./LocalSubtitleOverwriteRecoveryPrompt";
+import { unannouncedRecoveries } from "./overwrite-recovery-view";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -13,110 +14,60 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
+vi.mock("@/utils/toast", () => ({ toast: Object.assign(vi.fn(), { warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() }) }));
+
 const labels = {
-  itemTitle: (code: string) => `Recovery ${code}`,
-  recoveryCode: "Recovery code",
-  format: "Format",
-  createdAt: "Created",
-  chooseDirectory: "Choose original folder",
-  retry: "Retry recovery",
-  working: "Recovering",
-  directions: {
-    finalize: "Complete replacement",
-    rollback: "Restore previous file",
-  },
-  states: {
-    not_started: "Awaiting confirmation",
-    pending: "Recovery pending",
-    retry_failed: "Retry required",
-    settled: "Cleanup pending",
-  },
+  itemTitle: (format: string) => `${format} subtitle`,
+  chooseDirectory: "Choose folder",
+  retry: "Retry",
+  working: "Working",
+  failedBefore: "Failed before",
+  directions: { finalize: "Complete replacement", rollback: "Restore previous file" },
 } as const;
 
-describe("LocalSubtitleOverwriteRecoveryList", () => {
-  it("renders path-free recovery summaries without exposing opaque ids", () => {
-    const markup = renderToStaticMarkup(
-      <LocalSubtitleOverwriteRecoveryList
-        items={[
-          {
-            recoveryId: "private-recovery-id",
-            displayCode: "ABCDEF123456",
-            format: "SRT",
-            direction: "finalize",
-            state: "pending",
-            createdAt: 1_768_435_200_000,
-            requiresDirectorySelection: true,
-          },
-        ]}
-        actionRecoveryId={null}
-        locale="en"
-        labels={labels}
-        onRecover={vi.fn()}
-      />,
-    );
+const item = {
+  recoveryId: "private-recovery-id",
+  displayCode: "ABCDEF123456",
+  format: "SRT",
+  direction: "finalize",
+  state: "pending",
+  createdAt: 1_768_435_200_000,
+  requiresDirectorySelection: true,
+} as const;
 
-    expect(markup).toContain("Recovery ABCDEF123456");
-    expect(markup).toContain("Recovery code");
-    expect(markup).toContain("Choose original folder");
-    expect(markup).toMatch(
-      /<button[^>]*>[\s\S]*Choose original folder[\s\S]*<\/button>/,
-    );
+const render = (overrides: Record<string, unknown> = {}, actionRecoveryId: string | null = null) => renderToStaticMarkup(
+  <LocalSubtitleOverwriteRecoveryList items={[{ ...item, ...overrides } as never]} actionRecoveryId={actionRecoveryId} locale="en" labels={labels} onRecover={vi.fn()} />,
+);
+
+describe("LocalSubtitleOverwriteRecoveryList", () => {
+  it("says what will happen to the file without exposing opaque ids", () => {
+    const markup = render();
+    expect(markup).toContain("SRT subtitle");
     expect(markup).toContain("Complete replacement");
-    expect(markup).not.toContain("private-recovery-id");
-    expect(markup).not.toMatch(/taskId|recoveryId|outputPath|file:\/\//);
+    expect(markup).toMatch(/<button[^>]*>[\s\S]*Choose folder[\s\S]*<\/button>/);
+    expect(markup).not.toContain("Failed before");
+    expect(markup).not.toMatch(/private-recovery-id|taskId|recoveryId|outputPath|file:\/\//);
   });
 
-  it("keeps rows shrinkable and exposes a stable working state", () => {
-    const markup = renderToStaticMarkup(
-      <LocalSubtitleOverwriteRecoveryList
-        items={[
-          {
-            recoveryId: "working-recovery",
-            displayCode: "123456ABCDEF",
-            format: "LRC",
-            direction: "rollback",
-            state: "retry_failed",
-            createdAt: 1_768_435_200_000,
-            requiresDirectorySelection: false,
-          },
-        ]}
-        actionRecoveryId="working-recovery"
-        locale="ja"
-        labels={labels}
-        onRecover={vi.fn()}
-      />,
-    );
-
-    expect(markup).toContain("min-w-0");
-    expect(markup).toContain("max-w-full");
-    expect(markup).toContain("Recovering");
+  it("shows a failed attempt, and a disabled button while it works", () => {
+    const markup = render({ direction: "rollback", state: "retry_failed", requiresDirectorySelection: false }, item.recoveryId);
+    expect(markup).toContain("Restore previous file");
+    expect(markup).toContain("Failed before");
+    expect(markup).toContain("Working");
     expect(markup).toContain("disabled");
-    expect(markup).not.toContain("working-recovery");
   });
 
   it("falls back without throwing when createdAt is outside the JS Date range", () => {
-    const markup = renderToStaticMarkup(
-      <LocalSubtitleOverwriteRecoveryList
-        items={[
-          {
-            recoveryId: "future-recovery",
-            displayCode: "FEDCBA654321",
-            format: "SRT",
-            direction: "finalize",
-            state: "pending",
-            createdAt: Number.MAX_SAFE_INTEGER,
-            requiresDirectorySelection: false,
-          },
-        ]}
-        actionRecoveryId={null}
-        locale="en"
-        labels={labels}
-        onRecover={vi.fn()}
-      />,
-    );
+    expect(render({ createdAt: Number.MAX_SAFE_INTEGER })).toContain(String(Number.MAX_SAFE_INTEGER));
+  });
+});
 
-    expect(markup).toContain(String(Number.MAX_SAFE_INTEGER));
-    expect(markup).not.toContain("future-recovery");
+describe("announcing", () => {
+  it("announces each interrupted file once", () => {
+    const other = { ...item, recoveryId: "b" };
+    expect(unannouncedRecoveries([item, other], new Set())).toEqual([item.recoveryId, "b"]);
+    expect(unannouncedRecoveries([item, other], new Set([item.recoveryId]))).toEqual(["b"]);
+    expect(unannouncedRecoveries([], new Set(["b"]))).toEqual([]);
   });
 });
 
