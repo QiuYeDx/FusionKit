@@ -56,6 +56,7 @@ const taskStatusKeys = {
   no_content: 'studio:transcription.status_no_content',
   cancelled: 'studio:transcription.status_cancelled', failed: 'studio:transcription.status_failed',
 } as const;
+const ASMR_REVIEW_REASON = { empty: 'studio:transcription.asmr_review_empty', too_long: 'studio:transcription.asmr_review_long', uncertain: 'studio:transcription.asmr_review_uncertain' } as const;
 const resourceStatusKeys = { ready: 'studio:transcription.resource_ready', not_installed: 'studio:transcription.resource_not_installed', installing: 'studio:transcription.resource_installing', invalid: 'studio:transcription.resource_invalid' } as const;
 const readinessKeys = {
   automatic_translation_not_ready: 'knowledge:automatic.configuration',
@@ -499,7 +500,7 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
               <span className="studio-review-index">{(reviewPage?.offset ?? 0) + index + 1}</span>
               <span className="studio-review-main">
                 <span className="studio-review-line"><span className="studio-review-time">{reviewTime(range.startMs)} – {reviewTime(range.endMs)}</span>
-                  <Badge variant="outline">{t(range.reason === 'empty' ? 'studio:transcription.asmr_review_empty' : 'studio:transcription.asmr_review_long')}</Badge></span>
+                  <Badge variant="outline">{t(ASMR_REVIEW_REASON[range.reason])}</Badge></span>
                 {range.cue?.text && <span className="studio-review-context">{t('studio:transcription.asmr_review_nearby', { text: range.cue.text })}</span>}
               </span>
               {reviewPage?.documentId && <span className="studio-review-go" aria-hidden="true">{opening === key ? <LoaderCircle className="studio-spin" /> : <CornerDownRight />}</span>}

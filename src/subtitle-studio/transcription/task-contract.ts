@@ -68,7 +68,7 @@ export const enqueueTranscriptionRequestSchema = z.object({
 export const japaneseAsmrReviewRangeSchema = z.object({
   startMs: z.number().int().nonnegative().max(LOCAL_SUBTITLE_LIMITS.maxDurationMs),
   endMs: z.number().int().positive().max(LOCAL_SUBTITLE_LIMITS.maxDurationMs),
-  reason: z.enum(['empty', 'too_long']),
+  reason: z.enum(['empty', 'too_long', 'uncertain']),
 }).strict().refine(range => range.endMs > range.startMs);
 export type JapaneseAsmrReviewRange = Readonly<z.infer<typeof japaneseAsmrReviewRangeSchema>>;
 /**

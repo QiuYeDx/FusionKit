@@ -1,4 +1,5 @@
-import { scanJapaneseAsmrTiming, type JapaneseAsmrDecodeInterval } from './native/japanese-asmr-segmentation';
+import { scanJapaneseAsmrTiming, type JapaneseAsmrDecodeInterval, type JapaneseAsmrTimingPlan } from './native/japanese-asmr-segmentation';
+import { judgeJapaneseAsmrRetry } from './native/japanese-asmr-recovery';
 import type { JapaneseAsmrHost } from './native/japanese-asmr-host';
 import { JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID } from '../../../../src/subtitle-studio/transcription/japanese-asmr-contract';
 import type { JapaneseAsmrPhase, JapaneseAsmrReviewRange } from '../../../../src/subtitle-studio/transcription/task-contract';
@@ -408,7 +409,7 @@ export class TranscriptionExecutor {
 
       const policy = createSubtitlePostProcessPolicy(context.config.inference);
       let standardPlan: ReturnType<typeof planLocalSubtitleRootWindows> | undefined;
-      let asmrPlan: JapaneseAsmrDecodeInterval[] | undefined;
+      let asmrPlan: JapaneseAsmrTimingPlan | undefined;
       if (context.asmrVad) {
         stage = "transcribing";
         const openHost = this.#openAsmrHost, readSamples = this.#media.readTimingSamples?.bind(this.#media);
@@ -421,8 +422,8 @@ export class TranscriptionExecutor {
             infer: host.run, progress: fraction => context.updateAsmr?.({ stage: "timing" }, 20 + fraction * 35),
           });
         } finally { await host.close(); }
-        if (!asmrPlan.some(interval => !interval.needsReview)) {
-          asmrResult = { segments: [], review: asmrPlan.map(interval => reviewRange(interval, "too_long")) };
+        if (!asmrPlan.intervals.length) {
+          asmrResult = { segments: [], review: [] };
           break execution;
         }
       } else {
@@ -1366,42 +1367,58 @@ export class TranscriptionExecutor {
   }
 
   async #recognizeAsmr(context: TranscriptionTaskExecutionContext, normalized: LocalSubtitleNormalizedPcm,
-    lease: LocalSubtitleServerLease, plan: readonly JapaneseAsmrDecodeInterval[]) {
+    lease: LocalSubtitleServerLease, plan: JapaneseAsmrTimingPlan) {
     const segments: LocalSubtitleTranscript["segments"][number][] = [];
-    const review: JapaneseAsmrReviewRange[] = [];
+    const review = plan.unreliableCuts.map(range => reviewRange(range, "too_long"));
     const consumed = new WeakSet<object>();
     const rootPlanId = this.#rootPlanIdFactory();
-    const total = plan.filter(interval => !interval.needsReview).length;
+    const total = plan.intervals.length;
     let done = 0;
     let bytes = 0;
-    context.updateAsmr?.({ stage: "recognizing", done, total }, 60);
-    for (const [index, interval] of plan.entries()) {
-      throwIfCancelled(context.signal);
-      if (interval.needsReview) { review.push(reviewRange(interval, "too_long")); continue; }
-      const { startFrame, endFrame, decodeStartFrame, decodeEndFrame } = interval;
-      const windowKey = `asmr-${index + 1}`;
+
+    const decode = async (interval: JapaneseAsmrDecodeInterval, windowKey: string, retry: boolean) => {
+      const { startFrame, endFrame } = interval;
+      const decodeStartFrame = retry ? interval.retryStartFrame : interval.decodeStartFrame;
+      const decodeEndFrame = retry ? interval.retryEndFrame : interval.decodeEndFrame;
       const descriptor = { rootPlanId, windowKey, rootWindowKey: windowKey, retryDepth: 0,
         startFrame: decodeStartFrame, endFrame: decodeEndFrame, coreStartFrame: startFrame, coreEndFrame: endFrame,
         startMs: asmrMs(decodeStartFrame), endMs: asmrMs(decodeEndFrame), coreStartMs: asmrMs(startFrame), coreEndMs: asmrMs(endFrame) };
-      const window = await this.#media.materializeWindow({ normalized, descriptor, signal: context.signal });
+      const window = await this.#media.materializeWindow({ normalized, descriptor, signal: context.signal,
+        ...(retry ? { conditionQuietAudio: true, quietAudioMode: "gated_v1" as const } : {}) });
       try {
         assertWindowBrand(window, descriptor, context, normalized.normalizationId, consumed, this.#validateWindowBrand);
         const resolved = await this.#media.resolveWindow(window, { taskId: context.taskId, taskGeneration: context.generation, descriptor });
         assertResolvedWindowMatchesBrand(window, resolved);
         const request = createInferenceRequest(context, resolved, this.#claimRequestGeneration());
+        // whisper.cpp discards text it is unsure of once its own no-speech estimate passes this
+        // threshold (0.6 by default). A retry keeps that text, so it can be judged here instead.
         const { response } = await this.#runInference(lease, { ...request, language: "ja", vadEnabled: false,
-          noTimestamps: true, beamSize: 5, temperature: 0 }, context.signal);
-        const text = response.result.text.trim().replace(/\r\n?/gu, "\n");
-        bytes += Buffer.byteLength(text);
-        if (bytes > LOCAL_SUBTITLE_PRODUCTION_CONTRACT.transcript.maxServerResponseBytes || text.length > LOCAL_SUBTITLE_LIMITS.maxCueTextChars)
-          throw createLocalSubtitleError("limit_exceeded", "ASMR transcript text exceeds the allowed size.", { stage: "transcribing" });
-        const range = reviewRange(interval, "empty");
-        if (text) segments.push({ id: windowKey, startMs: range.startMs, endMs: range.endMs, text });
-        else review.push(range);
+          noTimestamps: true, beamSize: 5, temperature: 0, ...(retry ? { noSpeechThreshold: 0.95 } : {}) }, context.signal);
+        return { text: response.result.text.trim().replace(/\r\n?/gu, "\n"), segments: response.result.segments };
       } finally { await this.#media.disposeWindow(window); }
+    };
+
+    context.updateAsmr?.({ stage: "recognizing", done, total }, 60);
+    for (const [index, interval] of plan.intervals.entries()) {
+      throwIfCancelled(context.signal);
+      const windowKey = `asmr-${index + 1}`;
+      let text = interval.evidence === "detected" ? (await decode(interval, windowKey, false)).text : "";
+      if (!text) {
+        throwIfCancelled(context.signal);
+        const retry = await decode(interval, windowKey, true);
+        const verdict = judgeJapaneseAsmrRetry(retry, interval);
+        if (verdict === "accepted") text = retry.text;
+        else if (interval.evidence === "detected") review.push(reviewRange(interval, "empty"));
+        else if (verdict === "uncertain") review.push(reviewRange(interval, "uncertain"));
+      }
+      bytes += Buffer.byteLength(text);
+      if (bytes > LOCAL_SUBTITLE_PRODUCTION_CONTRACT.transcript.maxServerResponseBytes || text.length > LOCAL_SUBTITLE_LIMITS.maxCueTextChars)
+        throw createLocalSubtitleError("limit_exceeded", "ASMR transcript text exceeds the allowed size.", { stage: "transcribing" });
+      if (text) segments.push({ id: windowKey, startMs: asmrMs(interval.startFrame), endMs: asmrMs(interval.endFrame), text });
       done++;
       context.updateAsmr?.({ stage: "recognizing", done, total }, 60 + 35 * done / total);
     }
+    review.sort((left, right) => left.startMs - right.startMs);
     return { segments, review };
   }
 
@@ -2252,7 +2269,7 @@ function isSupportedProductionTaskMode(
 }
 
 function asmrMs(samples: number) { return Math.round(samples / 16); }
-function reviewRange(interval: JapaneseAsmrDecodeInterval, reason: JapaneseAsmrReviewRange["reason"]): JapaneseAsmrReviewRange {
+function reviewRange(interval: Readonly<{ startFrame: number; endFrame: number }>, reason: JapaneseAsmrReviewRange["reason"]): JapaneseAsmrReviewRange {
   return Object.freeze({ startMs: asmrMs(interval.startFrame), endMs: asmrMs(interval.endFrame), reason });
 }
 

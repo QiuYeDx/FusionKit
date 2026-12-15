@@ -171,7 +171,7 @@ export const modernAgentTools = {
         ...(item.asmrAutomationHeld ? { automationHeld: true } : {}), ...(item.asmrNoContent ? { emptyReason: item.asmrNoContent } : {}),
         documentId: item.documentId, automaticTranslation: item.automaticTranslation, error: item.error?.code })) });
     }) }),
-  list_studio_transcription_review: tool({ description: "Read the ranges of a Japanese/ASMR transcription task that need a listening check: each start/end time in milliseconds, why (empty = no text was recognized there, too_long = a stretch without a trustworthy pause), and the cue it falls at in the committed document. Use it after get_studio_tasks reports reviewCount, to tell the user which parts of the audio to check. Read only.",
+  list_studio_transcription_review: tool({ description: "Read the ranges of a Japanese/ASMR transcription task that need a listening check: each start/end time in milliseconds, why (empty = no text was recognized there, too_long = a long stretch recognized in pieces that were cut without a trustworthy pause, uncertain = faint possible speech whose text was too unreliable to keep), and the cue it falls at in the committed document. Use it after get_studio_tasks reports reviewCount, to tell the user which parts of the audio to check. Read only.",
     inputSchema: z.object({ taskId: z.string().min(1).max(128), ...page }).strict(),
     execute: (args, options) => run(z.object({ taskId: z.string().min(1).max(128), ...page }).strict(), args, options, async (input, ctx) => {
       const result = unwrap(await studio().listTranscriptionReview({ taskId: input.taskId, offset: input.offset, limit: input.limit }));

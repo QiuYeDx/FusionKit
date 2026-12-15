@@ -203,7 +203,7 @@ export const EXTERNAL_TOOLS = {
   list_studio_transcription_review: {
     title: "Read a transcription's listening-check ranges",
     description: "Read the ranges of a Japanese/ASMR transcription task that need a listening check: start/end time in milliseconds, why "
-      + "(empty = no text was recognized there, too_long = a stretch without a trustworthy pause) and the cue each one falls at in the document. "
+      + "(empty = no text was recognized there, too_long = a long stretch recognized in pieces that were cut without a trustworthy pause, uncertain = faint possible speech whose text was too unreliable to keep) and the cue each one falls at in the document. "
       + "Call it after get_studio_tasks(kind=transcription) reports reviewCount for a task. Read only.",
     inputSchema: z.object({ taskId: z.string().min(1).max(128).describe("A transcription task id from start_studio_transcription or get_studio_tasks."), ...page() }).strict(),
     access: "read",

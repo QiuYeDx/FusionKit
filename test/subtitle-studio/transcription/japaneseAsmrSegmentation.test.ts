@@ -1,7 +1,32 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planJapaneseAsmrDecoding, scanJapaneseAsmrTiming } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation';
+import { planJapaneseAsmrDecoding, scanJapaneseAsmrTiming, type JapaneseAsmrFrameTrack } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation';
+import { judgeJapaneseAsmrRetry } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-recovery';
 
 const samples = (ms: number) => 16 * ms;
+type Span = readonly [fromMs: number, toMs: number];
+const inside = (position: number, [from, to]: Span) => position >= samples(from) && position < samples(to);
+
+/** A track of steady speech at -20 dB, with `pauses` that are silent to both the model and the level meter. */
+function speechTrack(totalMs: number, pauses: readonly Span[] = [], probability = 0.9): JapaneseAsmrFrameTrack {
+  const frames = Math.ceil(samples(totalMs) / 320);
+  const paused = (frame: number) => pauses.some(pause => inside(frame * 320, pause));
+  return { probability: Uint8Array.from({ length: frames }, (_, frame) => paused(frame) ? 10 : probability * 255),
+    levelDb: Int8Array.from({ length: frames }, (_, frame) => paused(frame) ? -70 : -20) };
+}
+
+/** Runs the scan with audio of a given amplitude and a model that scores each frame from what it hears. */
+async function scan(totalMs: number, amplitude: (position: number) => number, score: (amplitude: number, position: number) => number) {
+  let windowStart = 0;
+  const read = vi.fn(async (start: number, end: number) => {
+    windowStart = start;
+    return Float32Array.from({ length: end - start }, (_, i) => amplitude(start + i));
+  });
+  const infer = vi.fn(async (pcm: Float32Array) => Float32Array.from({ length: Math.ceil(pcm.length / 320) },
+    (_, frame) => score(pcm[Math.min(pcm.length - 1, frame * 320 + 160)]!, windowStart + frame * 320)));
+  const progress = vi.fn();
+  const plan = await scanJapaneseAsmrTiming({ totalFrames: samples(totalMs), read, infer, progress, signal: new AbortController().signal });
+  return { plan, infer, progress };
+}
 
 describe('Japanese ASMR segmentation', () => {
   it('joins a speech interval across overlapped windows and trims the padded final frame', async () => {
@@ -14,8 +39,10 @@ describe('Japanese ASMR segmentation', () => {
     });
     const progress = vi.fn();
     const result = await scanJapaneseAsmrTiming({ totalFrames, read, infer, progress, signal: new AbortController().signal });
+    // Digital silence elsewhere has nothing to amplify, so no window is read twice.
     expect(read.mock.calls).toEqual([[0, samples(30_000)], [samples(25_000), totalFrames]]);
-    expect(result).toEqual([{ startFrame: samples(27_000), endFrame: totalFrames, decodeStartFrame: samples(26_880), decodeEndFrame: totalFrames, needsReview: false }]);
+    expect(result).toEqual({ unreliableCuts: [], intervals: [{ startFrame: samples(27_000), endFrame: totalFrames, evidence: 'detected',
+      decodeStartFrame: samples(26_880), decodeEndFrame: totalFrames, retryStartFrame: samples(26_520), retryEndFrame: totalFrames }] });
     expect(progress.mock.lastCall).toEqual([1]);
   });
 
@@ -27,18 +54,90 @@ describe('Japanese ASMR segmentation', () => {
       const position = windowStart + frame * 320;
       return windowStart === 0 && position >= samples(28_000) ? 0.99 : 0;
     });
-    expect(await scanJapaneseAsmrTiming({ totalFrames, read, infer, progress: vi.fn(), signal: new AbortController().signal })).toEqual([]);
+    expect((await scanJapaneseAsmrTiming({ totalFrames, read, infer, progress: vi.fn(), signal: new AbortController().signal })).intervals).toEqual([]);
   });
 
-  it('pads only within surrounding gaps and flags unbroken speech beyond 20 seconds', () => {
+  it('pads only within surrounding gaps', () => {
     const first = { startFrame: samples(2_000), endFrame: samples(9_000) };
     const second = { startFrame: samples(9_120), endFrame: samples(11_000) };
-    const long = { startFrame: samples(12_000), endFrame: samples(35_000) };
-    const plan = planJapaneseAsmrDecoding([first, second, long], samples(38_000));
-    expect(plan).toEqual([
-      { ...first, decodeStartFrame: samples(1_880), decodeEndFrame: samples(9_060), needsReview: false },
-      { ...second, decodeStartFrame: samples(9_060), decodeEndFrame: samples(11_120), needsReview: false },
-      { ...long, decodeStartFrame: long.startFrame, decodeEndFrame: long.endFrame, needsReview: true },
+    const { intervals } = planJapaneseAsmrDecoding({ detected: [first, second], totalFrames: samples(12_000), track: speechTrack(12_000) });
+    expect(intervals).toEqual([
+      { ...first, evidence: 'detected', decodeStartFrame: samples(1_880), decodeEndFrame: samples(9_060), retryStartFrame: samples(1_520), retryEndFrame: samples(9_060) },
+      { ...second, evidence: 'detected', decodeStartFrame: samples(9_060), decodeEndFrame: samples(11_120), retryStartFrame: samples(9_060), retryEndFrame: samples(11_480) },
     ]);
+  });
+
+  it('cuts long speech at its short pauses', () => {
+    const speech = { startFrame: 0, endFrame: samples(23_000) };
+    const pauses: Span[] = [[6_000, 6_160], [12_500, 12_660], [18_000, 18_160]];
+    const { intervals, unreliableCuts } = planJapaneseAsmrDecoding({ detected: [speech], totalFrames: samples(23_000), track: speechTrack(23_000, pauses) });
+    expect(unreliableCuts).toEqual([]);
+    expect(intervals).toHaveLength(4);
+    intervals.slice(1).forEach((interval, index) => {
+      expect(interval.startFrame).toBe(intervals[index]!.endFrame);
+      expect(inside(interval.startFrame, pauses[index]!)).toBe(true);
+    });
+  });
+
+  it('keeps up to 20 seconds without a pause whole, and covers longer speech completely', () => {
+    const whole = { startFrame: 0, endFrame: samples(19_000) };
+    expect(planJapaneseAsmrDecoding({ detected: [whole], totalFrames: samples(19_000), track: speechTrack(19_000) }).intervals).toHaveLength(1);
+
+    const endless = { startFrame: samples(1_000), endFrame: samples(181_000) };
+    const { intervals, unreliableCuts } = planJapaneseAsmrDecoding({ detected: [endless], totalFrames: samples(182_000), track: speechTrack(182_000) });
+    expect(unreliableCuts).toEqual([endless]);
+    expect(intervals[0]!.startFrame).toBe(endless.startFrame);
+    expect(intervals.at(-1)!.endFrame).toBe(endless.endFrame);
+    intervals.forEach((interval, index) => {
+      if (index) expect(interval.startFrame).toBe(intervals[index - 1]!.endFrame);
+      expect(interval.endFrame - interval.startFrame).toBeGreaterThanOrEqual(samples(2_000));
+      expect(interval.retryEndFrame - interval.retryStartFrame).toBeLessThanOrEqual(samples(20_000));
+    });
+  });
+
+  it('finds speech the model only half believes', async () => {
+    const { plan } = await scan(20_000, () => 0.1, (_, position) => inside(position, [3_000, 5_000]) ? 0.9 : inside(position, [10_000, 12_000]) ? 0.4 : 0.02);
+    expect(plan.intervals.map(({ startFrame, endFrame, evidence }) => [startFrame / 16, endFrame / 16, evidence])).toEqual([
+      [3_000, 5_000, 'detected'], [10_000, 12_000, 'possible']]);
+  });
+
+  it('listens again to quiet gaps with more gain', async () => {
+    // A whisper at about -54 dB between normal speech, which the model hears only once it is louder.
+    const amplitude = (position: number) => inside(position, [2_000, 4_000]) ? 0.2 : inside(position, [10_000, 12_000]) ? 0.002 : 0;
+    const { plan, infer, progress } = await scan(20_000, amplitude, level => level > 0.03 ? 0.9 : 0.01);
+    expect(infer).toHaveBeenCalledTimes(2);
+    const found = plan.intervals.at(-1)!;
+    expect(plan.intervals.map(interval => interval.evidence)).toEqual(['detected', 'possible']);
+    expect(Math.abs(found.startFrame - samples(10_000))).toBeLessThanOrEqual(320);
+    expect(Math.abs(found.endFrame - samples(12_000))).toBeLessThanOrEqual(320);
+    const steps = progress.mock.calls.map(([value]) => value as number);
+    expect(steps).toEqual([...steps].sort((left, right) => left - right));
+    expect(steps.at(-1)).toBe(1);
+  });
+
+  it('does not recognize the fading tail of a line again', async () => {
+    const { plan } = await scan(12_000, () => 0.1, (_, position) => inside(position, [3_000, 5_000]) ? 0.9 : inside(position, [5_000, 5_300]) ? 0.3 : 0.02);
+    expect(plan.intervals).toHaveLength(1);
+  });
+});
+
+describe('Japanese ASMR retry text', () => {
+  const judge = (text: string, evidence: 'detected' | 'possible', averageLogProbability = -0.3, noSpeechProbability = 0.1, ms = 2_000) =>
+    judgeJapaneseAsmrRetry({ text, segments: [{ averageLogProbability, noSpeechProbability }] }, { evidence, startFrame: 0, endFrame: samples(ms) });
+
+  it('accepts confident lines, short answers included', () => {
+    expect(judge('こっちにおいで。', 'possible')).toBe('accepted');
+    expect(judge('うん', 'possible')).toBe('accepted');
+    expect(judge('んっ…', 'detected')).toBe('accepted');
+    expect(judge('こっちにおいで。', 'detected', -0.9, 0.9)).toBe('accepted');
+  });
+
+  it('reports doubtful text and drops breaths from weak intervals', () => {
+    expect(judge('こっちにおいで。', 'possible', -0.9)).toBe('uncertain');
+    expect(judge('こっちにおいで。', 'possible', -0.3, 0.8)).toBe('uncertain');
+    expect(judge('こっちにおいで。', 'detected', -1.2)).toBe('uncertain');
+    expect(judge('ねえねえねえねえねえねえねえ', 'detected')).toBe('uncertain');
+    expect(judge('今日はとてもいい天気なので散歩に行きましょう', 'possible', -0.3, 0.1, 400)).toBe('uncertain');
+    for (const text of ['', '…♡', 'はぁ…はぁ…', 'ンッ、んー']) expect(judge(text, 'possible')).toBe('no_text');
   });
 });

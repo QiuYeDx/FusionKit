@@ -62,6 +62,7 @@ import {
 } from "../../../electron/main/subtitle-studio/transcription/native/filesystem-object-identity";
 import type { LocalSubtitleVerifiedAcceleratorPack } from "../../../electron/main/subtitle-studio/transcription/native/accelerator-manager";
 import { createAcceleratorFixture } from "./acceleratorFixture";
+import { JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID } from "../../../src/subtitle-studio/transcription/japanese-asmr-contract";
 
 const OWNER: LocalSubtitleOwnerKey = Object.freeze({
   webContentsId: 71,
@@ -2493,6 +2494,82 @@ describe("Studio timing anchors", () => {
       expect(transcripts[0]).toMatchObject([{ startMs: 0, endMs: 10000, text: "今日は、いい天気ですね 明日は家で休みます" }]);
       expect(transcripts[1]).toEqual(transcripts[0]);
     } finally { await accelerator.cleanup(); }
+  });
+});
+
+describe("Studio Japanese/ASMR recognition", () => {
+  const speech = (fromMs: number, toMs: number, probability: number) => ({ fromMs, toMs, probability });
+  const heard = (text: string, averageLogProbability = -0.3, noSpeechProbability = 0.1) => ({ text, averageLogProbability, noSpeechProbability });
+
+  async function run(totalMs: number, spans: readonly ReturnType<typeof speech>[],
+    answer: (window: LocalSubtitleMediaStructuralWindow, retry: boolean) => ReturnType<typeof heard> | undefined) {
+    const harness = await createHarness({ totalFrames: totalMs * 16, modelId: JAPANESE_ASMR_MODEL_ID,
+      inference: ({ request, window }) => {
+        const result = answer(window, request.noSpeechThreshold !== undefined);
+        const response = serverResponse(request, window.endMs - window.startMs, result ? [{ ...rawSegment(0, 0, 100, result.text),
+          averageLogProbability: result.averageLogProbability, noSpeechProbability: result.noSpeechProbability }] : []);
+        return { processEpoch: 1, response };
+      } });
+    harness.executor.endBatchSlice(harness.context.batchRuntime);
+    let windowStart = 0;
+    const media = { ...harness.media, readTimingSamples: vi.fn(async (_normalized: LocalSubtitleNormalizedPcm, start: number, end: number) => {
+      windowStart = start;
+      return new Int16Array(end - start).fill(6_000);
+    }) };
+    const close = vi.fn(async () => undefined);
+    const executor = new TranscriptionExecutor({ media, supervisor: harness.supervisor,
+      verifyServerRuntime: async () => harness.serverRuntime, validateWindowBrand: () => true, rootPlanIdFactory: () => "root-plan-1", cpuThreads: 2,
+      openAsmrHost: async () => ({ close, run: async (pcm: Float32Array) => Float32Array.from({ length: Math.ceil(pcm.length / 320) }, (_, frame) => {
+        const at = (windowStart + frame * 320) / 16;
+        return spans.find(span => at >= span.fromMs && at < span.toMs)?.probability ?? 0.01;
+      }) }) });
+    const { output: _output, postAction: _postAction, ...base } = harness.context.config;
+    const config = { ...base, language: "ja" as const };
+    const asmrVad = { storage: "managed" as const, id: JAPANESE_ASMR_VAD_MODEL_ID, absolutePath: "/models/asmr-vad.onnx", byteSize: 1, sha256: "d".repeat(64) };
+    const updateAsmr = vi.fn();
+    const batchRuntime = executor.beginBatchSlice({ ...harness.context, config, asmrVad, signal: harness.sliceController.signal });
+    const result = await executor.execute({ ...harness.context, config, asmrVad, batchRuntime, updateAsmr });
+    executor.endBatchSlice(batchRuntime);
+    return { result, harness, updateAsmr, requests: harness.supervisor.beginInference.mock.calls.map(call => call[1]) };
+  }
+  const cues = (result: Awaited<ReturnType<typeof run>>["result"]) =>
+    result.status === "transcript_ready" ? result.transcript.segments.map(({ startMs, endMs, text }) => [startMs, endMs, text]) : result;
+  const review = (result: Awaited<ReturnType<typeof run>>["result"]) => "asmrReview" in result ? result.asmrReview : undefined;
+
+  it("recognizes unbroken speech over 20 seconds instead of only reporting it", async () => {
+    const { result } = await run(62_000, [speech(1_000, 61_000, 0.95)], () => heard("配信を続けます"));
+    const segments = cues(result) as [number, number, string][];
+    expect(segments[0]![0]).toBe(1_000);
+    expect(segments.at(-1)![1]).toBe(61_000);
+    segments.slice(1).forEach((segment, index) => expect(segment[0]).toBe(segments[index]![1]));
+    expect(review(result)).toEqual([{ startMs: 1_000, endMs: 61_000, reason: "too_long" }]);
+  });
+
+  it("asks once more when a line comes back empty, and leaves recognized lines alone", async () => {
+    const { result, harness, requests } = await run(12_000, [speech(1_000, 3_000, 0.9), speech(6_000, 8_000, 0.9)],
+      (window, retry) => window.startMs < 4_000 ? heard("おはよう") : retry ? heard("起きてる？", -0.9, 0.8) : undefined);
+    expect(cues(result)).toEqual([[1_000, 3_000, "おはよう"], [6_000, 8_000, "起きてる？"]]);
+    expect(review(result)).toEqual([]);
+    expect(requests.map(request => request.noSpeechThreshold)).toEqual([undefined, undefined, 0.95]);
+    const windows = harness.media.materializeWindow.mock.calls.map(([request]) => request);
+    expect(windows.map(window => window.quietAudioMode)).toEqual([undefined, undefined, "gated_v1"]);
+    expect([windows[2]!.descriptor.startMs, windows[2]!.descriptor.endMs]).toEqual([5_520, 8_480]);
+  });
+
+  it("keeps weak intervals only with trustworthy text", async () => {
+    const { result, requests, updateAsmr } = await run(20_000,
+      [speech(1_000, 3_000, 0.9), speech(5_000, 7_000, 0.35), speech(9_000, 11_000, 0.35), speech(13_000, 15_000, 0.35)],
+      window => window.startMs < 4_000 ? heard("おはよう") : window.startMs < 8_000 ? heard("耳かきするね")
+        : window.startMs < 12_000 ? heard("ご視聴ありがとう", -1.4) : heard("はぁ…"));
+    expect(cues(result)).toEqual([[1_000, 3_000, "おはよう"], [5_000, 7_000, "耳かきするね"]]);
+    expect(review(result)).toEqual([{ startMs: 9_000, endMs: 11_000, reason: "uncertain" }]);
+    expect(requests).toHaveLength(4);
+    expect(updateAsmr.mock.lastCall).toEqual([{ stage: "recognizing", done: 4, total: 4 }, 95]);
+  });
+
+  it("still reports a line that stays empty", async () => {
+    const { result } = await run(12_000, [speech(1_000, 3_000, 0.9)], () => undefined);
+    expect(result).toMatchObject({ status: "no_content", asmrReview: [{ startMs: 1_000, endMs: 3_000, reason: "empty" }] });
   });
 });
 
