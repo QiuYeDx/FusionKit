@@ -103,6 +103,8 @@ Group terms, translation requirements and background into a collection per title
 | **Subtitle format conversion** | Converts between SRT, VTT, LRC, ASS, SSA and SBV, keeping ASS / SSA styling and alignment where possible |
 | **Subtitle language extraction** | Extracts one language from bilingual subtitles, keeping the original format |
 | **Local subtitle transcription** | Batch-transcribes audio and video to SRT / LRC with local Whisper models and can hand the results to subtitle translation |
+| **Media Converter** (Windows) | Compresses video, converts formats and extracts audio; three levels from best quality to smallest size, hardware encoders when available, everything on your computer |
+| **System Audio Recorder** (Windows) | Records what your computer is playing and saves MP3, FLAC, WAV, M4A or Opus; with pause, global shortcuts and recovery after an unexpected exit |
 | **File and folder name translation** | AI-translates the names you select; review and edit before renaming. Renames run deepest-first, roll back on failure and can be undone |
 | **Long text translation** (Beta) | TXT, Markdown or pasted text, read side by side segment by segment; sample runs, re-translate or lock single segments, pause and resume, re-translate from any segment, export translation only or bilingual |
 
