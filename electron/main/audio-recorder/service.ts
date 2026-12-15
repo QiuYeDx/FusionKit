@@ -1,12 +1,12 @@
 import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  CAPTURE_BIT_DEPTH, RECORDER_LIMITS, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
-  type RecordingItem, type RecordingStatus, type ShortcutsState, type StartRequest,
+  CAPTURE_BIT_DEPTH, RECORDER_LIMITS, type AutoStopReason, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
+  type RecordingFormat, type RecordingItem, type RecordingStatus, type ShortcutsState, type StartRequest,
 } from '../../../src/audio-recorder/contract';
 import { FinalizeError, recordingExtension, partialFileName, type FinalizeJob, type FinalizeResult } from './finalize';
 import { AUDIBLE_PEAK, convertBlock, measureBlock, Timeline, type PcmBlock } from './pcm';
-import { SESSION_FORMAT, type PcmFrameSource, type SourceEndReason, type SourceStart } from './source';
+import { SESSION_FORMAT, SourceStartError, type PcmFrameSource, type SourceEndReason, type SourceFormat, type SourceStart } from './source';
 import { repairSpoolFile, Spool } from './spool';
 import type { Journal, SessionStore } from './store';
 import { BYTES_PER_SAMPLE, floatToPcm16, framesToMs } from './wav';
@@ -30,10 +30,14 @@ export interface RecorderDependencies {
   source: PcmFrameSource;
   store: SessionStore;
   finalizer: { run(job: FinalizeJob): Promise<FinalizeResult> };
+  /** What can be saved here; default: everything. */
+  formats?: readonly RecordingFormat[];
   /** Where recordings are published now. */
   outputDirectory: () => { path: string; isDefault: boolean };
   /** `powerSaveBlocker`-like; the id is passed back to `stop`. */
   power: { start(): number; stop(id: number): void };
+  /** Silences this application, where the capture cannot leave its sound out (macOS); default: it can. */
+  muteApp?: (muted: boolean) => void;
   /** The global shortcuts as they stand now (they live outside the session). */
   shortcuts: () => ShortcutsState;
   /** A monotonic clock in ms. */
@@ -59,6 +63,10 @@ export const SERVICE_POLICY = Object.freeze({
   restartDelayMs: 500,
   /** Shorter than this nothing is saved: it was a mis-click. */
   minimumDurationMs: 300,
+  /** Waiting for the first sound, this much from before it is kept, so its beginning is not cut. */
+  preRollMs: 300,
+  /** A recording ended by quiet keeps this much of it. */
+  quietTailMs: 1_000,
   /** A silence pad is written in pieces of this many frames. */
   padChunkFrames: SESSION_FORMAT.sampleRate,
 });
@@ -69,6 +77,14 @@ interface ActiveRecording {
   spool: Spool;
   timeline: Timeline;
   request: StartRequest;
+  /** What is written down: the session's rate, in the channels the request asked for. */
+  format: SourceFormat;
+  /** Blocks heard while waiting for the first sound; null once the recording writes. */
+  preRoll: { samples: Float32Array; at: number }[] | null;
+  /** Something audible has been written, and where it last was (in frames). */
+  heard: boolean;
+  audibleFrames: number;
+  autoStop: AutoStopReason | null;
   powerId: number | null;
   heartbeat: ReturnType<typeof setInterval> | null;
   lastAudibleAt: number;
@@ -108,6 +124,7 @@ export class RecorderService {
   /** A stop or discard was asked while the recording was still starting. */
   #cancelStart = false;
   #lowDisk = false;
+  #appMuted = false;
   #revision = 0;
   #saving: Promise<void> = Promise.resolve();
   #saveAbort = new AbortController();
@@ -182,6 +199,8 @@ export class RecorderService {
       activeId,
       activeFormat: this.#active?.request.format ?? null,
       activeCapture: this.#phase === 'recording' || this.#phase === 'paused' ? this.#active ? captureOf(this.#active.journal) : null : null,
+      waitingForSound: this.#active !== null && this.#active.preRoll !== null && (this.#phase === 'recording' || this.#phase === 'paused'),
+      appMuted: this.#appMuted,
       lowDisk: this.#lowDisk,
       shortcuts: this.#deps.shortcuts(),
       outputDirectory: output,
@@ -203,6 +222,7 @@ export class RecorderService {
       createdAt: journal.createdAt,
       failure: journal.failure,
       warning: journal.warning,
+      autoStop: journal.autoStop ?? null,
       fileAvailable: journal.state === 'published' ? this.#fileAvailable.get(journal.id) ?? true : false,
     };
   }
@@ -212,7 +232,21 @@ export class RecorderService {
     this.#publish();
   }
 
+  /** True while a recording is being made that must not contain this application's own sound (also its notification sounds). */
+  get keepsAppSilent(): boolean {
+    return this.#active !== null && this.#active.request.excludeOwnAudio && (this.#phase === 'starting' || this.#phase === 'recording');
+  }
+
+  /** Follows the phase: a pause gives the sound back, as nothing is recorded meanwhile. */
+  #syncMute() {
+    const muted = this.#deps.muteApp !== undefined && this.keepsAppSilent;
+    if (muted === this.#appMuted) return;
+    this.#appMuted = muted;
+    try { this.#deps.muteApp?.(muted); } catch (error) { this.#deps.log('The application could not be muted or unmuted.', error); }
+  }
+
   #publish() {
+    this.#syncMute();
     if (this.#disposed) return;
     this.#revision += 1;
     this.#deps.emit(this.snapshot());
@@ -229,6 +263,7 @@ export class RecorderService {
   async start(request: StartRequest): Promise<void> {
     if (this.#disposed) throw new RecorderError('busy', 'The recorder is shutting down.');
     if (this.#phase !== 'idle' || this.#stopping) throw new RecorderError('already_recording', 'A recording is already running.');
+    if (this.#deps.formats && !this.#deps.formats.includes(request.format)) throw new RecorderError('invalid_request', 'This format cannot be saved here.');
     this.#phase = 'starting';
     this.#cancelStart = false;
     this.#publish();
@@ -243,15 +278,16 @@ export class RecorderService {
     const id = this.#deps.newId();
     const createdAt = this.#deps.epoch();
     const directory = this.#deps.outputDirectory().path;
+    const format: SourceFormat = { sampleRate: SESSION_FORMAT.sampleRate, channels: request.channels ?? SESSION_FORMAT.channels };
     const journal: Journal = {
       version: 1, id, state: 'recording', createdAt, format: request.format, bitrateKbps: request.bitrateKbps,
-      sampleRate: SESSION_FORMAT.sampleRate, channels: SESSION_FORMAT.channels, durationMs: 0,
+      sampleRate: format.sampleRate, channels: format.channels, durationMs: 0,
       baseName: recordingBaseName(request.namePrefix, createdAt), outputDirectory: directory, publishedPath: null, sizeBytes: null, failure: null, warning: null,
     };
     let spool: Spool | null = null;
     try {
       await store.ensure(id);
-      spool = await Spool.create(store.audioPath(id), SESSION_FORMAT);
+      spool = await Spool.create(store.audioPath(id), format);
       await store.write(journal);
     } catch (error) {
       await spool?.close().catch(() => undefined);
@@ -261,10 +297,13 @@ export class RecorderService {
       throw new RecorderError('capture_failed', 'The recording could not be prepared.', { cause: error });
     }
     const active: ActiveRecording = {
-      id, journal, spool, timeline: new Timeline(SESSION_FORMAT.sampleRate), request, powerId: null, heartbeat: null,
+      id, journal, spool, timeline: new Timeline(SESSION_FORMAT.sampleRate), request, format, powerId: null, heartbeat: null,
+      preRoll: request.startOnSound ? [] : null, heard: false, audibleFrames: 0, autoStop: null,
       lastAudibleAt: this.#deps.now(), lastLevelAt: 0, warning: null,
     };
     this.#active = active;
+    // Before the capture starts, so its first moment is already without it.
+    this.#syncMute();
     try {
       this.#noteOrigin(active, await this.#deps.source.start({ excludeOwnAudio: request.excludeOwnAudio }));
     } catch (error) {
@@ -274,7 +313,7 @@ export class RecorderService {
       await store.remove(id).catch(() => undefined);
       this.#phase = 'idle';
       this.#publish();
-      throw new RecorderError('capture_failed', 'Capture could not be started.', { cause: error });
+      throw new RecorderError(error instanceof SourceStartError ? error.code : 'capture_failed', 'Capture could not be started.', { cause: error });
     }
     if (this.#cancelStart || this.#disposed) {
       await this.#deps.source.stop().catch(() => undefined);
@@ -310,12 +349,25 @@ export class RecorderService {
     const frames = Math.floor(samples.length / SESSION_FORMAT.channels);
     if (frames === 0) return;
     const now = this.#deps.now();
-    const silent = active.timeline.accept(frames, now);
-    if (silent > 0) this.#writeSilence(active, silent);
-    active.spool.append(floatToPcm16(samples));
-
+    // Measured before mixing, so the meter shows both sides of a mono recording as well.
     const { peak } = measureBlock(samples, SESSION_FORMAT.channels);
-    if (Math.max(peak[0], peak[1]) >= AUDIBLE_PEAK) active.lastAudibleAt = now;
+    const audible = Math.max(peak[0], peak[1]) >= AUDIBLE_PEAK;
+    if (active.preRoll && !audible) {
+      active.preRoll.push({ samples, at: now });
+      while (active.preRoll.length > 0 && now - active.preRoll[0].at >= SERVICE_POLICY.preRollMs) active.preRoll.shift();
+    } else {
+      if (active.preRoll) {
+        const before = active.preRoll;
+        active.preRoll = null;
+        for (const held of before) this.#write(active, held.samples, held.at);
+        this.#write(active, samples, now);
+        this.#publish();
+      } else {
+        this.#write(active, samples, now);
+      }
+      if (audible) { active.heard = true; active.audibleFrames = active.timeline.frames; }
+    }
+    if (audible) active.lastAudibleAt = now;
     if (now - active.lastLevelAt >= SERVICE_POLICY.levelIntervalMs) {
       active.lastLevelAt = now;
       this.#deps.emitLevel({
@@ -325,10 +377,30 @@ export class RecorderService {
     }
     if (active.spool.dataBytes >= RECORDER_LIMITS.maxSpoolBytes) void this.#autoStop(active, 'size_limit');
     else if (active.spool.error) void this.#autoStop(active, 'disk_space_low');
+    else this.#endWhenDue(active);
+  }
+
+  #write(active: ActiveRecording, samples: Float32Array, at: number) {
+    const missing = active.timeline.accept(Math.floor(samples.length / SESSION_FORMAT.channels), at);
+    if (missing > 0) this.#writeSilence(active, missing);
+    const mixed = active.format.channels === SESSION_FORMAT.channels ? samples
+      : convertBlock({ samples, sampleRate: SESSION_FORMAT.sampleRate, channels: SESSION_FORMAT.channels }, active.format);
+    active.spool.append(floatToPcm16(mixed));
+  }
+
+  /** Ends a recording whose settings say it is over: long enough, or quiet for long enough after something was heard. */
+  #endWhenDue(active: ActiveRecording) {
+    if (this.#active !== active || this.#phase !== 'recording' || this.#stopping) return;
+    const { silenceStopSec, maxDurationMin } = active.request;
+    const due: AutoStopReason | null = maxDurationMin && framesToMs(active.timeline.frames, active.format.sampleRate) >= maxDurationMin * 60_000 ? 'duration'
+      : silenceStopSec && active.heard && this.#deps.now() - active.lastAudibleAt >= silenceStopSec * 1000 ? 'silence' : null;
+    if (!due) return;
+    active.autoStop = due;
+    void this.#stopRecording(active, null).catch(error => this.#deps.log('The recording could not be stopped.', error));
   }
 
   #writeSilence(active: ActiveRecording, frames: number) {
-    const bytesPerFrame = SESSION_FORMAT.channels * BYTES_PER_SAMPLE;
+    const bytesPerFrame = active.format.channels * BYTES_PER_SAMPLE;
     const chunk = Buffer.alloc(SERVICE_POLICY.padChunkFrames * bytesPerFrame);
     for (let left = frames; left > 0; left -= SERVICE_POLICY.padChunkFrames) {
       active.spool.append(left >= SERVICE_POLICY.padChunkFrames ? chunk : chunk.subarray(0, left * bytesPerFrame));
@@ -347,7 +419,10 @@ export class RecorderService {
       return;
     }
     const free = await this.#deps.freeDiskBytes(this.#deps.store.directory(active.id)).catch(() => null);
-    if (this.#active !== active || free === null) return;
+    if (this.#active !== active) return;
+    // A source that delivers nothing while it is quiet still ends on time.
+    this.#endWhenDue(active);
+    if (free === null) return;
     const low = free < RECORDER_LIMITS.lowDiskBytes;
     if (low !== this.#lowDisk) { this.#lowDisk = low; this.#publish(); }
     if (free < RECORDER_LIMITS.stopDiskBytes) void this.#autoStop(active, 'disk_space_low');
@@ -359,6 +434,7 @@ export class RecorderService {
     const active = this.#active;
     if (!active || this.#phase !== 'recording') throw new RecorderError('not_recording', 'Nothing is being recorded.');
     active.timeline.pause(this.#deps.now());
+    if (active.preRoll) active.preRoll = [];
     this.#phase = 'paused';
     this.#publish();
   }
@@ -412,19 +488,22 @@ export class RecorderService {
     this.#active = null;
     this.#phase = 'idle';
     this.#lowDisk = false;
+    this.#syncMute();
     if (active.powerId !== null) { try { this.#deps.power.stop(active.powerId); } catch { /* best effort */ } }
-    const tail = mode === 'discard' ? 0 : active.timeline.tail(this.#deps.now());
+    const bySilence = active.autoStop === 'silence';
+    const tail = mode === 'discard' || bySilence ? 0 : active.timeline.tail(this.#deps.now());
     if (tail > 0) this.#writeSilence(active, tail);
+    // The quiet that ended the recording is not worth keeping, but for a short breath.
+    const frames = bySilence ? Math.min(active.timeline.frames, active.audibleFrames + (SERVICE_POLICY.quietTailMs * active.format.sampleRate) / 1000) : active.timeline.frames;
     let closeError: Error | null = null;
-    try { await active.spool.close(); } catch (error) { closeError = error instanceof Error ? error : new Error('close failed'); }
-    const frames = active.timeline.frames;
+    try { await active.spool.close(frames * active.format.channels * BYTES_PER_SAMPLE); } catch (error) { closeError = error instanceof Error ? error : new Error('close failed'); }
     const durationMs = framesToMs(frames, SESSION_FORMAT.sampleRate);
     if (mode === 'discard' || active.spool.dataBytes === 0 || durationMs < SERVICE_POLICY.minimumDurationMs) {
       await store.remove(active.id).catch(() => undefined);
       this.#publish();
       return;
     }
-    const journal: Journal = { ...active.journal, state: 'finalizing', durationMs, warning: closeError ? 'disk_space_low' : active.warning };
+    const journal: Journal = { ...active.journal, state: 'finalizing', durationMs, warning: closeError ? 'disk_space_low' : active.warning, autoStop: active.autoStop };
     try { await store.write(journal); } catch (error) { this.#deps.log('The journal could not be written.', error); }
     this.#journals.set(journal.id, journal);
     this.#publish();
@@ -445,7 +524,7 @@ export class RecorderService {
     this.#publish();
     try {
       const result = await this.#deps.finalizer.run({
-        id, spoolPath: this.#deps.store.audioPath(id), format: working.format, bitrateKbps: working.bitrateKbps, durationMs: working.durationMs,
+        id, spoolPath: this.#deps.store.audioPath(id), format: working.format, bitrateKbps: working.bitrateKbps, durationMs: working.durationMs, channels: working.channels,
         outputDirectory: working.outputDirectory, baseName: working.baseName, signal: this.#saveAbort.signal,
       });
       const done: Journal = { ...working, state: 'published', publishedPath: result.filePath, sizeBytes: result.sizeBytes, failure: null };
@@ -544,6 +623,7 @@ export class RecorderService {
       active.heartbeat = null;
       await this.#deps.source.stop().catch(() => undefined);
       this.#active = null;
+      this.#syncMute();
       if (active.powerId !== null) { try { this.#deps.power.stop(active.powerId); } catch { /* best effort */ } }
       const tail = active.timeline.tail(this.#deps.now());
       if (tail > 0) this.#writeSilence(active, tail);

@@ -62,6 +62,14 @@ export interface RecorderLevel {
 }
 const NO_LEVEL: RecorderLevel = Object.freeze({ recordedMs: 0, peak: Object.freeze([0, 0]) as readonly [number, number], silentMs: 0 });
 
+/** The last peaks of the running recording, newest last: what the waveform draws. Kept here so it survives leaving the page. */
+export const WAVEFORM_POINTS = 400;
+export interface RecorderWaveform {
+  readonly peaks: readonly (readonly [number, number])[];
+  /** Something audible has been recorded. */
+  readonly heard: boolean;
+}
+
 export interface RecorderControllerOptions {
   readonly getApi?: () => RecorderApi | undefined;
 }
@@ -74,6 +82,8 @@ export class RecorderController {
   readonly #levelListeners = new Set<Listener>();
   #state: RecorderState = EMPTY_STATE;
   #level: RecorderLevel = NO_LEVEL;
+  #peaks: (readonly [number, number])[] = [];
+  #heard = false;
   #load?: Promise<void>;
   #unsubscribe: Array<() => void> = [];
   /** Snapshots that arrive while the first one is being read; the newest wins. */
@@ -85,6 +95,8 @@ export class RecorderController {
 
   getState = (): RecorderState => this.#state;
   getLevel = (): RecorderLevel => this.#level;
+  /** Read it when the level changes; the array is the live one. */
+  getWaveform = (): RecorderWaveform => ({ peaks: this.#peaks, heard: this.#heard });
 
   /** The first subscriber reads the snapshot; a failed read is tried again by the next one. */
   subscribe = (listener: Listener): (() => void) => {
@@ -112,7 +124,7 @@ export class RecorderController {
     const current = this.#state.snapshot;
     if (current && snapshot.revision <= current.revision) return;
     // The meter is only meaningful while a recording runs.
-    if (snapshot.phase === 'idle' && this.#level !== NO_LEVEL) this.#emitLevel(NO_LEVEL);
+    if (snapshot.phase === 'idle' && (this.#level !== NO_LEVEL || this.#peaks.length > 0)) { this.#peaks = []; this.#heard = false; this.#emitLevel(NO_LEVEL); }
     this.#emit({ phase: 'ready', error: null, snapshot });
   }
 
@@ -148,6 +160,9 @@ export class RecorderController {
 
   #onLevel(event: LevelEvent) {
     if (this.#state.snapshot?.phase !== 'recording') return;
+    this.#peaks.push(event.peak);
+    if (this.#peaks.length > WAVEFORM_POINTS) this.#peaks.splice(0, this.#peaks.length - WAVEFORM_POINTS);
+    if (event.silentMs === 0) this.#heard = true;
     this.#emitLevel({ recordedMs: event.recordedMs, peak: event.peak, silentMs: event.silentMs });
   }
 
@@ -170,6 +185,10 @@ export class RecorderController {
   recover = async (id: string): Promise<void> => { await this.#invoke(api => api.recover({ id })); };
   remove = async (id: string): Promise<void> => { await this.#invoke(api => api.remove({ id })); };
   reveal = async (id: string): Promise<void> => { await this.#invoke(api => api.reveal({ id })); };
+  open = async (id: string): Promise<void> => { await this.#invoke(api => api.open({ id })); };
+  /** Where a saved recording is, to hand it to Subtitle Studio. */
+  transcriptionSource = async (id: string): Promise<string> => (await this.#invoke(api => api.transcriptionSource({ id }))).path;
+  openPrivacySettings = async (): Promise<void> => { await this.#invoke(api => api.openPrivacySettings()); };
   openInConverter = async (id: string): Promise<void> => { await this.#invoke(api => api.openInConverter({ id })); };
   /** Moves the saved file to the recycle bin and removes the record. */
   trashRecording = async (id: string): Promise<void> => { await this.#invoke(api => api.trashRecording({ id })); };

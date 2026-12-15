@@ -30,6 +30,7 @@ export interface FinalizeJob {
   format: RecordingFormat;
   bitrateKbps: number;
   durationMs: number;
+  channels?: number;
   outputDirectory: string;
   /** The file name without extension. */
   baseName: string;
@@ -99,9 +100,12 @@ export async function publishWithoutOverwrite(partial: string, directory: string
 
 export class RecordingFinalizer {
   readonly #runtime: FfmpegRunner;
+  readonly #systemEncoder: ((job: FinalizeJob, partial: string) => Promise<void>) | null;
 
-  constructor(runtime: FfmpegRunner) {
+  /** `systemEncoder` replaces ffmpeg where the bundled one cannot encode (macOS, `mac-encoder.ts`). */
+  constructor(runtime: FfmpegRunner, systemEncoder: ((job: FinalizeJob, partial: string) => Promise<void>) | null = null) {
     this.#runtime = runtime;
+    this.#systemEncoder = systemEncoder;
   }
 
   async run(job: FinalizeJob): Promise<FinalizeResult> {
@@ -117,6 +121,7 @@ export class RecordingFinalizer {
         await rm(partial, { force: true });
         await copyFile(job.spoolPath, partial, constants.COPYFILE_EXCL);
       });
+      else if (this.#systemEncoder) await this.#systemEncoder(job, partial);
       else await this.#encode(job, partial, spool.size);
       const written = await lstat(partial).catch(() => null);
       if (!written?.isFile() || written.size === 0) throw new FinalizeError('encode_failed', 'The output is empty.');

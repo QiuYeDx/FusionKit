@@ -1,12 +1,12 @@
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECORDER_LIMITS, type LevelEvent, type RecorderSnapshot, type ShortcutsState, type StartRequest } from '../../src/audio-recorder/contract';
 import { FinalizeError, RecordingFinalizer, type FfmpegRunner } from '../../electron/main/audio-recorder/finalize';
 import type { PcmBlock } from '../../electron/main/audio-recorder/pcm';
 import { RecorderError, RecorderService, recordingBaseName } from '../../electron/main/audio-recorder/service';
-import type { PcmFrameSource, SourceEndReason, SourceOrigin, SourceStart } from '../../electron/main/audio-recorder/source';
+import { SourceStartError, type PcmFrameSource, type SourceEndReason, type SourceOrigin, type SourceStart } from '../../electron/main/audio-recorder/source';
 import { SessionStore } from '../../electron/main/audio-recorder/store';
 import { Spool } from '../../electron/main/audio-recorder/spool';
 import { parseWavHeader, WAV_HEADER_BYTES } from '../../electron/main/audio-recorder/wav';
@@ -50,6 +50,8 @@ let ffmpeg: FfmpegRunner;
 let counter: number;
 let store: SessionStore;
 let free: number | null;
+let mutes: boolean[];
+let muteApp: ((muted: boolean) => void) | undefined;
 
 const SHORTCUTS: ShortcutsState = {
   enabled: true,
@@ -61,7 +63,7 @@ const SHORTCUTS: ShortcutsState = {
 
 function createService(finalizer = new RecordingFinalizer({ run: (tool, args, limits) => ffmpeg.run(tool, args, limits) }), heartbeatMs?: number) {
   return new RecorderService({
-    heartbeatMs,
+    heartbeatMs, muteApp,
     source, store, finalizer, outputDirectory: () => ({ path: output, isDefault: false }),
     shortcuts: () => SHORTCUTS,
     power: { start: () => 7, stop: () => undefined },
@@ -85,6 +87,8 @@ const settle = async (service: RecorderService, predicate: (snapshot: RecorderSn
 };
 
 beforeEach(async () => {
+  mutes = [];
+  muteApp = undefined;
   root = await mkdtemp(path.join(os.tmpdir(), 'fk-rec-'));
   output = path.join(root, 'out');
   store = new SessionStore(path.join(root, 'sessions'));
@@ -478,5 +482,152 @@ describe('the list of recordings', () => {
     const restarted = createService();
     await restarted.initialize();
     expect(restarted.snapshot().recordings.map(item => item.id).sort()).toEqual(kept.map(item => item.id).sort());
+  });
+});
+
+describe('automatic start and stop, and channels', () => {
+  const wav = async () => {
+    const [name] = await readdir(output);
+    const bytes = await readFile(path.join(output, name));
+    return { header: parseWavHeader(bytes.subarray(0, WAV_HEADER_BYTES))!, data: bytes.subarray(WAV_HEADER_BYTES) };
+  };
+
+  it('writes nothing before the first sound, but keeps a moment from before it', async () => {
+    const service = createService();
+    await service.start(request({ startOnSound: true }));
+    feed(5, 0);
+    expect(service.snapshot()).toMatchObject({ phase: 'recording', waitingForSound: true });
+    expect(levels.at(-1)!.recordedMs).toBe(0);
+    feed(1);
+    expect(service.snapshot().waitingForSound).toBe(false);
+    await service.stop();
+    const done = await settle(service, snapshot => snapshot.recordings[0]?.status === 'done');
+    expect(done.recordings[0].durationMs).toBe(1_300);
+    const { data } = await wav();
+    expect(data.readInt16LE(0)).toBe(0);
+    expect(data.readInt16LE(data.length - 2)).toBeGreaterThan(8_000);
+  });
+
+  it('saves nothing when the sound never came, and a pause while waiting adds nothing', async () => {
+    const service = createService();
+    await service.start(request({ startOnSound: true }));
+    feed(1, 0);
+    service.pause(); clock += 60_000; service.resume();
+    feed(1, 0);
+    await service.stop();
+    expect(service.snapshot().recordings).toEqual([]);
+    await service.start(request({ startOnSound: true }));
+    service.pause(); clock += 60_000; service.resume();
+    feed(1);
+    await service.stop();
+    const done = await settle(service, snapshot => snapshot.recordings[0]?.status === 'done');
+    expect(done.recordings[0].durationMs).toBe(1_000);
+  });
+
+  it('ends after the chosen quiet, only once something was heard, and trims it', async () => {
+    const service = createService();
+    await service.start(request({ silenceStopSec: 10 }));
+    feed(15, 0);
+    expect(service.snapshot().phase).toBe('recording');
+    feed(2);
+    feed(9.9, 0);
+    expect(service.snapshot().phase).toBe('recording');
+    feed(0.1, 0);
+    const done = await settle(service, snapshot => snapshot.recordings[0]?.status === 'done');
+    expect(done.phase).toBe('idle');
+    expect(done.recordings[0]).toMatchObject({ autoStop: 'silence', warning: null, durationMs: 18_000 });
+    const { header, data } = await wav();
+    expect(data.length).toBe(18 * 48_000 * 4);
+    expect(header.dataBytesInHeader).toBe(data.length);
+  });
+
+  it('ends at the maximum length without counting pauses', async () => {
+    const service = createService();
+    // One-second mono blocks: five minutes of sound, but little to write.
+    const feedSeconds = (seconds: number) => { for (let i = 0; i < seconds; i++) { clock += 1_000; source.block(0.25, 1_000); } };
+    await service.start(request({ maxDurationMin: 5, channels: 1 }));
+    feedSeconds(200);
+    service.pause(); clock += 600_000; service.resume();
+    feedSeconds(99);
+    expect(service.snapshot().phase).toBe('recording');
+    feedSeconds(1);
+    await vi.waitFor(() => expect(service.snapshot().recordings[0]?.status).toBe('done'), { timeout: 15_000 });
+    const done = service.snapshot();
+    expect(done.recordings[0]).toMatchObject({ autoStop: 'duration', durationMs: 300_000 });
+  });
+
+  it('mixes both sides into one channel for mono while the meter still shows both', async () => {
+    const service = createService();
+    await service.start(request({ channels: 1 }));
+    for (let i = 0; i < 10; i++) {
+      clock += 100;
+      const samples = new Float32Array(9_600);
+      for (let frame = 0; frame < 4_800; frame++) samples[frame * 2] = 0.5;
+      source.blockListener?.({ samples, sampleRate: 48_000, channels: 2 });
+    }
+    expect(levels.at(-1)!.peak).toEqual([0.5, 0]);
+    expect(service.snapshot().activeCapture).toMatchObject({ channels: 1, sourceChannels: 2 });
+    await service.stop();
+    await settle(service, snapshot => snapshot.recordings[0]?.status === 'done');
+    const { header, data } = await wav();
+    expect(header).toMatchObject({ channels: 1, sampleRate: 48_000 });
+    expect(data.length).toBe(48_000 * 2);
+    expect(Math.abs(data.readInt16LE(1_000) - 8_192)).toBeLessThan(4);
+  });
+
+  it('says that the permission is missing instead of a general failure', async () => {
+    const service = createService();
+    source.start = async () => { throw new SourceStartError('permission_denied', 'refused'); };
+    await expect(service.start(request())).rejects.toMatchObject({ code: 'permission_denied' });
+    expect(service.snapshot().phase).toBe('idle');
+  });
+});
+
+describe('keeping the application silent where the capture cannot leave it out', () => {
+  beforeEach(() => { muteApp = muted => mutes.push(muted); });
+
+  it('mutes before the capture starts, gives the sound back in a pause and at the end', async () => {
+    const service = createService();
+    const start = source.start.bind(source);
+    source.start = async () => { expect(mutes).toEqual([true]); return start(); };
+    await service.start(request());
+    expect(service.snapshot().appMuted).toBe(true);
+    feed(1);
+    service.pause();
+    expect(mutes).toEqual([true, false]);
+    expect(service.keepsAppSilent).toBe(false);
+    service.resume();
+    feed(1);
+    await service.stop();
+    expect(mutes).toEqual([true, false, true, false]);
+    expect(service.snapshot().appMuted).toBe(false);
+  });
+
+  it('gives the sound back when the start fails, a recording is discarded or the application closes', async () => {
+    const service = createService();
+    source.failStarts = 1;
+    await expect(service.start(request())).rejects.toBeInstanceOf(RecorderError);
+    expect(mutes).toEqual([true, false]);
+    await service.start(request());
+    await service.discardActive();
+    expect(mutes).toEqual([true, false, true, false]);
+    await service.start(request());
+    await service.shutdown();
+    expect(mutes).toEqual([true, false, true, false, true, false]);
+  });
+
+  it('leaves the sound alone when the setting is off or the capture can leave the application out', async () => {
+    const off = createService();
+    await off.start(request({ excludeOwnAudio: false }));
+    expect(off.keepsAppSilent).toBe(false);
+    await off.discardActive();
+    expect(mutes).toEqual([]);
+    muteApp = undefined;
+    const windows = createService();
+    await windows.start(request());
+    expect(windows.snapshot().appMuted).toBe(false);
+    // Notification sounds come from the system, so they are still to be silent.
+    expect(windows.keepsAppSilent).toBe(true);
+    await windows.discardActive();
   });
 });

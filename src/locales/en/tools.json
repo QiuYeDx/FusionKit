@@ -32,7 +32,7 @@
     "name_translator": "Tick files and folders (including nested items), translate their names with AI, review and edit, then rename in one go with undo",
     "text_translator": "Import TXT or Markdown or paste text, compare source and translation segment by segment, try a sample, pause and resume, then review and export",
     "media_converter": "Compress videos, convert audio and video formats or extract audio, all on this computer with nothing uploaded",
-    "audio_recorder": "Record the system sound your computer plays (no microphone) as MP3, FLAC and more, all on this computer",
+    "audio_recorder": "Record the system sound your computer plays (no microphone) in common audio formats, all on this computer",
     "subtitle_studio": "Transcribe, translate and batch export bilingual subtitles"
   },
   "chips": {
@@ -43,7 +43,7 @@
     "media_converter_tasks": "Compress · Convert · Extract audio",
     "media_converter_local": "On this computer · No upload",
     "audio_recorder_source": "System sound · No microphone",
-    "audio_recorder_formats": "MP3 · FLAC · WAV",
+    "audio_recorder_formats": "M4A · FLAC · WAV",
     "local_offline": "Offline transcription",
     "local_batch_formats": "Batch · SRT/LRC",
     "studio_transcription": "Local transcription",

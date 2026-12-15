@@ -10,7 +10,7 @@ import { showToast } from "@/utils/toast";
 import { ToolConfigPanel } from "../../_shared/ui/ToolConfigPanel";
 import { ToolSwitchRow } from "../../_shared/ui/ToolSwitchRow";
 import { acceleratorFromKeyPress, formatAccelerator } from "./accelerator";
-import { ERROR_LABELS, SHORTCUT_LABELS } from "./labels";
+import { ERROR_LABELS, isMacRecorder, SHORTCUT_LABELS } from "./labels";
 
 const HINT = "text-[11px] leading-relaxed text-muted-foreground";
 
@@ -141,7 +141,7 @@ function ShortcutRow({ action, binding, enabled, controller, onError }: {
           </Tooltip>
         </div>
       </div>
-      {capturing ? <p data-testid="recorder-shortcut-capture-hint" className={HINT}>{t("shortcuts.capture_hint")}</p> : null}
+      {capturing ? <p data-testid="recorder-shortcut-capture-hint" className={HINT}>{isMacRecorder() ? t("shortcuts.capture_hint_mac") : t("shortcuts.capture_hint")}</p> : null}
       {unavailable && !capturing ? (
         <p data-testid={`recorder-shortcut-${action}-unavailable`} role="alert" className="flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
           <TriangleAlert aria-hidden className="mt-0.5 size-3 shrink-0" />{t("shortcuts.unavailable")}

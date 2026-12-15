@@ -4,13 +4,10 @@
   "file_prefix": "System recording",
   "unsupported": {
     "title": "Not available on this platform",
-    "body": "The system audio recorder is only available on Windows."
+    "body": "The system audio recorder needs Windows, or macOS 14.2 or later."
   },
   "settings": {
     "title": "Recording settings",
-    "source_label": "Source",
-    "source_value": "System sound (no microphone)",
-    "source_hint": "Records everything the computer plays, such as a browser, a player or the other side of a meeting.",
     "format_label": "Format",
     "format_hint": {
       "mp3": "Universal and small; plays almost everywhere.",
@@ -26,9 +23,23 @@
     "output_reset": "Use the default folder",
     "exclude_own": "Leave out FusionKit's own sound",
     "exclude_own_hint": "Keeps notification sounds of this app out of the recording.",
+    "mute_own": "Mute FusionKit while recording",
+    "mute_own_hint": "Keeps its own sound, such as subtitle previews, out of the recording. Pausing or stopping brings it back.",
     "prevent_sleep": "Keep the computer awake while recording",
     "prevent_sleep_hint": "Stops a long recording from being cut off by sleep.",
-    "locked": "A recording is running; changes apply to the next one."
+    "locked": "A recording is running. Stop it to change these settings.",
+    "channels_label": "Channels",
+    "channels_hint": "Mono mixes left and right into one channel: a smaller file, good for speech, meetings and transcription.",
+    "start_on_sound": "Start when sound plays",
+    "start_on_sound_hint": "Waits after you press start and writes nothing until it hears sound, so the file has no empty beginning.",
+    "silence_stop_label": "Stop after quiet",
+    "silence_stop_hint": "Once something has been heard, this much quiet stops and saves the recording. The quiet end is trimmed.",
+    "max_duration_label": "Maximum length",
+    "max_duration_hint": "Stops and saves once this much is recorded. Pauses do not count.",
+    "never": "Never",
+    "unlimited": "No limit",
+    "seconds": "{{value}} s",
+    "minutes": "{{value}} min"
   },
   "shortcuts": {
     "title": "Shortcuts",
@@ -48,7 +59,8 @@
     "reset": "Restore default shortcuts",
     "unavailable": "Another program already uses these keys. Pick another combination.",
     "discard_hint": "Discarding needs two presses within 4 seconds, so it cannot happen by accident.",
-    "tip": "{{label}} ({{keys}})"
+    "tip": "{{label}} ({{keys}})",
+    "capture_hint_mac": "Include ⌃ Control, ⌥ Option or ⇧ Shift. Press Esc to cancel."
   },
   "record": {
     "start": "Start recording",
@@ -60,7 +72,8 @@
       "idle": "Ready",
       "starting": "Starting…",
       "recording": "Recording",
-      "paused": "Paused"
+      "paused": "Paused",
+      "waiting": "Waiting for sound"
     },
     "idle_hint": "Press “Start recording”, then play the sound you want to capture.",
     "starting_hint": "Connecting to the system sound…",
@@ -73,24 +86,28 @@
     "elapsed_label": "Recorded time",
     "discard_title": "Discard this recording?",
     "discard_description": "What has been recorded will be deleted and cannot be restored.",
-    "discard_confirm": "Discard"
+    "discard_confirm": "Discard",
+    "waiting_hint": "Recording begins as soon as something plays.",
+    "starting_hint_mac": "Connecting to the system sound. The first time, choose “Allow” when macOS asks.",
+    "silence_hint_mac": "No sound for {{seconds}} seconds. Check that something is playing. If it stays silent, check in System Settings that FusionKit may record system audio.",
+    "silence_stop_hint": "Quiet for {{seconds}} s. At {{limit}} s the recording stops and is saved.",
+    "remaining_hint": "{{time}} left, then the recording stops and is saved.",
+    "permission_title": "FusionKit may not record system audio",
+    "permission_body": "Allow FusionKit to record system audio in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen FusionKit.",
+    "permission_open": "Open System Settings"
   },
   "list": {
     "title": "Recordings",
     "empty": "No recordings yet. Finished files appear here.",
-    "folder": "Saved in: {{name}}",
     "clear": "Clear list",
     "clear_description": "Only the saved entries leave the list. The audio files are not deleted.",
     "retention": "The list keeps the latest {{count}} entries, also after the app restarts. Removing an entry never deletes the audio file."
   },
   "spec": {
-    "label": "Capture format",
-    "actual_label": "Captured as",
     "line": "{{rate}} · {{depth}}-bit · {{channels}}",
     "stereo": "Stereo",
     "mono": "Mono",
     "channels_count": "{{count}} channels",
-    "fixed_hint": "A fixed format. MP3, M4A and Opus are compressed again when saved; WAV and FLAC lose nothing.",
     "system_output": "System output: {{format}}",
     "converted": ", converted",
     "lossless": "Lossless",
@@ -115,7 +132,13 @@
     "trash": "Move to Recycle Bin",
     "trash_title": "Move this file to the Recycle Bin?",
     "trash_description": "The file goes to the Recycle Bin and its entry leaves the list.",
-    "trash_confirm": "Move to Recycle Bin"
+    "trash_confirm": "Move to Recycle Bin",
+    "play": "Play",
+    "transcribe": "Transcribe to subtitles",
+    "more": "More actions",
+    "trash_mac": "Move to Trash",
+    "trash_title_mac": "Move this file to the Trash?",
+    "trash_description_mac": "The file goes to the Trash and its entry leaves the list."
   },
   "warning": {
     "source_ended": "The sound source stopped partway; what came after was not recorded.",
@@ -127,9 +150,10 @@
     "failed": "The recording could not be saved: {{reason}}",
     "recovered": "Recovered and saved: {{name}}",
     "added_to_converter": "Added to Media Converter",
-    "background": "Still recording. Come back to this page to stop.",
     "cleared": "Cleared {{count}} entries",
-    "trashed": "Moved to the Recycle Bin: {{name}}"
+    "trashed": "Moved to the Recycle Bin: {{name}}",
+    "trashed_mac": "Moved to the Trash: {{name}}",
+    "transcribe_busy": "The file could not be added for transcription. Open the transcription view in Subtitle Studio to see why."
   },
   "errors": {
     "platform_unsupported": "Recording is not available on this platform.",
@@ -147,7 +171,8 @@
     "publish_failed": "The file could not be saved to the folder.",
     "not_found": "That recording was not found; it may have been removed.",
     "unknown": "Something went wrong. Try again.",
-    "shortcut_conflict": "These keys are already used for another action."
+    "shortcut_conflict": "These keys are already used for another action.",
+    "permission_denied": "FusionKit may not record system audio. Allow it in System Settings."
   },
   "notice": {
     "started": "Recording started",
@@ -157,5 +182,16 @@
     "discardArm": "Press again to discard the recording",
     "discarded": "Recording discarded",
     "failed": "Could not start recording"
+  },
+  "auto_stop": {
+    "silence": "Stopped by itself after the quiet you set.",
+    "duration": "Stopped by itself at the maximum length you set."
+  },
+  "titlebar": {
+    "open": "Open System Audio Recorder",
+    "recording": "Recording {{time}}",
+    "paused": "Recording paused {{time}}",
+    "muted": "FusionKit is muted",
+    "stop": "Stop and save the recording"
   }
 }

@@ -100,7 +100,10 @@ export class Timeline {
 
   pause(now: number) { if (this.#pausedAt === null) this.#pausedAt = now; }
   resume(now: number) {
-    if (this.#pausedAt !== null) { this.#pausedTotalMs += now - this.#pausedAt; this.#pausedAt = null; }
+    if (this.#pausedAt === null) return;
+    // A pause before the first block is before the recording's time begins.
+    if (this.#origin !== null) this.#pausedTotalMs += now - this.#pausedAt;
+    this.#pausedAt = null;
   }
 
   #expectedFrames(now: number): number {

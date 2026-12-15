@@ -18,8 +18,41 @@ export type BitrateKbps = (typeof BITRATES_KBPS)[number];
 export const DEFAULT_RECORDING_FORMAT: RecordingFormat = 'mp3';
 export const DEFAULT_BITRATE_KBPS: BitrateKbps = 192;
 
+/**
+ * Where the recorder runs. Windows delivers the system sound through WASAPI loopback, macOS through an
+ * audio tap that exists since 14.2 (before that it would need the screen recording permission).
+ */
+export type RecorderPlatform = 'win32' | 'darwin' | 'other';
+export type RecorderUnsupportedReason = 'platform' | 'macos_version';
+export const recorderPlatformOf = (platform: string): RecorderPlatform => platform === 'win32' || platform === 'darwin' ? platform : 'other';
+
+/** Null where the recorder runs, else why it does not. `systemVersion` is macOS's own (`14.2.1`). */
+export function recorderUnsupportedReason(platform: string, systemVersion: string): RecorderUnsupportedReason | null {
+  if (platform === 'win32') return null;
+  if (platform !== 'darwin') return 'platform';
+  const [major = 0, minor = 0] = systemVersion.split('.').map(part => Number.parseInt(part, 10) || 0);
+  return major > 14 || (major === 14 && minor >= 2) ? null : 'macos_version';
+}
+
+/** What can be saved: everything by the bundled ffmpeg on Windows, what the system's own encoder writes on macOS. */
+const MAC_FORMATS: readonly RecordingFormat[] = ['m4a', 'flac', 'wav'];
+export const recordingFormatsFor = (platform: string): readonly RecordingFormat[] => platform === 'darwin' ? MAC_FORMATS : RECORDING_FORMATS;
+/** The first choice where a format is not available (or nothing was chosen yet). */
+export const defaultFormatFor = (platform: string): RecordingFormat => platform === 'darwin' ? 'm4a' : DEFAULT_RECORDING_FORMAT;
+
+/** Recording ends by itself after this much quiet, or this much recorded time. */
+export const SILENCE_STOP_SECONDS = [10, 30, 60, 180, 300] as const;
+export type SilenceStopSeconds = (typeof SILENCE_STOP_SECONDS)[number];
+export const MAX_DURATION_MINUTES = [5, 15, 30, 60, 90, 120, 180] as const;
+export type MaxDurationMinutes = (typeof MAX_DURATION_MINUTES)[number];
+/** Why a recording ended without being asked to: nothing is lost, so this is not a warning. */
+export const AUTO_STOP_REASONS = ['silence', 'duration'] as const;
+export const autoStopSchema = z.enum(AUTO_STOP_REASONS);
+export type AutoStopReason = z.infer<typeof autoStopSchema>;
+
 export const RECORDER_ERROR_CODES = [
   'platform_unsupported',
+  'permission_denied',
   'invalid_request',
   'busy',
   'already_recording',
@@ -88,6 +121,8 @@ export const recordingItemSchema = z.object({
   failure: recorderErrorCodeSchema.nullable(),
   /** The recording lost something on the way (the source ended early, the disk filled up, a size limit). */
   warning: recorderErrorCodeSchema.nullable(),
+  /** The recording ended by itself, as its settings asked. */
+  autoStop: autoStopSchema.nullable(),
   /** Whether the published file is still on disk. */
   fileAvailable: z.boolean(),
 }).strict();
@@ -146,6 +181,10 @@ export const recorderSnapshotSchema = z.object({
   activeFormat: z.enum(RECORDING_FORMATS).nullable(),
   /** The format of the running recording; null until the capture has started. */
   activeCapture: captureSpecSchema.nullable(),
+  /** The recording has started but waits for the first sound; nothing is written yet. */
+  waitingForSound: z.boolean(),
+  /** FusionKit's own windows are silent so that they are not recorded (macOS only). */
+  appMuted: z.boolean(),
   /** The disk is getting full while recording. */
   lowDisk: z.boolean(),
   shortcuts: shortcutsStateSchema,
@@ -168,10 +207,19 @@ export const startRequestSchema = z.object({
   bitrateKbps: z.literal(BITRATES_KBPS),
   excludeOwnAudio: z.boolean(),
   preventSleep: z.boolean(),
+  /** 1 mixes both sides into one channel. The fields from here to `maxDurationMin` came later: left out, they are off (stereo, no automation). */
+  channels: z.literal([1, 2]).optional(),
+  /** Nothing is written before the first sound. */
+  startOnSound: z.boolean().optional(),
+  /** Ends after this much quiet, once something has been heard. */
+  silenceStopSec: z.literal(SILENCE_STOP_SECONDS).nullable().optional(),
+  /** Ends once this much has been recorded (pauses do not count). */
+  maxDurationMin: z.literal(MAX_DURATION_MINUTES).nullable().optional(),
   /** The localized start of the file name (`Recording`, `录音`); the main process adds the time and removes unsafe characters. */
   namePrefix: z.string().min(1).max(40),
 }).strict();
-export type StartRequest = { format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string };
+export type StartRequest = { format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string;
+  channels?: 1 | 2; startOnSound?: boolean; silenceStopSec?: SilenceStopSeconds | null; maxDurationMin?: MaxDurationMinutes | null };
 
 /**
  * What the main process needs to act without the page (global shortcuts): the settings a recording
@@ -201,6 +249,9 @@ export const recorderRequestSchemas = {
   recover: idRequestSchema,
   remove: idRequestSchema,
   reveal: idRequestSchema,
+  open: idRequestSchema,
+  transcriptionSource: idRequestSchema,
+  openPrivacySettings: emptyRequestSchema,
   openInConverter: idRequestSchema,
   trashRecording: idRequestSchema,
   clearFinished: emptyRequestSchema,
@@ -225,6 +276,10 @@ export interface RecorderValues {
   recover: Record<string, never>;
   remove: Record<string, never>;
   reveal: Record<string, never>;
+  open: Record<string, never>;
+  /** The one place a path leaves the main process: the user sends this file to Subtitle Studio, whose own import takes paths. */
+  transcriptionSource: { path: string };
+  openPrivacySettings: Record<string, never>;
   openInConverter: Record<string, never>;
   trashRecording: Record<string, never>;
   /** How many records left the list. */
@@ -239,8 +294,10 @@ export interface RecorderValues {
 export type RecorderResult<T> = { ok: true; value: T } | { ok: false; error: { code: RecorderErrorCode } };
 
 export interface RecorderApi {
-  /** True only where the recorder runs (Windows). */
+  /** True only where the recorder runs (Windows, macOS 14.2 and later). */
   readonly supported: boolean;
+  readonly platform: RecorderPlatform;
+  readonly formats: readonly RecordingFormat[];
   getSnapshot(): Promise<RecorderResult<RecorderSnapshot>>;
   start(request: StartRequest): Promise<RecorderResult<RecorderValues['start']>>;
   pause(): Promise<RecorderResult<RecorderValues['pause']>>;
@@ -252,6 +309,11 @@ export interface RecorderApi {
   recover(request: { id: string }): Promise<RecorderResult<RecorderValues['recover']>>;
   remove(request: { id: string }): Promise<RecorderResult<RecorderValues['remove']>>;
   reveal(request: { id: string }): Promise<RecorderResult<RecorderValues['reveal']>>;
+  /** Plays the file in the system's default player. */
+  open(request: { id: string }): Promise<RecorderResult<RecorderValues['open']>>;
+  transcriptionSource(request: { id: string }): Promise<RecorderResult<RecorderValues['transcriptionSource']>>;
+  /** macOS: the pane where the system sound is allowed. */
+  openPrivacySettings(): Promise<RecorderResult<RecorderValues['openPrivacySettings']>>;
   openInConverter(request: { id: string }): Promise<RecorderResult<RecorderValues['openInConverter']>>;
   trashRecording(request: { id: string }): Promise<RecorderResult<RecorderValues['trashRecording']>>;
   clearFinished(): Promise<RecorderResult<RecorderValues['clearFinished']>>;

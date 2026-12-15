@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { isLossyFormat, type CaptureSpec, type RecorderErrorCode, type RecorderPhase, type RecordingFormat, type RecordingStatus, type ShortcutAction, type ShortcutNotices } from "@/audio-recorder/contract";
+import { isLossyFormat, type AutoStopReason, type CaptureSpec, type RecorderErrorCode, type RecorderPhase, type RecordingFormat, type RecordingStatus, type ShortcutAction, type ShortcutNotices } from "@/audio-recorder/contract";
 
 /** The names formats go by everywhere; they are not translated. */
 export const RECORDING_FORMAT_NAMES = {
@@ -22,6 +22,7 @@ export const FORMAT_HINT_LABELS = {
 /** `recorder:errors.<code>`: what a failed request or a failed recording says. */
 export const ERROR_LABELS = {
   platform_unsupported: "errors.platform_unsupported",
+  permission_denied: "errors.permission_denied",
   invalid_request: "errors.invalid_request",
   busy: "errors.busy",
   already_recording: "errors.already_recording",
@@ -63,6 +64,15 @@ export function shortcutNotices(t: TFunction<"recorder">): ShortcutNotices {
     discardArm: t("notice.discardArm"), discarded: t("notice.discarded"), failed: t("notice.failed"),
   };
 }
+
+/** Why a recording ended by itself. */
+export const AUTO_STOP_LABELS = {
+  silence: "auto_stop.silence",
+  duration: "auto_stop.duration",
+} as const satisfies Record<AutoStopReason, string>;
+
+/** True on macOS, where the keys, the Trash and the permission differ. */
+export const isMacRecorder = (): boolean => typeof window !== "undefined" && window.audioRecorder?.platform === "darwin";
 
 export const STATUS_LABELS = {
   encoding: "item.status.encoding",

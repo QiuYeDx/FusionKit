@@ -1,16 +1,20 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, Eraser, FileAudio, FolderOpen, History, LoaderCircle, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Captions, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { RECORDER_LIMITS, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
+import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
 import { showToast } from "@/utils/toast";
+import { isMediaConverterSupported } from "../../_shared/toolMeta";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { StudioTaskQueue, StudioTaskQueueRow } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
 import { formatBytes, formatDurationMs } from "../MediaConverter/format";
-import { captureSummary, ERROR_LABELS, savedFormatSummary, STATUS_LABELS, warningLabel } from "./labels";
+import { AUTO_STOP_LABELS, captureSummary, ERROR_LABELS, isMacRecorder, savedFormatSummary, STATUS_LABELS, warningLabel } from "./labels";
 
 /**
  * Earlier recordings, newest first, in the queue-row layout of the other tools: the name, what
@@ -19,6 +23,8 @@ import { captureSummary, ERROR_LABELS, savedFormatSummary, STATUS_LABELS, warnin
  */
 export function RecordingsList({ snapshot, controller, language }: { snapshot: RecorderSnapshot | null; controller: RecorderController; language: string }) {
   const { t } = useTranslation("recorder");
+  const navigate = useNavigate();
+  const mac = isMacRecorder();
   const [removing, setRemoving] = useState<RecordingItem | null>(null);
   const [trashing, setTrashing] = useState<RecordingItem | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -27,6 +33,15 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
 
   const perform = (work: () => Promise<void>, success?: string) => {
     work().then(() => { if (success) showToast(success, "success"); }, error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"));
+  };
+
+  /** Adds the file to Subtitle Studio's transcription drafts and shows them there; the user starts the transcription. */
+  const transcribe = async (item: RecordingItem) => {
+    try {
+      const added = await getStudioTranscriptionController().selectMediaFromPaths({ paths: [await controller.transcriptionSource(item.id)] });
+      if (!added?.matched) { showToast(t("toast.transcribe_busy"), "error"); return; }
+      navigate("/tools/subtitle/studio?view=transcription");
+    } catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); }
   };
 
   const clearFinished = async () => {
@@ -58,6 +73,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               key={item.id}
               item={item}
               language={language}
+              onPlay={() => perform(() => controller.open(item.id))}
+              onTranscribe={() => void transcribe(item)}
               onReveal={() => perform(() => controller.reveal(item.id))}
               onTrash={() => setTrashing(item)}
               onConvert={() => perform(() => controller.openInConverter(item.id), t("toast.added_to_converter"))}
@@ -70,10 +87,10 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
       <ConfirmDialog
         open={trashing !== null}
         onOpenChange={open => { if (!open) setTrashing(null); }}
-        title={t("item.trash_title")}
-        description={trashing ? `${trashing.fileName} — ${t("item.trash_description")}` : ""}
-        confirmText={t("item.trash_confirm")}
-        onConfirm={() => { if (trashing) perform(() => controller.trashRecording(trashing.id), t("toast.trashed", { name: trashing.fileName })); }}
+        title={mac ? t("item.trash_title_mac") : t("item.trash_title")}
+        description={trashing ? `${trashing.fileName} — ${mac ? t("item.trash_description_mac") : t("item.trash_description")}` : ""}
+        confirmText={mac ? t("item.trash_mac") : t("item.trash_confirm")}
+        onConfirm={() => { if (trashing) perform(() => controller.trashRecording(trashing.id), mac ? t("toast.trashed_mac", { name: trashing.fileName }) : t("toast.trashed", { name: trashing.fileName })); }}
       />
       <ConfirmDialog
         open={removing !== null}
@@ -87,8 +104,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   );
 }
 
-function RecordingRow({ item, language, onReveal, onTrash, onConvert, onRecover, onRemove }: {
-  item: RecordingItem; language: string; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
+function RecordingRow({ item, language, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
+  item: RecordingItem; language: string; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const statusIcon = item.status === "encoding" ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
@@ -105,17 +122,27 @@ function RecordingRow({ item, language, onReveal, onTrash, onConvert, onRecover,
   const note = item.status === "failed" && item.failure ? t(ERROR_LABELS[item.failure])
     : item.status === "interrupted" ? t("item.recover_hint")
     : item.status === "done" && !item.fileAvailable ? t("item.file_missing")
-    : warning ? t(warning) : null;
+    : warning ? t(warning) : item.autoStop ? t(AUTO_STOP_LABELS[item.autoStop]) : null;
   const unfinished = item.status === "failed" || item.status === "interrupted";
 
   const actions = <>
     {item.status === "done" && item.fileAvailable ? <>
+      <StudioIconButton data-testid="recorder-item-play" label={t("item.play")} onClick={onPlay}><Play /></StudioIconButton>
+      <StudioIconButton data-testid="recorder-item-transcribe" label={t("item.transcribe")} onClick={onTranscribe}><Captions /></StudioIconButton>
       <StudioIconButton data-testid="recorder-item-reveal" label={t("item.reveal")} onClick={onReveal}><FolderOpen /></StudioIconButton>
-      <StudioIconButton data-testid="recorder-item-convert" label={t("item.convert")} onClick={onConvert}><Shuffle /></StudioIconButton>
-      <StudioIconButton data-testid="recorder-item-trash" label={t("item.trash")} onClick={onTrash}><Trash2 /></StudioIconButton>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon-sm" data-testid="recorder-item-more" aria-label={t("item.more")} title={t("item.more")}><Ellipsis /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {isMediaConverterSupported() ? <DropdownMenuItem data-testid="recorder-item-convert" onSelect={onConvert}><Shuffle />{t("item.convert")}</DropdownMenuItem> : null}
+          <DropdownMenuItem data-testid="recorder-item-remove" onSelect={onRemove}><X />{t("item.remove")}</DropdownMenuItem>
+          <DropdownMenuItem data-testid="recorder-item-trash" variant="destructive" onSelect={onTrash}><Trash2 />{isMacRecorder() ? t("item.trash_mac") : t("item.trash")}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </> : null}
     {unfinished ? <StudioIconButton data-testid="recorder-item-recover" label={t("item.recover")} onClick={onRecover}><RefreshCw /></StudioIconButton> : null}
-    {item.status !== "encoding" ? (
+    {item.status !== "encoding" && !(item.status === "done" && item.fileAvailable) ? (
       <StudioIconButton data-testid="recorder-item-remove" label={unfinished ? t("item.remove_unfinished") : t("item.remove")} onClick={onRemove}><X /></StudioIconButton>
     ) : null}
   </>;

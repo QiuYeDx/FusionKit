@@ -1,20 +1,25 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AudioLines, RotateCcw, Settings2 } from "lucide-react";
-import { BITRATES_KBPS, RECORDING_FORMATS, isLossyFormat, type BitrateKbps, type RecorderPhase, type RecorderSnapshot } from "@/audio-recorder/contract";
+import { RotateCcw, Settings2 } from "lucide-react";
+import {
+  BITRATES_KBPS, MAX_DURATION_MINUTES, RECORDING_FORMATS, SILENCE_STOP_SECONDS, isLossyFormat,
+  type BitrateKbps, type MaxDurationMinutes, type RecorderPhase, type RecorderSnapshot, type SilenceStopSeconds,
+} from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
 import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
 import { showToast } from "@/utils/toast";
+import { ToolConfigDivider } from "../../_shared/ui/ToolConfigDivider";
 import { ToolConfigPanel } from "../../_shared/ui/ToolConfigPanel";
 import { ToolField } from "../../_shared/ui/ToolField";
 import { ToolOutputPathPicker } from "../../_shared/ui/ToolOutputPathPicker";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 import { ToolSwitchRow } from "../../_shared/ui/ToolSwitchRow";
-import { ERROR_LABELS, FORMAT_HINT_LABELS, RECORDING_FORMAT_SHORT_NAMES } from "./labels";
+import { ERROR_LABELS, FORMAT_HINT_LABELS, isMacRecorder, RECORDING_FORMAT_SHORT_NAMES } from "./labels";
 
+const NEVER = "never";
 const HINT = "text-[11px] leading-relaxed text-muted-foreground";
 
 /**
@@ -26,6 +31,7 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
   const { t } = useTranslation("recorder");
   const preferences = useAudioRecorderPreferences();
   const [pickingDirectory, setPickingDirectory] = useState(false);
+  const mac = isMacRecorder();
   const locked = phase !== "idle";
   const lossy = isLossyFormat(preferences.format);
 
@@ -41,19 +47,12 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
   return (
     <div data-testid="recorder-settings" data-locked={locked || undefined}>
       <ToolConfigPanel icon={Settings2} title={t("settings.title")}>
-        <ToolField label={t("settings.source_label")} hint={t("settings.source_hint")}>
-          <div data-testid="recorder-source" className="flex h-8 items-center gap-2 rounded-smooth-lg border bg-muted/40 px-2.5 text-xs">
-            <AudioLines aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 truncate">{t("settings.source_value")}</span>
-          </div>
-        </ToolField>
-
         <ToolField label={t("settings.format_label")}>
           <ToolRadioButtonGroup
             value={preferences.format}
             ariaLabel={t("settings.format_label")}
             disabled={locked}
-            options={RECORDING_FORMATS.map(value => ({ value, label: RECORDING_FORMAT_SHORT_NAMES[value], testId: `recorder-format-${value}` }))}
+            options={(window.audioRecorder?.formats ?? RECORDING_FORMATS).map(value => ({ value, label: RECORDING_FORMAT_SHORT_NAMES[value], testId: `recorder-format-${value}` }))}
             onValueChange={preferences.setFormat}
           />
           <p data-testid="recorder-format-hint" className={HINT}>{t(FORMAT_HINT_LABELS[preferences.format])}</p>
@@ -73,6 +72,16 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
             </Select>
           </ToolField>
         ) : null}
+
+        <ToolField label={t("settings.channels_label")} hint={t("settings.channels_hint")}>
+          <ToolRadioButtonGroup
+            value={preferences.channels === 1 ? "mono" : "stereo"}
+            ariaLabel={t("settings.channels_label")}
+            disabled={locked}
+            options={[{ value: "stereo", label: t("spec.stereo"), testId: "recorder-channels-stereo" }, { value: "mono", label: t("spec.mono"), testId: "recorder-channels-mono" }]}
+            onValueChange={value => preferences.setChannels(value === "mono" ? 1 : 2)}
+          />
+        </ToolField>
 
         <ToolField
           label={t("settings.output_label")}
@@ -96,11 +105,54 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
           />
         </ToolField>
 
+        <ToolConfigDivider />
+        <ToolSwitchRow
+          id="recorder-start-on-sound"
+          testId="recorder-start-on-sound"
+          label={t("settings.start_on_sound")}
+          hint={t("settings.start_on_sound_hint")}
+          checked={preferences.startOnSound}
+          disabled={locked}
+          onCheckedChange={preferences.setStartOnSound}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <ToolField label={t("settings.silence_stop_label")} hint={t("settings.silence_stop_hint")} htmlFor="recorder-silence-stop">
+            <Select
+              value={preferences.silenceStopSec === null ? NEVER : String(preferences.silenceStopSec)}
+              disabled={locked}
+              onValueChange={value => preferences.setSilenceStop(value === NEVER ? null : Number(value) as SilenceStopSeconds)}
+            >
+              <SelectTrigger id="recorder-silence-stop" data-testid="recorder-silence-stop" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NEVER}>{t("settings.never")}</SelectItem>
+                {SILENCE_STOP_SECONDS.map(seconds => (
+                  <SelectItem key={seconds} value={String(seconds)}>{seconds < 60 ? t("settings.seconds", { value: seconds }) : t("settings.minutes", { value: seconds / 60 })}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </ToolField>
+          <ToolField label={t("settings.max_duration_label")} hint={t("settings.max_duration_hint")} htmlFor="recorder-max-duration">
+            <Select
+              value={preferences.maxDurationMin === null ? NEVER : String(preferences.maxDurationMin)}
+              disabled={locked}
+              onValueChange={value => preferences.setMaxDuration(value === NEVER ? null : Number(value) as MaxDurationMinutes)}
+            >
+              <SelectTrigger id="recorder-max-duration" data-testid="recorder-max-duration" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NEVER}>{t("settings.unlimited")}</SelectItem>
+                {MAX_DURATION_MINUTES.map(minutes => <SelectItem key={minutes} value={String(minutes)}>{t("settings.minutes", { value: minutes })}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </ToolField>
+        </div>
+
+        <ToolConfigDivider />
+        {/* Windows leaves FusionKit out of the capture; macOS cannot, so there FusionKit itself goes quiet while it records. */}
         <ToolSwitchRow
           id="recorder-exclude-own"
           testId="recorder-exclude-own"
-          label={t("settings.exclude_own")}
-          hint={t("settings.exclude_own_hint")}
+          label={mac ? t("settings.mute_own") : t("settings.exclude_own")}
+          hint={mac ? t("settings.mute_own_hint") : t("settings.exclude_own_hint")}
           checked={preferences.excludeOwnAudio}
           disabled={locked}
           onCheckedChange={preferences.setExcludeOwnAudio}

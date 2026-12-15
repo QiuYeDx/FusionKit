@@ -127,6 +127,6 @@ export const toneCss = (meta: Pick<ToolMeta, "toneVar">) => `var(${meta.toneVar}
 export const isMediaConverterSupported = (): boolean =>
   typeof window !== "undefined" && window.mediaConverter?.supported === true;
 
-/** Whether the audio recorder runs here: the preload's `supported`, true only on Windows. Elsewhere the catalog leaves the tool out and its route explains why. */
+/** Whether the audio recorder runs here: the preload's `supported`, true on Windows and macOS 14.2+. Elsewhere the catalog leaves the tool out and its route explains why. */
 export const isAudioRecorderSupported = (): boolean =>
   typeof window !== "undefined" && window.audioRecorder?.supported === true;

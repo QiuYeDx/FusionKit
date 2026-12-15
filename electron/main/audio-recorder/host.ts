@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain, session as electronSession, type IpcMainEvent, type Session, type WebContents } from 'electron';
 import { RECORDER_HOST_CHANNELS as C } from '../../../src/audio-recorder/channels';
 import type { PcmBlock } from './pcm';
-import type { PcmFrameSource, SourceEndReason, SourceFormat, SourceOrigin, SourceStart } from './source';
+import { SourceStartError, type PcmFrameSource, type SourceEndReason, type SourceFormat, type SourceOrigin, type SourceStart } from './source';
 
 /**
  * The capture backend of the first increment (design D-2, §5): a hidden window with its own
@@ -23,6 +23,8 @@ export function isCaptureWindow(window: BrowserWindow): boolean {
 }
 const READY_TIMEOUT_MS = 10_000;
 const START_TIMEOUT_MS = 15_000;
+/** The first time, macOS asks the user whether the application may record the system sound: that takes as long as they need. */
+const MAC_START_TIMEOUT_MS = 120_000;
 
 export interface HostOptions {
   /** Absolute path of the host preload bundle. */
@@ -31,6 +33,7 @@ export interface HostOptions {
   loadPage: (window: BrowserWindow) => Promise<void>;
   /** A tone instead of the system sound. Test builds only; the caller decides, never user input. */
   synthetic?: boolean;
+  platform?: NodeJS.Platform | string;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -117,7 +120,9 @@ export class HostFrameSource implements PcmFrameSource {
   readonly #onFailed = (event: IpcMainEvent, payload: unknown) => {
     if (!isFromWindow(event, this.#window) || !this.#pending) return;
     const message = typeof (payload as { message?: unknown } | null)?.message === 'string' ? (payload as { message: string }).message : 'Capture failed.';
-    this.#settle(this.#pending, new Error(message));
+    // macOS refuses without an error: the page gets a track that has already ended (public/audio-recorder-host.js).
+    const refused = this.#options.platform === 'darwin' && /^(?:TrackRefusedError|NotAllowedError):/.test(message);
+    this.#settle(this.#pending, refused ? new SourceStartError('permission_denied', message) : new Error(message));
   };
 
   #settle(pending: Pending, outcome: SourceStart | Error) {
@@ -218,7 +223,7 @@ export class HostFrameSource implements PcmFrameSource {
     if (!window || window.isDestroyed()) throw new Error('The capture window is gone.');
     if (this.#pending) throw new Error('A capture is already starting.');
     const format = await new Promise<SourceStart>((resolve, reject) => {
-      const timer = setTimeout(() => { if (this.#pending) this.#settle(this.#pending, new Error('Capture did not start in time.')); }, START_TIMEOUT_MS);
+      const timer = setTimeout(() => { if (this.#pending) this.#settle(this.#pending, new Error('Capture did not start in time.')); }, this.#options.platform === 'darwin' ? MAC_START_TIMEOUT_MS : START_TIMEOUT_MS);
       this.#pending = { resolve, reject, timer };
       this.#awaitingDisplayRequest = !this.#options.synthetic;
       window.webContents.send(C.command, { type: 'start', restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });

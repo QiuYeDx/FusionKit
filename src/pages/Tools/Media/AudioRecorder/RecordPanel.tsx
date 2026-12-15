@@ -1,40 +1,26 @@
 import { useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Circle, Pause, Play, Square, TriangleAlert, Trash2, LoaderCircle } from "lucide-react";
+import { Circle, LoaderCircle, LockKeyhole, Pause, Play, Square, Trash2, TriangleAlert } from "lucide-react";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { CAPTURE_BIT_DEPTH, CAPTURE_CHANNELS, CAPTURE_SAMPLE_RATE, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
+import { CAPTURE_BIT_DEPTH, CAPTURE_SAMPLE_RATE, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
 import { recorderErrorCodeOf, useRecorderLevel, type RecorderController } from "@/services/audio-recorder/controller";
-import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
+import { startRequestOf, useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
 import { showToast } from "@/utils/toast";
 import { formatAccelerator } from "./accelerator";
-import { captureOriginSummary, captureSummary, ERROR_LABELS, PHASE_LABELS, RECORDING_FORMAT_NAMES, savedFormatSummary } from "./labels";
+import { formatClock } from "./clock";
+import { captureOriginSummary, captureSummary, ERROR_LABELS, isMacRecorder, PHASE_LABELS, savedFormatSummary } from "./labels";
+import { meterFill, Waveform } from "./Waveform";
 
 /** Nothing audible for this long: the page says so, as the likely reason is a muted or idle output. */
 const SILENCE_HINT_MS = 5000;
-const METER_FLOOR_DB = -60;
-
-/** `1:05:09` or `05:09`; the clock of a recording, so not locale dependent. */
-export function formatClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const seconds = String(total % 60).padStart(2, "0");
-  const minutes = Math.floor(total / 60) % 60;
-  const hours = Math.floor(total / 3600);
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${String(minutes).padStart(2, "0")}:${seconds}`;
-}
-
-/** A peak (0..1) on a decibel scale from -60 dB to 0 dB, as a 0..1 fill. */
-export function meterFill(peak: number): number {
-  if (!(peak > 0)) return 0;
-  return Math.min(1, Math.max(0, (20 * Math.log10(peak) - METER_FLOOR_DB) / -METER_FLOOR_DB));
-}
 
 /**
- * The recording itself: the clock, the level of both channels, what to know right now (silence,
- * a pause, a nearly full disk) and the buttons. The clock and meter come from the level events,
+ * The recording itself: the clock, the sound of the last seconds, what to know right now (silence,
+ * a pause, when it will stop by itself, a nearly full disk) and the buttons. The clock and meter come from the level events,
  * which re-render only this panel.
  */
 export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapshot | null; controller: RecorderController }) {
@@ -43,6 +29,8 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const preferences = useAudioRecorderPreferences();
   const [pending, setPending] = useState<null | "start" | "pause" | "stop" | "discard">(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  /** macOS refused: said in the panel, because it stays true until the user changes a system setting. */
+  const [refused, setRefused] = useState(false);
   const phase = snapshot?.phase ?? "idle";
   const active = phase === "recording" || phase === "paused";
   const busy = pending !== null;
@@ -50,29 +38,41 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const run = async (action: NonNullable<typeof pending>, work: () => Promise<void>) => {
     if (busy) return;
     setPending(action);
-    try { await work(); } catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); } finally { setPending(null); }
+    try {
+      await work();
+      if (action === "start") setRefused(false);
+    } catch (error) {
+      const code = recorderErrorCodeOf(error);
+      if (code === "permission_denied") setRefused(true);
+      else showToast(t(ERROR_LABELS[code]), "error");
+    } finally { setPending(null); }
   };
-  const start = () => run("start", () => controller.start({
-    format: preferences.format, bitrateKbps: preferences.bitrateKbps, excludeOwnAudio: preferences.excludeOwnAudio,
-    preventSleep: preferences.preventSleep, namePrefix: t("file_prefix"),
-  }));
+  const start = () => run("start", () => controller.start(startRequestOf(preferences, t("file_prefix"))));
 
+  const waiting = active && snapshot?.waitingForSound === true;
+  const mac = isMacRecorder();
   const silentSeconds = Math.floor(level.silentMs / 1000);
-  const hint = phase === "starting" ? t("record.starting_hint")
+  const quiet = phase === "recording" && !waiting && level.silentMs >= SILENCE_HINT_MS;
+  // The settings are locked while recording, so they are the ones this recording runs with (a shortcut uses them too).
+  const silenceStop = controller.getWaveform().heard ? preferences.silenceStopSec : null;
+  const remainingMs = phase === "recording" && preferences.maxDurationMin ? preferences.maxDurationMin * 60_000 - level.recordedMs : null;
+  const hint = phase === "starting" ? (mac ? t("record.starting_hint_mac") : t("record.starting_hint"))
     : phase === "paused" ? t("record.paused_hint")
-    : phase === "recording" && level.silentMs >= SILENCE_HINT_MS ? t("record.silence_hint", { seconds: silentSeconds })
-    : phase === "idle" ? t("record.idle_hint") : null;
+    : waiting ? t("record.waiting_hint")
+    : quiet && silenceStop ? t("record.silence_stop_hint", { seconds: silentSeconds, limit: silenceStop })
+    : quiet ? (mac ? t("record.silence_hint_mac", { seconds: silentSeconds }) : t("record.silence_hint", { seconds: silentSeconds }))
+    : remainingMs !== null ? t("record.remaining_hint", { time: formatClock(Math.max(0, remainingMs) + 999) })
+    : phase === "idle" && !refused ? t("record.idle_hint") : null;
   const warning = snapshot?.lowDisk && active;
-  const format = snapshot?.activeFormat ?? preferences.format;
-  const formatLabel = active || phase === "starting" ? savedFormatSummary(t, format, preferences.bitrateKbps, RECORDING_FORMAT_NAMES) : null;
-  // Before a recording the fixed format is shown; during one, what the capture really started with.
+  // Before a recording, what the next one will be; during one, what the capture really started with.
   const capture = active ? snapshot?.activeCapture ?? null : null;
-  const specShown: CaptureSpec = capture ?? { sampleRate: CAPTURE_SAMPLE_RATE, channels: CAPTURE_CHANNELS, bitDepth: CAPTURE_BIT_DEPTH, sourceSampleRate: null, sourceChannels: null };
+  const specShown: CaptureSpec = capture ?? { sampleRate: CAPTURE_SAMPLE_RATE, channels: preferences.channels, bitDepth: CAPTURE_BIT_DEPTH, sourceSampleRate: null, sourceChannels: null };
+  const origin = capture ? captureOriginSummary(t, capture) : null;
+  const formatLabel = savedFormatSummary(t, snapshot?.activeFormat ?? preferences.format, preferences.bitrateKbps);
   const keysOf = (action: ShortcutAction): string | null => {
     const binding = snapshot?.shortcuts.bindings[action];
     return binding?.status === "active" && binding.accelerator ? formatAccelerator(binding.accelerator) : null;
   };
-  const specNote = capture ? captureOriginSummary(t, capture) : phase === "idle" ? t("spec.fixed_hint") : null;
 
   return (
     <SmoothCorners data-testid="recorder-panel" data-phase={phase} radius={16} smoothing={0.72} className="flex flex-col gap-4 border bg-card p-4 text-card-foreground" asChild>
@@ -81,11 +81,15 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
           <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold">
             <Circle
               aria-hidden
-              className={cn("size-2.5 shrink-0 fill-current", phase === "recording" ? "animate-pulse text-red-500 motion-reduce:animate-none" : phase === "paused" ? "text-amber-500" : "text-muted-foreground/60")}
+              className={cn("size-2.5 shrink-0 fill-current", phase === "recording" && !waiting ? "animate-pulse text-red-500 motion-reduce:animate-none" : active ? "text-amber-500" : "text-muted-foreground/60")}
             />
-            <span data-testid="recorder-status" role="status" className="truncate">{t(PHASE_LABELS[phase])}</span>
+            <span data-testid="recorder-status" role="status" className="truncate">{waiting && phase === "recording" ? t("record.status.waiting") : t(PHASE_LABELS[phase])}</span>
           </div>
-          {formatLabel ? <span data-testid="recorder-format-badge" className="shrink-0 rounded-smooth-md border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{formatLabel}</span> : null}
+          <p data-testid="recorder-spec" data-actual={capture ? "true" : "false"} title={origin ?? undefined} className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">
+            <span data-testid="recorder-format-badge">{formatLabel}</span>
+            <span aria-hidden> · </span>
+            <span data-testid="recorder-spec-value">{captureSummary(t, specShown)}</span>
+          </p>
         </div>
 
         <div className="flex flex-col items-center gap-4 py-2">
@@ -96,23 +100,27 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
           >
             {formatClock(active ? level.recordedMs : 0)}
           </div>
-          <div className="grid w-full max-w-md gap-2" role="group" aria-label={t("record.meter_label")}>
+          <div className="w-full" role="group" aria-label={t("record.meter_label")}>
+            <Waveform controller={controller} live={phase === "recording"} />
             <Meter testId="recorder-meter-left" label={t("record.meter_left")} peak={phase === "recording" ? level.peak[0] : 0} />
             <Meter testId="recorder-meter-right" label={t("record.meter_right")} peak={phase === "recording" ? level.peak[1] : 0} />
           </div>
         </div>
 
-        <div data-testid="recorder-spec" data-actual={capture ? "true" : "false"} className="flex flex-col items-center gap-0.5 text-center text-[11px] leading-4 text-muted-foreground">
-          <p>
-            <span className="font-medium">{t(capture ? "spec.actual_label" : "spec.label")}</span>
-            <span aria-hidden> · </span>
-            <span data-testid="recorder-spec-value" className="tabular-nums">{captureSummary(t, specShown)}</span>
-          </p>
-          {specNote ? <p data-testid="recorder-spec-note" className="text-muted-foreground/80">{specNote}</p> : null}
-        </div>
+        {refused && !active ? (
+          <div data-testid="recorder-permission" role="alert" className="flex items-start gap-2.5 rounded-smooth-lg bg-amber-500/10 p-3 text-xs leading-5">
+            <LockKeyhole aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">{t("record.permission_title")}</p>
+              <p className="text-muted-foreground">{t("record.permission_body")}</p>
+            </div>
+            <Button type="button" variant="outline" size="sm" className="shrink-0" data-testid="recorder-permission-open"
+              onClick={() => { controller.openPrivacySettings().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")); }}>{t("record.permission_open")}</Button>
+          </div>
+        ) : null}
 
         <div className="min-h-5 text-center text-xs leading-5 text-muted-foreground">
-          {hint ? <p data-testid="recorder-hint" role={phase === "recording" ? "status" : undefined} className={cn(phase === "recording" && "text-amber-700 dark:text-amber-400")}>{hint}</p> : null}
+          {hint ? <p data-testid="recorder-hint" role={quiet || waiting ? "status" : undefined} className={cn("tabular-nums", quiet && "text-amber-700 dark:text-amber-400")}>{hint}</p> : null}
           {warning ? (
             <p data-testid="recorder-low-disk" role="alert" className="mt-1 flex items-center justify-center gap-1.5 text-amber-700 dark:text-amber-400">
               <TriangleAlert aria-hidden className="size-3.5 shrink-0" />{t("record.low_disk")}
@@ -176,25 +184,7 @@ function ShortcutTip({ label, keys, always, children }: { label: string; keys: s
   );
 }
 
+/** The level as a number for assistive technology; on screen the waveform shows it. */
 function Meter({ testId, label, peak }: { testId: string; label: string; peak: number }) {
-  const fill = meterFill(peak);
-  return (
-    <div className="flex items-center gap-2">
-      <span aria-hidden className="w-3 shrink-0 text-center text-[11px] font-medium text-muted-foreground">{label}</span>
-      <div
-        data-testid={testId}
-        role="meter"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={1}
-        aria-valuenow={Number(fill.toFixed(2))}
-        className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
-      >
-        <div
-          className={cn("h-full origin-left rounded-full transition-transform duration-75 ease-out motion-reduce:transition-none", fill > 0.92 ? "bg-red-500" : fill > 0.75 ? "bg-amber-500" : "bg-emerald-500")}
-          style={{ transform: `scaleX(${fill})` }}
-        />
-      </div>
-    </div>
-  );
+  return <span className="sr-only" data-testid={testId} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Number(meterFill(peak).toFixed(2))} />;
 }

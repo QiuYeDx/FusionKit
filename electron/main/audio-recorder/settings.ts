@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  DEFAULT_BITRATE_KBPS, DEFAULT_RECORDING_FORMAT, DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, acceleratorSchema, preferencesRequestSchema,
+  DEFAULT_BITRATE_KBPS, DEFAULT_SHORTCUTS, defaultFormatFor, SHORTCUT_ACTIONS, acceleratorSchema, preferencesRequestSchema,
   type PreferencesRequest, type ShortcutAction,
 } from '../../../src/audio-recorder/contract';
 
@@ -109,13 +109,13 @@ export const createShortcutSettings = (file: string) =>
   new JsonSetting<ShortcutSettings>({ file, schema: shortcutSettingsSchema, initial: defaultShortcutSettings() });
 
 /** What a recording started from a shortcut uses until the page says otherwise (it sends its own on every change). */
-export const defaultPreferences = (): PreferencesRequest => ({
-  start: { format: DEFAULT_RECORDING_FORMAT, bitrateKbps: DEFAULT_BITRATE_KBPS, excludeOwnAudio: true, preventSleep: true, namePrefix: 'System recording' },
+export const defaultPreferences = (platform: string = 'win32'): PreferencesRequest => ({
+  start: { format: defaultFormatFor(platform), bitrateKbps: DEFAULT_BITRATE_KBPS, excludeOwnAudio: true, preventSleep: true, namePrefix: 'System recording' },
   notices: {
     started: 'Recording started', paused: 'Recording paused', resumed: 'Recording resumed', stopped: 'Recording stopped, saving…',
     discardArm: 'Press again to discard the recording', discarded: 'Recording discarded', failed: 'Could not start recording',
   },
 });
 
-export const createPreferenceSettings = (file: string) =>
-  new JsonSetting<PreferencesRequest>({ file, schema: preferencesRequestSchema as unknown as z.ZodType<PreferencesRequest>, initial: defaultPreferences() });
+export const createPreferenceSettings = (file: string, platform: string = 'win32') =>
+  new JsonSetting<PreferencesRequest>({ file, schema: preferencesRequestSchema as unknown as z.ZodType<PreferencesRequest>, initial: defaultPreferences(platform) });

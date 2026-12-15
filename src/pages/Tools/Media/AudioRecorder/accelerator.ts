@@ -41,5 +41,8 @@ export function acceleratorFromKeyPress(press: KeyPress): AcceleratorResult {
   return ACCELERATOR_PATTERN.test(accelerator) ? { accelerator } : { rejected: "unsupported_key" };
 }
 
-/** `Ctrl+Alt+R` as the keys are written on screen. */
-export const formatAccelerator = (accelerator: string): string => accelerator.split("+").join(" + ");
+const MAC_KEYS: Readonly<Record<string, string>> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Up: "↑", Down: "↓", Left: "←", Right: "→" };
+
+/** `Ctrl+Alt+R` as the keys are written on screen: `Ctrl + Alt + R`, or `⌃⌥R` on macOS. */
+export const formatAccelerator = (accelerator: string, mac = typeof window !== "undefined" && window.audioRecorder?.platform === "darwin"): string =>
+  mac ? accelerator.split("+").map(key => MAC_KEYS[key] ?? key).join("") : accelerator.split("+").join(" + ");

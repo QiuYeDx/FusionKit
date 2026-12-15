@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { RECORDING_FORMATS, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
+import { RECORDING_FORMATS, autoStopSchema, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
 
 /**
  * One folder per recording under `<userData>/audio-recorder/sessions/<id>/`: `audio.wav` (the spool)
@@ -32,6 +32,8 @@ export const journalSchema = z.object({
   sizeBytes: z.number().int().nonnegative().nullable(),
   failure: recorderErrorCodeSchema.nullable(),
   warning: recorderErrorCodeSchema.nullable(),
+  /** Absent in journals of earlier builds. */
+  autoStop: autoStopSchema.nullable().optional(),
 }).strict();
 export type Journal = z.infer<typeof journalSchema>;
 

@@ -4,13 +4,10 @@
   "file_prefix": "システム録音",
   "unsupported": {
     "title": "このプラットフォームでは利用できません",
-    "body": "システム音声録音は現在 Windows でのみ利用できます。"
+    "body": "システム音声録音には Windows、または macOS 14.2 以降が必要です。"
   },
   "settings": {
     "title": "録音設定",
-    "source_label": "録音ソース",
-    "source_value": "システム音（マイクなし）",
-    "source_hint": "ブラウザーやプレーヤー、会議の相手の声など、パソコンが再生するすべての音を録音します。",
     "format_label": "保存形式",
     "format_hint": {
       "mp3": "汎用的で小さく、ほとんどの機器で再生できます。",
@@ -26,9 +23,23 @@
     "output_reset": "既定の場所に戻す",
     "exclude_own": "FusionKit 自身の音を録音しない",
     "exclude_own_hint": "このアプリの通知音などが録音に入らないようにします。",
+    "mute_own": "録音中は FusionKit をミュート",
+    "mute_own_hint": "字幕の試聴などの音が録音に入らないようにします。一時停止または停止すると元に戻ります。",
     "prevent_sleep": "録音中はパソコンをスリープさせない",
     "prevent_sleep_hint": "長時間の録音がスリープで途切れるのを防ぎます。",
-    "locked": "録音中です。変更は次の録音から適用されます。"
+    "locked": "録音中です。設定を変更するには録音を停止してください。",
+    "channels_label": "チャンネル",
+    "channels_hint": "モノラルは左右を 1 つに混ぜます。ファイルが小さくなり、会話や会議、文字起こしに向いています。",
+    "start_on_sound": "音が鳴ったら開始",
+    "start_on_sound_hint": "開始を押した後は待機し、音が聞こえてから書き込みます。冒頭に無音が残りません。",
+    "silence_stop_label": "無音で停止",
+    "silence_stop_hint": "一度音が聞こえた後、この時間だけ無音が続くと自動で停止して保存します。末尾の無音は取り除かれます。",
+    "max_duration_label": "最大録音時間",
+    "max_duration_hint": "この時間だけ録音すると自動で停止して保存します。一時停止の時間は含みません。",
+    "never": "停止しない",
+    "unlimited": "制限なし",
+    "seconds": "{{value}} 秒",
+    "minutes": "{{value}} 分"
   },
   "shortcuts": {
     "title": "ショートカット",
@@ -48,7 +59,8 @@
     "reset": "既定のショートカットに戻す",
     "unavailable": "他のアプリがこのキーを使用しています。別の組み合わせを選んでください。",
     "discard_hint": "破棄は誤操作を防ぐため、4 秒以内に 2 回押す必要があります。",
-    "tip": "{{label}}（{{keys}}）"
+    "tip": "{{label}}（{{keys}}）",
+    "capture_hint_mac": "⌃ Control、⌥ Option、⇧ Shift のいずれかを含めてください。Esc でキャンセル。"
   },
   "record": {
     "start": "録音を開始",
@@ -60,7 +72,8 @@
       "idle": "準備完了",
       "starting": "開始しています…",
       "recording": "録音中",
-      "paused": "一時停止中"
+      "paused": "一時停止中",
+      "waiting": "音を待っています"
     },
     "idle_hint": "「録音を開始」を押してから、録音したい音を再生してください。",
     "starting_hint": "システム音に接続しています…",
@@ -73,24 +86,28 @@
     "elapsed_label": "録音時間",
     "discard_title": "この録音を破棄しますか？",
     "discard_description": "録音済みの内容は削除され、元に戻せません。",
-    "discard_confirm": "破棄"
+    "discard_confirm": "破棄",
+    "waiting_hint": "音が聞こえると自動で録音を始めます。",
+    "starting_hint_mac": "システム音に接続しています。初回は macOS の確認画面で「許可」を選んでください。",
+    "silence_hint_mac": "{{seconds}} 秒間、音が聞こえていません。音が再生されているか確認してください。続く場合は、システム設定で FusionKit にシステムオーディオの録音が許可されているか確認してください。",
+    "silence_stop_hint": "無音が {{seconds}} 秒続いています。{{limit}} 秒で自動停止して保存します。",
+    "remaining_hint": "残り {{time}} で自動停止して保存します。",
+    "permission_title": "システムオーディオを録音する権限がありません",
+    "permission_body": "「システム設定 → プライバシーとセキュリティ → 画面収録とシステムオーディオ録音」で FusionKit にシステムオーディオの録音を許可し、FusionKit を開き直してください。",
+    "permission_open": "システム設定を開く"
   },
   "list": {
     "title": "録音の履歴",
     "empty": "録音はまだありません。完了したファイルがここに表示されます。",
-    "folder": "保存先：{{name}}",
     "clear": "履歴を消去",
     "clear_description": "保存済みの項目だけが一覧から消えます。音声ファイルは削除されません。",
     "retention": "一覧には最新の {{count}} 件が残り、アプリを再起動しても保持されます。履歴を削除しても音声ファイルは削除されません。"
   },
   "spec": {
-    "label": "収録フォーマット",
-    "actual_label": "実際の収録",
     "line": "{{rate}} · {{depth}} bit · {{channels}}",
     "stereo": "ステレオ",
     "mono": "モノラル",
     "channels_count": "{{count}} チャンネル",
-    "fixed_hint": "固定のフォーマットです。MP3・M4A・Opus で保存するときは再圧縮され、WAV と FLAC では音質は変わりません。",
     "system_output": "システム出力：{{format}}",
     "converted": "（変換済み）",
     "lossless": "ロスレス",
@@ -115,7 +132,13 @@
     "trash": "ごみ箱に移動",
     "trash_title": "このファイルをごみ箱に移動しますか？",
     "trash_description": "ファイルはごみ箱に移動し、一覧の項目も削除されます。",
-    "trash_confirm": "ごみ箱に移動"
+    "trash_confirm": "ごみ箱に移動",
+    "play": "再生",
+    "transcribe": "字幕に文字起こし",
+    "more": "その他の操作",
+    "trash_mac": "ゴミ箱に入れる",
+    "trash_title_mac": "このファイルをゴミ箱に入れますか？",
+    "trash_description_mac": "ファイルはゴミ箱に移動し、一覧の項目も削除されます。"
   },
   "warning": {
     "source_ended": "録音の途中で音の入力元が途切れ、その後の部分は録音されていません。",
@@ -127,9 +150,10 @@
     "failed": "録音を保存できませんでした：{{reason}}",
     "recovered": "復元して保存しました：{{name}}",
     "added_to_converter": "音声・動画変換に追加しました",
-    "background": "録音は続いています。このページに戻ると停止できます。",
     "cleared": "{{count}} 件の履歴を消去しました",
-    "trashed": "ごみ箱に移動しました：{{name}}"
+    "trashed": "ごみ箱に移動しました：{{name}}",
+    "trashed_mac": "ゴミ箱に入れました：{{name}}",
+    "transcribe_busy": "文字起こしの一覧に追加できませんでした。字幕ワークスペースの文字起こし画面を確認してください。"
   },
   "errors": {
     "platform_unsupported": "このプラットフォームでは録音できません。",
@@ -147,7 +171,8 @@
     "publish_failed": "ファイルを保存先フォルダーに保存できませんでした。",
     "not_found": "この録音が見つかりません。削除された可能性があります。",
     "unknown": "問題が発生しました。もう一度お試しください。",
-    "shortcut_conflict": "このキーはすでに別の操作に使われています。"
+    "shortcut_conflict": "このキーはすでに別の操作に使われています。",
+    "permission_denied": "システムオーディオを録音する権限がありません。システム設定で許可してください。"
   },
   "notice": {
     "started": "録音を開始しました",
@@ -157,5 +182,16 @@
     "discardArm": "もう一度押すと録音を破棄します",
     "discarded": "録音を破棄しました",
     "failed": "録音を開始できませんでした"
+  },
+  "auto_stop": {
+    "silence": "設定した無音時間に達したため、自動停止しました。",
+    "duration": "設定した最大録音時間に達したため、自動停止しました。"
+  },
+  "titlebar": {
+    "open": "システム音声録音を開く",
+    "recording": "録音中 {{time}}",
+    "paused": "録音を一時停止中 {{time}}",
+    "muted": "FusionKit はミュート中",
+    "stop": "録音を停止して保存"
   }
 }

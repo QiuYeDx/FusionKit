@@ -1,4 +1,5 @@
 import { CAPTURE_CHANNELS, CAPTURE_SAMPLE_RATE } from '../../../src/audio-recorder/contract';
+import type { RecorderErrorCode } from '../../../src/audio-recorder/contract';
 import type { PcmBlock } from './pcm';
 
 /**
@@ -7,6 +8,14 @@ import type { PcmBlock } from './pcm';
  */
 
 export type SourceEndReason = 'track_ended' | 'host_crashed' | 'closed';
+
+/** Capture could not start for a reason the user can act on. */
+export class SourceStartError extends Error {
+  constructor(readonly code: RecorderErrorCode, message: string) {
+    super(message);
+    this.name = 'SourceStartError';
+  }
+}
 
 export interface SourceFormat {
   sampleRate: number;

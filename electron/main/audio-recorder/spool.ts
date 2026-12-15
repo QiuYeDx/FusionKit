@@ -86,10 +86,14 @@ export class Spool {
     if (this.#error) throw this.#error;
   }
 
-  /** Patches the final header and closes. Safe to call twice. */
-  async close(): Promise<void> {
+  /** Patches the final header and closes; `keepBytes` cuts the audio after that many bytes first. Safe to call twice. */
+  async close(keepBytes?: number): Promise<void> {
     if (this.#closed) return;
     try {
+      if (keepBytes !== undefined && keepBytes < this.#dataBytes) {
+        this.#dataBytes = keepBytes;
+        this.#queue(async () => { await this.#handle.truncate(WAV_HEADER_BYTES + keepBytes); });
+      }
       const dataBytes = this.#dataBytes;
       this.#queue(async () => { await this.#handle.write(wavHeader(this.#format, dataBytes), 0, WAV_HEADER_BYTES, 0); });
       await this.#chain;

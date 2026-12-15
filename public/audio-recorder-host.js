@@ -50,6 +50,8 @@
         track = stream.getAudioTracks()[0] || null;
       }
       if (!track) throw new Error('The capture has no audio track.');
+      // macOS without the permission: the request succeeds, but the track is over before it begins.
+      if (track.readyState === 'ended') { var refused = new Error('The capture track ended at once.'); refused.name = 'TrackRefusedError'; throw refused; }
       await context.audioWorklet.addModule('./audio-recorder-worklet.js');
       if (mine !== generation) return;
       var source = context.createMediaStreamSource(new MediaStream([track]));

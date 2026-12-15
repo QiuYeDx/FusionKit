@@ -622,7 +622,7 @@ ipcMain.handle("window-control", (event, action: WindowControlAction) => {
 
 ipcMain.on("show-notification", (_event, { title, body }: { title: string; body: string }) => {
   if (Notification.isSupported()) {
-    new Notification({ title, body }).show();
+    new Notification({ title, body, silent: audioRecorder?.keepsAppSilent() ?? false }).show();
   }
 });
 

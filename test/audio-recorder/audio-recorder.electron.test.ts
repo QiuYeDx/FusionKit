@@ -169,7 +169,7 @@ async function press(app: ElectronApplication, number: 9 | 10 | 11 | 12, { regis
   if (pressed !== registered) throw new Error(registered ? `No shortcut is registered for Ctrl+Alt+Shift+F${number}` : `Ctrl+Alt+Shift+F${number} is still registered`);
 }
 
-describe.runIf(RECORDER_E2E)('audio recorder (Electron)', () => {
+describe.runIf(RECORDER_E2E && process.platform === 'win32')('audio recorder (Electron)', () => {
   it('records the synthetic system sound, pauses, saves an MP3 and lists it', async () => {
     process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
     const run = await createTestRun(ARTIFACTS, 'ui-');
@@ -342,6 +342,7 @@ describe.runIf(RECORDER_E2E)('audio recorder (Electron)', () => {
       await press(app, 11);
       await page.locator('[data-testid=recorder-item][data-status=done]').waitFor({ timeout: 60_000 });
       expect((await readdir(output)).filter(name => name.endsWith('.wav'))).toHaveLength(2);
+      await page.locator('[data-testid=recorder-item-more]').click();
       await page.locator('[data-testid=recorder-item-trash]').click();
       await shoot(page, run, '3-trash-confirm');
       await page.locator('[role=dialog] button', { hasText: '移到回收站' }).click();
@@ -357,3 +358,60 @@ describe.runIf(RECORDER_E2E)('audio recorder (Electron)', () => {
       await media.close();
     }
   }, 240_000);});
+
+// macOS: the same tone, the system's own encoder, the automation and the title bar.
+describe.runIf(RECORDER_E2E && process.platform === 'darwin')('audio recorder on macOS (Electron)', () => {
+  it('saves M4A, follows the recording in the title bar, stops it there and hands it to Subtitle Studio', async () => {
+    process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
+    const run = await createTestRun(ARTIFACTS, 'mac-');
+    const output = path.join(run, 'out');
+    await mkdir(output, { recursive: true });
+    const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
+    try {
+      const { page, app } = media;
+      await setAppearance(page, { theme: 'light', language: 'zh', route: ROUTE });
+      await stubDialogs(app, { directory: output });
+      await page.waitForFunction(() => document.querySelector('[data-testid=audio-recorder]')?.getAttribute('data-load') === 'ready');
+      expect(await page.evaluate(() => window.audioRecorder!.formats)).toEqual(['m4a', 'flac', 'wav']);
+      // macOS cannot leave FusionKit out of the capture, so FusionKit goes quiet instead.
+      expect(await page.locator('[data-testid=recorder-exclude-own]').innerText()).toContain('录制时将 FusionKit 静音');
+      const muted = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(window => window.isVisible() || window.webContents.getURL().includes('index.html')).map(window => window.webContents.isAudioMuted()));
+      expect(await muted()).toEqual([false]);
+      expect(await page.locator('[data-testid=recorder-shortcut-start-key]').innerText()).toBe('⌃⌥R');
+      await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
+      await page.locator('[data-testid=recorder-channels-mono]').click();
+      await page.locator('[data-testid=recorder-start-on-sound] button[role=switch]').click();
+      await page.locator('[data-testid=recorder-start]').click();
+      await page.waitForFunction(() => /^0?0:0[1-9]/.test(document.querySelector('[data-testid=recorder-clock]')?.textContent ?? ''), undefined, { timeout: 20_000 });
+      expect(Number(await page.locator('[data-testid=recorder-meter-left]').getAttribute('aria-valuenow'))).toBeGreaterThan(0.2);
+      expect(await page.locator('[data-testid=recorder-spec-value]').innerText()).toBe('48 kHz · 16 位 · 单声道');
+      expect(await muted()).toEqual([true]);
+      await page.locator('[data-testid=recorder-pause]').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=recorder-panel]')?.getAttribute('data-phase') === 'paused');
+      expect(await muted()).toEqual([false]);
+      await page.locator('[data-testid=recorder-pause]').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=recorder-panel]')?.getAttribute('data-phase') === 'recording');
+      expect(await muted()).toEqual([true]);
+      // The recorder's own page needs no capsule; every other page shows it and can stop the recording.
+      expect(await page.locator('[data-testid=titlebar-recorder]').count()).toBe(0);
+      await page.evaluate(() => { location.hash = '/tools'; });
+      await page.locator('[data-testid=titlebar-recorder]').waitFor();
+      await page.locator('[data-testid=titlebar-recorder-muted]').waitFor();
+      await shoot(page, run, '1-titlebar');
+      await page.locator('[data-testid=titlebar-recorder-stop]').click();
+      await page.locator('[data-sonner-toast]', { hasText: '已保存' }).waitFor({ timeout: 30_000 });
+      await page.locator('[data-testid=titlebar-recorder]').waitFor({ state: 'detached' });
+      expect(await muted()).toEqual([false]);
+      const files = await readdir(output);
+      expect(files).toHaveLength(1);
+      expect(files[0]).toMatch(/^系统录音 .*\.m4a$/);
+      await page.evaluate(() => { location.hash = '/tools/media/recorder'; });
+      await page.locator('[data-testid=recorder-item-transcribe]').click();
+      await page.waitForURL(/#\/tools\/subtitle\/studio/);
+      await page.getByText(files[0]).first().waitFor();
+      expect(media.errors).toEqual([]);
+    } finally {
+      await media.close();
+    }
+  }, 180_000);
+});

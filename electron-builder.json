@@ -21,6 +21,9 @@
   ],
   "beforePack": "scripts/local-subtitle/runtime/electron-builder-local-subtitle-before-pack.cjs",
   "mac": {
+    "extendInfo": {
+      "NSAudioCaptureUsageDescription": "FusionKit records the sound your Mac plays only while you use the System Audio Recorder. Recordings stay on this Mac."
+    },
     "artifactName": "${productName}_${version}_${arch}.${ext}",
     "target": [
       {

@@ -14,8 +14,8 @@ import type { RecorderShortcuts } from './shortcuts';
 /**
  * The `audio-recorder:` IPC of the main process (design §7.2). Every channel answers only the main
  * frame of the application window (`trust`); anything else, and any request that fails its strict
- * schema, is `invalid_request` and reaches no handler. Outside Windows every channel stays
- * registered and answers `platform_unsupported`. No request carries a path: the output folder
+ * schema, is `invalid_request` and reaches no handler. Where the recorder does not run every channel
+ * stays registered and answers `platform_unsupported`. No request carries a path: the output folder
  * comes from the dialog here and a recording is named by its id.
  */
 
@@ -38,7 +38,7 @@ export function toRecorderErrorCode(error: unknown, log: (message: string, error
 
 export interface RecorderIpcOptions {
   ipc: RecorderIpc;
-  /** Null outside Windows. */
+  /** Null where the recorder does not run. */
   handlers: RecorderHandlers | null;
   /** Every request waits for it (the startup scan); it never rejects. */
   ready?: Promise<unknown>;
@@ -101,6 +101,8 @@ export function recorderEventSenders(getWindow: () => BrowserWindow | null) {
 }
 
 export interface RecorderHandlerDependencies {
+  /** Default: no system settings to open (Windows has no such permission). */
+  platform?: NodeJS.Platform | string;
   service: RecorderService;
   settings: OutputDirectorySetting;
   shortcuts: RecorderShortcuts;
@@ -108,11 +110,14 @@ export interface RecorderHandlerDependencies {
   preferences: JsonSetting<PreferencesRequest>;
   dialog: Pick<Dialog, 'showOpenDialog'>;
   getWindow: () => BrowserWindow | null;
-  shell: Pick<Shell, 'showItemInFolder' | 'trashItem'>;
+  shell: Pick<Shell, 'showItemInFolder' | 'trashItem' | 'openPath' | 'openExternal'>;
   /** Adds a recording to the media converter's queue; false when the converter cannot take it. */
   addToConverter: (filePath: string) => Promise<boolean>;
   log?: (message: string, error?: unknown) => void;
 }
+
+/** System Settings → Privacy & Security, at the list that holds the system audio permission. */
+export const MAC_AUDIO_PRIVACY_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
 
 export function createRecorderHandlers(dependencies: RecorderHandlerDependencies): RecorderHandlers {
   const { service, settings, shortcuts, preferences, dialog, getWindow, shell, addToConverter } = dependencies;
@@ -147,6 +152,17 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
     recover: async ({ id }) => { service.recover(id); return {}; },
     remove: async ({ id }) => { await service.remove(id); return {}; },
     reveal: async ({ id }) => { shell.showItemInFolder(await existingFile(id)); return {}; },
+    open: async ({ id }) => {
+      const problem = await shell.openPath(await existingFile(id));
+      if (problem) throw new RecorderError('unknown', problem);
+      return {};
+    },
+    transcriptionSource: async ({ id }) => ({ path: await existingFile(id) }),
+    openPrivacySettings: async () => {
+      if (dependencies.platform !== 'darwin') throw new RecorderError('platform_unsupported', 'Only macOS asks for this permission.');
+      await shell.openExternal(MAC_AUDIO_PRIVACY_URL);
+      return {};
+    },
     openInConverter: async ({ id }) => {
       if (!(await addToConverter(await existingFile(id)))) throw new RecorderError('busy', 'The converter cannot take the recording now.');
       return {};

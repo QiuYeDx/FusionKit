@@ -4,13 +4,10 @@
   "file_prefix": "系統錄音",
   "unsupported": {
     "title": "暫不支援此平台",
-    "body": "系統錄音目前只能在 Windows 上使用。"
+    "body": "系統錄音需要 Windows，或 macOS 14.2 以上版本。"
   },
   "settings": {
     "title": "錄音設定",
-    "source_label": "錄製來源",
-    "source_value": "系統聲音（不含麥克風）",
-    "source_hint": "錄下電腦播放的所有聲音，例如瀏覽器、播放器和會議中對方的聲音。",
     "format_label": "儲存格式",
     "format_hint": {
       "mp3": "通用、體積小，幾乎所有裝置都能播放。",
@@ -26,9 +23,23 @@
     "output_reset": "恢復預設位置",
     "exclude_own": "不錄製 FusionKit 自己的聲音",
     "exclude_own_hint": "避免把提示音等本軟體發出的聲音錄進去。",
+    "mute_own": "錄製時將 FusionKit 靜音",
+    "mute_own_hint": "錄製期間不發出聲音（如字幕試聽），避免被錄進去；暫停或停止後恢復。",
     "prevent_sleep": "錄音時保持電腦喚醒",
     "prevent_sleep_hint": "避免長時間錄音被休眠中斷。",
-    "locked": "錄音進行中，變更將用於下一次錄音。"
+    "locked": "錄音進行中，停止後才能變更這些設定。",
+    "channels_label": "聲道",
+    "channels_hint": "單聲道會把左右聲道混合成一路，檔案更小，適合講話、會議和轉寫。",
+    "start_on_sound": "有聲音時再開始",
+    "start_on_sound_hint": "按下開始後先等待，聽到聲音才寫入檔案，開頭不留空白。",
+    "silence_stop_label": "安靜後停止",
+    "silence_stop_hint": "聽到過聲音後，連續安靜這麼久就自動停止並儲存，結尾的安靜部分會剪掉。",
+    "max_duration_label": "最長錄製",
+    "max_duration_hint": "錄滿這麼久就自動停止並儲存，暫停的時間不計入。",
+    "never": "不自動停止",
+    "unlimited": "不限",
+    "seconds": "{{value}} 秒",
+    "minutes": "{{value}} 分鐘"
   },
   "shortcuts": {
     "title": "快速鍵",
@@ -48,7 +59,8 @@
     "reset": "還原預設快速鍵",
     "unavailable": "已被其他程式佔用，請換一個組合鍵。",
     "discard_hint": "放棄錄音需要在 4 秒內連按兩次，避免誤刪。",
-    "tip": "{{label}}（{{keys}}）"
+    "tip": "{{label}}（{{keys}}）",
+    "capture_hint_mac": "需要包含 ⌃ Control、⌥ Option 或 ⇧ Shift；按 Esc 取消。"
   },
   "record": {
     "start": "開始錄音",
@@ -60,7 +72,8 @@
       "idle": "準備就緒",
       "starting": "正在啟動…",
       "recording": "正在錄音",
-      "paused": "已暫停"
+      "paused": "已暫停",
+      "waiting": "等待聲音"
     },
     "idle_hint": "按下「開始錄音」，再播放想錄的聲音。",
     "starting_hint": "正在連接系統聲音…",
@@ -73,24 +86,28 @@
     "elapsed_label": "已錄製時長",
     "discard_title": "放棄這段錄音？",
     "discard_description": "已錄製的內容將被刪除，無法復原。",
-    "discard_confirm": "放棄"
+    "discard_confirm": "放棄",
+    "waiting_hint": "聽到聲音後會自動開始錄製。",
+    "starting_hint_mac": "正在連接系統聲音。第一次使用時，請在系統彈窗中選擇「允許」。",
+    "silence_hint_mac": "已有 {{seconds}} 秒沒有聽到聲音。請確認聲音正在播放；如果一直沒有，請檢查系統設定中是否允許 FusionKit 錄製系統音訊。",
+    "silence_stop_hint": "已安靜 {{seconds}} 秒，滿 {{limit}} 秒會自動停止並儲存。",
+    "remaining_hint": "還剩 {{time}}，到時自動停止並儲存。",
+    "permission_title": "沒有錄製系統音訊的權限",
+    "permission_body": "請在「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」中允許 FusionKit 錄製系統音訊，然後重新開啟 FusionKit。",
+    "permission_open": "打開系統設定"
   },
   "list": {
     "title": "錄音紀錄",
     "empty": "還沒有錄音。錄好的檔案會出現在這裡。",
-    "folder": "儲存在：{{name}}",
     "clear": "清空紀錄",
     "clear_description": "只會移除清單中已儲存的紀錄，音訊檔案不會被刪除。",
     "retention": "清單保留最近 {{count}} 筆紀錄，關閉軟體後仍在；移除紀錄不會刪除音訊檔案。"
   },
   "spec": {
-    "label": "擷取規格",
-    "actual_label": "實際擷取",
     "line": "{{rate}} · {{depth}} 位元 · {{channels}}",
     "stereo": "立體聲",
     "mono": "單聲道",
     "channels_count": "{{count}} 聲道",
-    "fixed_hint": "固定規格；儲存為 MP3、M4A、Opus 時會再壓縮，WAV、FLAC 不損失音質。",
     "system_output": "系統輸出：{{format}}",
     "converted": "，已轉換",
     "lossless": "無損",
@@ -115,7 +132,13 @@
     "trash": "移到資源回收筒",
     "trash_title": "把這個檔案移到資源回收筒？",
     "trash_description": "檔案會被移到資源回收筒，清單中的紀錄也會一併移除。",
-    "trash_confirm": "移到資源回收筒"
+    "trash_confirm": "移到資源回收筒",
+    "play": "播放",
+    "transcribe": "轉寫為字幕",
+    "more": "更多操作",
+    "trash_mac": "移到垃圾桶",
+    "trash_title_mac": "把這個檔案移到垃圾桶？",
+    "trash_description_mac": "檔案會被移到垃圾桶，清單中的紀錄也會一併移除。"
   },
   "warning": {
     "source_ended": "錄音中途聲音來源中斷，之後的部分沒有錄下。",
@@ -127,9 +150,10 @@
     "failed": "錄音未能儲存：{{reason}}",
     "recovered": "已復原並儲存：{{name}}",
     "added_to_converter": "已加入影音轉換",
-    "background": "錄音仍在進行，回到本頁可停止。",
     "cleared": "已清空 {{count}} 筆紀錄",
-    "trashed": "已移到資源回收筒：{{name}}"
+    "trashed": "已移到資源回收筒：{{name}}",
+    "trashed_mac": "已移到垃圾桶：{{name}}",
+    "transcribe_busy": "無法加入轉寫清單，請開啟字幕工作台的轉寫頁查看。"
   },
   "errors": {
     "platform_unsupported": "此平台不支援錄音。",
@@ -147,7 +171,8 @@
     "publish_failed": "無法把檔案儲存到目標資料夾。",
     "not_found": "找不到這段錄音，可能已被移除。",
     "unknown": "發生問題，請重試。",
-    "shortcut_conflict": "這個快速鍵已經用於其他操作。"
+    "shortcut_conflict": "這個快速鍵已經用於其他操作。",
+    "permission_denied": "沒有錄製系統音訊的權限，請在系統設定中允許。"
   },
   "notice": {
     "started": "錄音已開始",
@@ -157,5 +182,16 @@
     "discardArm": "再按一次放棄錄音",
     "discarded": "錄音已放棄",
     "failed": "無法開始錄音"
+  },
+  "auto_stop": {
+    "silence": "安靜達到設定時間，已自動停止。",
+    "duration": "達到設定的最長時間，已自動停止。"
+  },
+  "titlebar": {
+    "open": "開啟系統錄音",
+    "recording": "正在錄音 {{time}}",
+    "paused": "錄音已暫停 {{time}}",
+    "muted": "FusionKit 已靜音",
+    "stop": "停止並儲存錄音"
   }
 }

@@ -1,5 +1,5 @@
 import { RECORDER_CHANNELS, recorderChangedEventSchema, recorderLevelEventSchema } from '../../src/audio-recorder/channels';
-import type { RecorderApi } from '../../src/audio-recorder/contract';
+import { recorderPlatformOf, recorderUnsupportedReason, recordingFormatsFor, type RecorderApi } from '../../src/audio-recorder/contract';
 
 type Listener = (event: unknown, payload: unknown) => void;
 
@@ -15,7 +15,7 @@ export interface RecorderIpcRenderer {
  * event subscriptions; an event that fails its schema is dropped. No method takes a path or a
  * file: the folder comes from a dialog in the main process and a recording is named by its id.
  */
-export function createAudioRecorderApi(ipc: RecorderIpcRenderer, platform: string = process.platform): RecorderApi {
+export function createAudioRecorderApi(ipc: RecorderIpcRenderer, platform: string = process.platform, systemVersion: string = process.getSystemVersion?.() ?? ''): RecorderApi {
   const C = RECORDER_CHANNELS;
   const subscribe = <T>(channel: string, parse: (payload: unknown) => { success: true; data: T } | { success: false }) => (listener: (value: T) => void) => {
     const handler: Listener = (_event, payload) => {
@@ -26,7 +26,9 @@ export function createAudioRecorderApi(ipc: RecorderIpcRenderer, platform: strin
     return () => { ipc.removeListener(channel, handler); };
   };
   return Object.freeze({
-    supported: platform === 'win32',
+    supported: recorderUnsupportedReason(platform, systemVersion) === null,
+    platform: recorderPlatformOf(platform),
+    formats: [...recordingFormatsFor(platform)],
     getSnapshot: () => ipc.invoke(C.getSnapshot, {}),
     start: request => ipc.invoke(C.start, request),
     pause: () => ipc.invoke(C.pause, {}),
@@ -38,6 +40,9 @@ export function createAudioRecorderApi(ipc: RecorderIpcRenderer, platform: strin
     recover: request => ipc.invoke(C.recover, { id: request?.id }),
     remove: request => ipc.invoke(C.remove, { id: request?.id }),
     reveal: request => ipc.invoke(C.reveal, { id: request?.id }),
+    open: request => ipc.invoke(C.open, { id: request?.id }),
+    transcriptionSource: request => ipc.invoke(C.transcriptionSource, { id: request?.id }),
+    openPrivacySettings: () => ipc.invoke(C.openPrivacySettings, {}),
     openInConverter: request => ipc.invoke(C.openInConverter, { id: request?.id }),
     trashRecording: request => ipc.invoke(C.trashRecording, { id: request?.id }),
     clearFinished: () => ipc.invoke(C.clearFinished, {}),

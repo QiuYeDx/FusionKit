@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { app, dialog, globalShortcut, ipcMain, Notification, powerSaveBlocker, shell, type BrowserWindow, type Dialog, type IpcMainInvokeEvent, type Shell } from 'electron';
+import { recorderUnsupportedReason, recordingFormatsFor } from '../../../src/audio-recorder/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import { mainWindowTrust } from '../media-converter/ipc';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
+import { AppMute } from './app-mute';
 import { RecorderCommands } from './commands';
 import { RecordingFinalizer, type FfmpegRunner } from './finalize';
+import { encodeWithAfconvert } from './mac-encoder';
 import { HostFrameSource, isCaptureWindow } from './host';
 import { createRecorderHandlers, recorderEventSenders, registerRecorderIpc, type RecorderIpc } from './ipc';
 import { RecorderService } from './service';
@@ -21,7 +24,7 @@ import { SessionStore } from './store';
  * hidden capture window as the audio source, the session service over `<userData>/audio-recorder`,
  * the bundled ffmpeg for encoding, and the `audio-recorder:` IPC. Registration reads nothing heavy;
  * the startup scan (earlier recordings that were cut off) is awaited by every request. Outside
- * Windows every channel answers `platform_unsupported` and nothing else is built.
+ * Windows and macOS 14.2+ every channel answers `platform_unsupported` and nothing else is built.
  */
 
 export interface RegisterAudioRecorderOptions {
@@ -30,6 +33,8 @@ export interface RegisterAudioRecorderOptions {
   environment: LocalSubtitleResourceEnvironment;
   userDataPath: string;
   platform: NodeJS.Platform | string;
+  /** macOS's own version; default `process.getSystemVersion()`. */
+  systemVersion?: string;
   /** Absolute path of the capture window's preload bundle. */
   hostPreloadPath: string;
   /** Loads the capture page into its window. */
@@ -38,7 +43,7 @@ export interface RegisterAudioRecorderOptions {
   addToConverter: (filePath: string) => Promise<boolean>;
   ipc?: RecorderIpc;
   dialog?: Pick<Dialog, 'showOpenDialog'>;
-  shell?: Pick<Shell, 'showItemInFolder' | 'trashItem'>;
+  shell?: Pick<Shell, 'showItemInFolder' | 'trashItem' | 'openPath' | 'openExternal'>;
   /** Default: Electron's globalShortcut. */
   globalShortcut?: GlobalShortcutLike;
   /** Shows a short message to the user; default: a silent system notification (a sound would be recorded). */
@@ -57,6 +62,8 @@ export { isCaptureWindow };
 export interface AudioRecorderRegistration {
   /** The startup scan; it never rejects. */
   readonly ready: Promise<void>;
+  /** A recording runs that leaves FusionKit out: its notifications must make no sound (the system plays those, not a window). */
+  keepsAppSilent(): boolean;
   shutdown(reason?: ApplicationShutdownReason): Promise<void>;
 }
 
@@ -73,16 +80,16 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
   const trust = options.trust ?? mainWindowTrust(getWindow);
   const log = options.log ?? defaultLog;
 
-  if (platform !== 'win32') {
+  if (recorderUnsupportedReason(platform, options.systemVersion ?? process.getSystemVersion()) !== null) {
     const registration = registerRecorderIpc({ ipc, handlers: null, trust, log });
-    return { ready: Promise.resolve(), shutdown: () => { registration.close(); return Promise.resolve(); } };
+    return { ready: Promise.resolve(), keepsAppSilent: () => false, shutdown: () => { registration.close(); return Promise.resolve(); } };
   }
 
   const root = path.join(options.userDataPath, 'audio-recorder');
   const store = new SessionStore(path.join(root, 'sessions'));
   const settings = new OutputDirectorySetting({ file: path.join(root, 'settings.json'), defaultDirectory: path.join(app.getPath('music'), 'FusionKit 录音') });
   const shortcutSettings = createShortcutSettings(path.join(root, 'shortcuts.json'));
-  const preferences = createPreferenceSettings(path.join(root, 'preferences.json'));
+  const preferences = createPreferenceSettings(path.join(root, 'preferences.json'), platform);
   let commands: RecorderCommands | undefined;
   const shortcuts = new RecorderShortcuts({
     settings: shortcutSettings, globalShortcut: options.globalShortcut ?? globalShortcut, log,
@@ -90,13 +97,15 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
   });
   const runtime = options.finalizerRuntime ?? new MediaRuntime({ environment: options.environment, workingDirectory: path.join(root, 'work'), platform });
   const source = options.source ?? new HostFrameSource({
-    preloadPath: options.hostPreloadPath, loadPage: options.loadHostPage, log,
+    preloadPath: options.hostPreloadPath, loadPage: options.loadHostPage, platform, log,
     synthetic: options.synthetic ?? resolveSyntheticSource(process.env, app.isPackaged),
   });
+  const appMute = platform === 'darwin' ? new AppMute() : undefined;
   const senders = recorderEventSenders(getWindow);
   const service: RecorderService = new RecorderService({
     shortcuts: () => shortcuts.state(),
-    source, store, finalizer: new RecordingFinalizer(runtime), outputDirectory: () => settings.get(),
+    muteApp: appMute && (muted => appMute.set(muted)),
+    source, store, finalizer: new RecordingFinalizer(runtime, platform === 'darwin' ? encodeWithAfconvert : null), formats: recordingFormatsFor(platform), outputDirectory: () => settings.get(),
     power: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
     now: () => performance.now(), epoch: () => Date.now(),
     freeDiskBytes: async directory => { const info = await statfs(directory); return Number(info.bavail) * Number(info.bsize); },
@@ -113,7 +122,7 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
     .then(() => shortcuts.initialize())
     .then(() => undefined, error => log('The audio recorder could not get ready.', error));
   const handlers = createRecorderHandlers({
-    service, settings, shortcuts, preferences, dialog: options.dialog ?? dialog, getWindow, shell: options.shell ?? shell, addToConverter: options.addToConverter, log,
+    platform, service, settings, shortcuts, preferences, dialog: options.dialog ?? dialog, getWindow, shell: options.shell ?? shell, addToConverter: options.addToConverter, log,
   });
   const registration = registerRecorderIpc({ ipc, handlers, ready, trust, log });
 
@@ -123,7 +132,7 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
     shortcuts.dispose();
     try { await service.shutdown(); }
     catch (error) { log('The audio recorder did not shut down cleanly.', error); }
-    finally { await source.stop().catch(() => undefined); }
+    finally { appMute?.dispose(); await source.stop().catch(() => undefined); }
   })();
-  return { ready, shutdown };
+  return { ready, keepsAppSilent: () => service.keepsAppSilent, shutdown };
 }

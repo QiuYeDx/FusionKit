@@ -1,15 +1,12 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { MonitorX } from "lucide-react";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
-import type { RecorderSnapshot, RecordingItem } from "@/audio-recorder/contract";
-import { getRecorderController, recorderErrorCodeOf, useRecorderState, type RecorderController } from "@/services/audio-recorder/controller";
-import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
-import { showToast } from "@/utils/toast";
+import { getRecorderController, useRecorderState } from "@/services/audio-recorder/controller";
 import ToolPageHeader from "../../_shared/ToolPageHeader";
 import { TOOL_META, isAudioRecorderSupported } from "../../_shared/toolMeta";
 import { ToolDetailLayout } from "../../_shared/ui/ToolDetailLayout";
-import { ERROR_LABELS, shortcutNotices } from "./labels";
+import { ERROR_LABELS } from "./labels";
 import { RecordPanel } from "./RecordPanel";
 import { RecorderSettings } from "./RecorderSettings";
 import { RecordingsList } from "./RecordingsList";
@@ -28,61 +25,12 @@ export default function AudioRecorder() {
   return <RecorderWorkbench header={header} />;
 }
 
-/** A recording that ends while the page is open says how: saved, or why not. What had ended before the page opened is not news. */
-function useRecordingOutcomes(snapshot: RecorderSnapshot | null) {
-  const { t } = useTranslation("recorder");
-  const seen = useRef<Map<string, RecordingItem["status"]> | null>(null);
-  useEffect(() => {
-    if (!snapshot) return;
-    const previous = seen.current;
-    const next = new Map<string, RecordingItem["status"]>();
-    for (const item of snapshot.recordings) {
-      next.set(item.id, item.status);
-      if (!previous) continue;
-      const before = previous.get(item.id);
-      if (before === "encoding" && item.status === "done") showToast(t("toast.saved", { name: item.fileName }), "success");
-      else if (before === "encoding" && item.status === "failed") showToast(t("toast.failed", { reason: t(ERROR_LABELS[item.failure ?? "unknown"]) }), "error");
-      else if (before === "interrupted" && item.status === "done") showToast(t("toast.recovered", { name: item.fileName }), "success");
-    }
-    seen.current = next;
-  }, [snapshot, t]);
-}
-
-/** Leaving the page does not stop a recording: said once, as the other background tools do. */
-function useBackgroundNotice(running: boolean) {
-  const { t } = useTranslation("recorder");
-  const latest = useRef({ running, notice: t("toast.background") });
-  latest.current = { running, notice: t("toast.background") };
-  useEffect(() => () => {
-    if (latest.current.running) showToast(latest.current.notice);
-  }, []);
-}
-
-/**
- * A recording started by a global shortcut is made by the main process, which has no access to the
- * page's settings: it is told them whenever they change (and what to say, in this language).
- */
-function useShortcutPreferences(controller: RecorderController) {
-  const { t } = useTranslation("recorder");
-  const { format, bitrateKbps, excludeOwnAudio, preventSleep } = useAudioRecorderPreferences();
-  const namePrefix = t("file_prefix");
-  useEffect(() => {
-    controller.syncPreferences({
-      start: { format, bitrateKbps, excludeOwnAudio, preventSleep, namePrefix },
-      notices: shortcutNotices(t),
-    }).catch(() => undefined);
-  }, [controller, format, bitrateKbps, excludeOwnAudio, preventSleep, namePrefix, t]);
-}
-
 function RecorderWorkbench({ header }: { header: ReactNode }) {
   const { t, i18n } = useTranslation("recorder");
   const controller = getRecorderController();
   const state = useRecorderState(controller);
   const snapshot = state.snapshot;
   const phase = snapshot?.phase ?? "idle";
-  useRecordingOutcomes(snapshot);
-  useShortcutPreferences(controller);
-  useBackgroundNotice(phase === "recording" || phase === "paused");
   const loadError = state.phase === "failed" && state.error ? t(ERROR_LABELS[state.error]) : null;
 
   return <div data-testid="audio-recorder" data-platform="supported" data-load={state.phase}>
