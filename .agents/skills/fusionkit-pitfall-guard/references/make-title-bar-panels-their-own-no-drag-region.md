@@ -8,6 +8,8 @@ Frontend / Electron frameless window / title bar (`AppTitleBar`, the notificatio
 
 button does nothing, click has no effect, tabs cannot be clicked, panel in the title bar, `app-region-drag`, `app-region-no-drag`, `-webkit-app-region`, WM_NCHITTEST, HTCAPTION, window drags instead of clicking, works in Playwright but not for the user.
 
+> The notification center dropped its tabs on 2026-12-14. Its header (Clear, close) and the agent card now sit in the same 40 px strip, so the rule still applies.
+
 ## Symptoms
 
 - The tabs of the notification center did nothing when the user clicked them. The close button and the capsule worked, and everything below the title bar (rows, footer buttons) worked.
@@ -37,7 +39,7 @@ pnpm run pretest
 pnpm exec vitest run test/external-agent-activity.electron.test.ts
 ```
 
-Then run the WM_NCHITTEST probe on the tabs, the close button and a row: every result must be `1`.
+Then run the WM_NCHITTEST probe on the header buttons (Clear, close), the agent card and a row: every result must be `1`.
 
 ## Related files
 

@@ -170,10 +170,10 @@ describe('external agent activity', () => {
       const panel = page.getByTestId('titlebar-external-panel');
       await indicator.click();
       await uiExpect(panel).toContainText('claude-code');
-      await uiExpect(panel).toContainText('当前权限：修改前询问');
+      await uiExpect(panel.getByTestId('titlebar-external-note')).toHaveText('修改前询问');
       await uiExpect(page.getByTestId('titlebar-external-agent-root')).toHaveAttribute('data-open', 'true');
       await shot(page, 'titlebar-panel-zh-light-1280');
-      // The title bar under the panel is a drag region and the OS gives it the mouse, so a click on the tabs would do nothing for a real user.
+      // The title bar under the panel is a drag region and the OS gives it the mouse, so a click on the panel's header would do nothing for a real user.
       // Playwright clicks bypass that region, so check the cause: the shell is a no-drag region and, once grown, covers the whole panel.
       await uiExpect.poll(() => page.evaluate(() => {
         const shell = document.querySelector('[data-testid="titlebar-external-shell"]')!.getBoundingClientRect();
@@ -181,12 +181,17 @@ describe('external agent activity', () => {
         const region = getComputedStyle(document.querySelector('[data-testid="titlebar-external-shell"]')!).getPropertyValue('-webkit-app-region');
         return { region, covers: inner.left >= shell.left - 1 && inner.right <= shell.right + 1 && inner.top >= shell.top - 1 && inner.bottom <= shell.bottom + 1 };
       })).toEqual({ region: 'no-drag', covers: true });
-      // The tabs run in the capsule's order (agents, then the bell), and each switches the view.
-      await uiExpect(page.getByRole('tab')).toHaveText([/外部 Agent/, /通知/]);
-      await page.getByTestId('notification-center-tab-notifications').click();
-      await uiExpect(page.getByTestId('titlebar-external-agent-root')).toHaveAttribute('data-tab', 'notifications');
-      await page.getByTestId('notification-center-tab-agent').click();
-      await uiExpect(page.getByTestId('titlebar-external-agent-root')).toHaveAttribute('data-tab', 'agent');
+      // One panel without tabs: the live connection with its unseen changes, then the notices; opening by mouse focuses no button.
+      await uiExpect(panel.getByTestId('titlebar-external-session')).toContainText('3 项未查看的改动');
+      const notices = panel.getByTestId('notification-item');
+      await uiExpect(notices.filter({ hasText: 'claude-code 做了 3 项改动' })).toHaveCount(1);
+      await uiExpect(panel).toBeFocused();
+      // Clearing can be taken back while the panel is open.
+      const noticeCount = await notices.count();
+      await page.getByTestId('notification-clear').click();
+      await uiExpect(notices).toHaveCount(0);
+      await page.getByTestId('notification-undo-clear').click();
+      await uiExpect(notices).toHaveCount(noticeCount);
       await page.keyboard.press('Escape');
       await uiExpect(indicator).toBeVisible();
       await uiExpect(page.getByTestId('titlebar-external-agent-root')).not.toHaveAttribute('data-open', 'true');

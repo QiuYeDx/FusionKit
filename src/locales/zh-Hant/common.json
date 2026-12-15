@@ -296,22 +296,18 @@
   },
   "notification_center": {
     "title": "通知中心",
-    "tab_notifications": "通知",
-    "tab_agent": "外部 Agent",
+    "heading": "通知",
     "close": "收起",
     "unread": "{{count}} 則未讀",
     "unread_one": "{{count}} 則未讀",
     "empty_title": "暫無通知",
     "empty_hint": "操作結果和提醒會收在這裡。",
-    "mark_all_read": "全部已讀",
     "clear": "清空",
     "dismiss": "移除這則通知",
     "just_now": "剛剛",
-    "agent_state_off": "未開啟",
-    "agent_empty_title": "沒有外部 Agent 連線",
-    "agent_empty_hint": "Claude Code、Cursor 等透過 MCP 接入後，它們的操作會記錄在這裡。",
-    "agent_off_title": "外部 Agent 接入已關閉",
-    "agent_off_hint": "在設定中開啟後，其他 Agent 就能連線並使用 FusionKit。"
+    "earlier": "更早",
+    "cleared": "通知已清空",
+    "undo_clear": "復原"
   },
   "system_setup": {
     "vc_runtime": {

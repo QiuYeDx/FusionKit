@@ -296,22 +296,18 @@
   },
   "notification_center": {
     "title": "Notification center",
-    "tab_notifications": "Notifications",
-    "tab_agent": "Agents",
+    "heading": "Notifications",
     "close": "Collapse",
     "unread": "{{count}} unread",
     "unread_one": "{{count}} unread",
     "empty_title": "No notifications",
     "empty_hint": "Results and reminders collect here.",
-    "mark_all_read": "Mark all read",
-    "clear": "Clear all",
+    "clear": "Clear",
     "dismiss": "Remove this notification",
     "just_now": "Just now",
-    "agent_state_off": "Off",
-    "agent_empty_title": "No external agents connected",
-    "agent_empty_hint": "Once Claude Code, Cursor or another agent connects over MCP, what it does is recorded here.",
-    "agent_off_title": "External agent access is off",
-    "agent_off_hint": "Turn it on in Settings so other agents can connect to and use FusionKit."
+    "earlier": "Earlier",
+    "cleared": "Notifications cleared",
+    "undo_clear": "Undo"
   },
   "system_setup": {
     "vc_runtime": {

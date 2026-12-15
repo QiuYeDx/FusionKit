@@ -1,85 +1,82 @@
-import { ArrowRight, Bot, Settings2 } from "lucide-react";
+import { History, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { toolLabel } from "@/agent/external/activity-text";
 import { externalActivityPath } from "@/pages/ExternalAgentActivity/route";
 import { cn } from "@/lib/utils";
-import NoticeEmpty from "./NoticeEmpty";
-import { StatusDot, useAgentState } from "./agent-state";
+import { AgentGlyph, useAgentState } from "./agent-state";
+import { relativeTime } from "./relative-time";
 
 const SESSIONS_SHOWN = 3;
+const ROW = "flex w-full min-w-0 items-start gap-2.5 rounded-smooth-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-/** Connected external agents, what they last did, and the way to the activity page. */
+/** The card for what is live right now, above the notices: who is connected, what they last did, and the ways to the activity page and the settings. */
 export default function AgentView({ now, onGo }: { now: number; onGo: (path: string) => void }) {
-  const { t } = useTranslation("setting");
+  const { t, i18n } = useTranslation("setting");
   const { t: tc } = useTranslation("common");
   const { status, activity, running, waitingCount, unseen, total, sessions, count, waiting } = useAgentState();
 
   const target = Object.entries(unseen).find(([, value]) => value > 0)?.[0] ?? (count === 1 ? sessions[0].id : undefined);
-  const off = status?.enabled === false;
-  const stateKey = waiting ? "state_waiting" : running ? "state_running" : count ? "state_connected" : "state_idle";
-  const stateLabel = off ? tc("notification_center.agent_state_off") : t(`external_agent.activity.titlebar.${stateKey}`);
+  // Changes left by connections that have no row of their own: ended ones, or those past the shown few.
+  const shown = sessions.slice(0, SESSIONS_SHOWN);
+  const elsewhere = Object.entries(unseen).filter(([id, value]) => value > 0 && !shown.some((session) => session.id === id));
+  const elsewhereCount = elsewhere.reduce((sum, [, value]) => sum + value, 0);
+  const note = waiting ? t("external_agent.activity.titlebar.waiting", { count: waitingCount })
+    : running ? t("external_agent.activity.titlebar.running")
+    : !count ? t("external_agent.activity.titlebar.state_idle")
+    : status ? t(`external_agent.trust.${status.trust}.name`) : null;
+  const noteTitle = status ? t("external_agent.activity.trust_now", { trust: t(`external_agent.trust.${status.trust}.name`) }) : undefined;
+  const activityLabel = [t("external_agent.activity.titlebar.view_activity"), total ? t("external_agent.activity.titlebar.unseen", { count: total }) : null].filter(Boolean).join(" · ");
 
   return (
-    <div className="text-[13px]">
-      <div className="flex min-w-0 items-center gap-1.5 px-3.5 pb-2 pt-3 text-[12px] text-muted-foreground">
-        <StatusDot waiting={waiting} running={running} connected={count > 0} />
-        <span className={cn("shrink-0 font-medium text-foreground", waiting && "text-amber-600 dark:text-amber-400")}>{stateLabel}</span>
-        {status && !off && <span className="min-w-0 truncate">· {t("external_agent.activity.trust_now", { trust: t(`external_agent.trust.${status.trust}.name`) })}</span>}
+    <section aria-label={t("external_agent.activity.titlebar.panel_title")} className="mx-2 mb-1.5 rounded-smooth-lg bg-muted/60 pb-1" data-testid="titlebar-external-card">
+      <div className="flex h-8 items-center gap-2 pl-3 pr-1 text-[11px] text-muted-foreground">
+        <span className="shrink-0">{t("external_agent.activity.titlebar.panel_title")}</span>
+        {note && <span title={noteTitle} data-testid={waiting ? "titlebar-external-waiting" : "titlebar-external-note"}
+          className={cn("min-w-0 truncate", waiting ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-80")}>{note}</span>}
+        <span className="ml-auto flex shrink-0">
+          <Button type="button" variant="ghost" size="icon-xs" className="size-6 text-muted-foreground hover:bg-foreground/5 hover:text-foreground" aria-label={activityLabel} title={activityLabel}
+            data-testid="titlebar-external-open" onClick={() => onGo(externalActivityPath(target))}><History className="size-3.5" /></Button>
+          <Button type="button" variant="ghost" size="icon-xs" className="size-6 text-muted-foreground hover:bg-foreground/5 hover:text-foreground" aria-label={t("external_agent.activity.titlebar.settings")} title={t("external_agent.activity.titlebar.settings")}
+            data-testid="titlebar-external-settings" onClick={() => onGo("/setting?tab=external")}><Settings2 className="size-3.5" /></Button>
+        </span>
       </div>
 
-      {waiting && (
-        <div className="mx-3.5 mb-2 rounded-smooth-md bg-amber-500/10 px-2.5 py-1.5 text-[12px] text-amber-700 dark:text-amber-300" data-testid="titlebar-external-waiting">
-          {t("external_agent.activity.titlebar.waiting", { count: waitingCount })}
-        </div>
-      )}
-
-      {count > 0 ? (
-        <div className="mx-2 space-y-0.5 border-t py-1.5">
-          {sessions.slice(0, SESSIONS_SHOWN).map((session) => {
+      {(count > 0 || elsewhereCount > 0) && (
+        <div className="px-1">
+          {shown.map((session) => {
             const last = activity[session.id]?.at(-1);
+            const fresh = unseen[session.id] ?? 0;
             const minutes = Math.max(0, Math.floor((now - session.connectedAt) / 60_000));
+            const connected = minutes ? t("external_agent.sessions.connected_minutes", { count: minutes }) : t("external_agent.sessions.connected_now");
+            const at = last?.at ?? session.connectedAt;
             return (
-              <button key={session.id} type="button" className="flex w-full min-w-0 items-start gap-2.5 rounded-smooth-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                data-testid="titlebar-external-session" onClick={() => onGo(externalActivityPath(session.id))}>
-                <span aria-hidden className="mt-[7px] size-1.5 shrink-0 rounded-full bg-emerald-500" />
+              <button key={session.id} type="button" className={ROW} data-testid="titlebar-external-session"
+                title={[`${session.client.name} ${session.client.version ?? ""}`.trim(), connected].join(" · ")} onClick={() => onGo(externalActivityPath(session.id))}>
+                <span className="flex h-[18px] items-center text-foreground/80"><AgentGlyph className="size-4" connected waiting={false} running={false} /></span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-baseline gap-1.5">
-                    <span className="truncate font-mono text-[12.5px]">{session.client.name}</span>
-                    {session.client.version && <span className="shrink-0 text-[11px] text-muted-foreground">{session.client.version}</span>}
-                    <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
-                      {minutes ? t("external_agent.sessions.connected_minutes", { count: minutes }) : t("external_agent.sessions.connected_now")}
-                    </span>
+                  <span className="flex min-w-0 items-center gap-3 leading-[18px]">
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{session.client.name}</span>
+                    <time dateTime={new Date(at).toISOString()} className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relativeTime(at, now, i18n.language, tc("notification_center.just_now"))}</time>
                   </span>
-                  <span className="block truncate text-[11.5px] text-muted-foreground">
-                    {last ? <>{t("external_agent.sessions.last", { tool: toolLabel(t, last.tool) })} <span className={last.ok ? "" : "text-destructive"}>
-                      {last.ok ? t("external_agent.sessions.ok") : t("external_agent.sessions.failed", { error: last.error ?? "" })}</span></> : t("external_agent.activity.titlebar.no_calls")}
+                  <span className={cn("block truncate text-[12px] leading-4", fresh ? "text-foreground/80" : "text-muted-foreground")}>
+                    {fresh ? t("external_agent.activity.titlebar.unseen", { count: fresh })
+                      : last ? <>{t("external_agent.sessions.last", { tool: toolLabel(t, last.tool) })}{!last.ok && <span className="text-destructive"> {t("external_agent.sessions.failed", { error: last.error ?? "" })}</span>}</>
+                      : t("external_agent.activity.titlebar.no_calls")}
                   </span>
                 </span>
               </button>
             );
           })}
-          {count > SESSIONS_SHOWN && <div className="px-1.5 pb-1 text-[11.5px] text-muted-foreground">{t("external_agent.activity.titlebar.more", { count: count - SESSIONS_SHOWN })}</div>}
-        </div>
-      ) : (
-        <div className="border-t">
-          <NoticeEmpty icon={Bot} testId="titlebar-external-empty"
-            title={off ? tc("notification_center.agent_off_title") : tc("notification_center.agent_empty_title")}
-            hint={off ? tc("notification_center.agent_off_hint") : tc("notification_center.agent_empty_hint")} />
+          {(count > SESSIONS_SHOWN || elsewhereCount > 0) && (
+            <button type="button" className={cn(ROW, "pl-[34px] text-[12px] leading-4 text-muted-foreground")} data-testid="titlebar-external-more"
+              onClick={() => onGo(externalActivityPath(elsewhere.length === 1 ? elsewhere[0][0] : undefined))}>
+              {[count > SESSIONS_SHOWN ? t("external_agent.activity.titlebar.more", { count: count - SESSIONS_SHOWN }) : null,
+                elsewhereCount ? t("external_agent.activity.titlebar.unseen", { count: elsewhereCount }) : null].filter(Boolean).join(" · ")}
+            </button>
+          )}
         </div>
       )}
-
-      <div className="flex items-center gap-1.5 border-t p-2">
-        <Button type="button" size="sm" className="h-8 flex-1 justify-between gap-2" data-testid="titlebar-external-open" onClick={() => onGo(externalActivityPath(target))}>
-          <span className="flex min-w-0 items-center gap-1.5">
-            {t("external_agent.activity.titlebar.view_activity")}
-            {total > 0 && <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[10.5px] tabular-nums">{t("external_agent.activity.titlebar.unseen", { count: total })}</span>}
-          </span>
-          <ArrowRight className="size-3.5" />
-        </Button>
-        <Button type="button" variant="outline" size="icon-sm" className="size-8 text-muted-foreground hover:text-foreground" aria-label={t("external_agent.activity.titlebar.settings")} title={t("external_agent.activity.titlebar.settings")}
-          data-testid="titlebar-external-settings" onClick={() => onGo("/setting?tab=external")}><Settings2 /></Button>
-      </div>
-    </div>
+    </section>
   );
 }

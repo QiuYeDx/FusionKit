@@ -55,6 +55,8 @@ interface NoticeCenterState {
   markAllRead: () => void;
   remove: (key: string) => void;
   clear: () => void;
+  /** Puts cleared notices back below anything that arrived since. Their actions are gone for good. */
+  restore: (items: NoticeItem[]) => void;
   /** Runs a notice's action once and drops it, like the toast's own button. */
   runAction: (key: string) => void;
 }
@@ -111,6 +113,10 @@ export const useNoticeCenterStore = create<NoticeCenterState>()(persist((set, ge
     for (const key of [...timers.keys()]) forgetTimer(key);
     set({ items: [], actions: {} });
   },
+  restore: (items) => set((state) => {
+    const present = new Set(state.items.map((item) => item.key));
+    return { items: [...state.items, ...items.filter((item) => !present.has(item.key))].slice(0, NOTICE_LIMIT) };
+  }),
   runAction: (key) => {
     const action = get().actions[key];
     if (!action) return;

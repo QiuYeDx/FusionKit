@@ -8,6 +8,8 @@ Frontend / Motion / tabbed container-transform panels (the title bar notificatio
 
 notification center, tab switch, Shared Axis, `AnimatePresence mode="popLayout"`, popped child jumps, empty state delayed, clear all, shell height lag, leaving content spills out, `custom`, `instant`.
 
+> The notification center dropped its tabs on 2026-12-14, so only the list/empty swap still uses this there. The tab rules stay valid for any other tabbed panel.
+
 ## Symptoms
 
 - When a tab or the list/empty state switched, the leaving child jumped to the top of the card or to a wrong offset instead of sliding out where it was.

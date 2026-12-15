@@ -138,6 +138,19 @@ describe("toasts in the notification center", () => {
     expect(state().items).toEqual([]);
   });
 
+  it("puts cleared notices back below what arrived since, without their actions", () => {
+    toast("Old");
+    toast.success("Saved", { action: { label: "Undo", onClick: () => undefined } });
+    const before = state().items;
+    state().clear();
+    toast.error("New problem");
+    state().restore(before);
+    expect(state().items.map((item) => item.title)).toEqual(["New problem", "Saved", "Old"]);
+    expect(state().actions).toEqual({});
+    state().restore(before);
+    expect(state().items).toHaveLength(3);
+  });
+
   it("is the only module that shows sonner toasts, so nothing skips the center", async () => {
     const { readdirSync, readFileSync } = await import("node:fs");
     const { join, relative, sep } = await import("node:path");

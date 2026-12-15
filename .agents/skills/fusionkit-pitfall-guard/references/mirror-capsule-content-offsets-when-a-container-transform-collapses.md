@@ -47,6 +47,6 @@ Then use a throwaway Playwright Electron script (keep it under the ignored `test
 
 ## Related files
 
-- `src/pages/components/notification-center/NotificationCenter.tsx` (replaced `ExternalAgentIndicator.tsx` on 2026-11-21; the capsule now holds an agent segment and a bell segment, and the same offsets apply to both)
+- `src/pages/components/notification-center/NotificationCenter.tsx` (replaced `ExternalAgentIndicator.tsx` on 2026-11-21; since 2026-12-14 the capsule is one button and the panel has no tabs; the offsets are unchanged)
 - `src/pages/HomeAgent/SessionSidebar.tsx`
 - [FK-PIT-0198: A closed panel must not count as an open dialog](a-closed-panel-must-not-count-as-an-open-dialog.md)
