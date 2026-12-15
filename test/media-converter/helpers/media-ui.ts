@@ -24,8 +24,10 @@ import { createTestRun } from '../../support/testRun';
  */
 
 export const MEDIA_UI_E2E = process.env.FUSIONKIT_MEDIA_E2E === '1';
-/** `describe`, run only with FUSIONKIT_MEDIA_E2E=1. */
-export const describeMediaUi = describe.runIf(MEDIA_UI_E2E);
+/** `describe`, run only with FUSIONKIT_MEDIA_E2E=1, on Windows: the tests use its ffmpeg and its encoders. */
+export const describeMediaUi = describe.runIf(MEDIA_UI_E2E && process.platform === 'win32');
+/** The same on a Mac whose media tools are built (`media-converter-mac.electron.test.ts`). */
+export const describeMacMediaUi = describe.runIf(MEDIA_UI_E2E && process.platform === 'darwin');
 
 export const MEDIA_ARTIFACTS = path.resolve('test-results/media-converter');
 /**
@@ -93,7 +95,7 @@ export interface LaunchOptions {
   profile?: string;
   switches?: MediaSwitches;
   /**
-   * `unsupported`: the preload runs as on macOS, so `window.mediaConverter.supported` is false (I4).
+   * `unsupported`: the preload runs as on Linux, so `window.mediaConverter.supported` is false.
    * Only the renderer's view changes; the main process still runs the Windows engine.
    */
   platform?: 'unsupported';
@@ -103,7 +105,7 @@ export interface LaunchOptions {
 
 const UNSUPPORTED_PRELOAD = `"use strict";
 // FusionKit media converter UI test: the app preload after this one sees another platform.
-Object.defineProperty(process, "platform", { value: "darwin", configurable: true, enumerable: true });
+Object.defineProperty(process, "platform", { value: "linux", configurable: true, enumerable: true });
 `;
 
 export async function launchMediaApp(options: LaunchOptions): Promise<MediaApp> {

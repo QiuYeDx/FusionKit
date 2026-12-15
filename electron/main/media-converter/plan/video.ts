@@ -17,6 +17,15 @@ import type { EncodeSpec, OptionPair, PlannerCapabilities } from './types';
 // calibrates them on real samples and writes the results back to design §3.
 
 /**
+ * Gives each packet the decode time of the one before it, twice: two pictures earlier than the encoder
+ * said, which is never after its own time, whatever the gaps between the pictures (a recording that
+ * stalled is often still labelled with a constant rate). The first packets count down by one tick.
+ * `pts=PTS` must be there: without it `setts` writes the decode time into both.
+ */
+const PREVIOUS_DECODE_TIME = 'setts=pts=PTS:dts=not(N)*(DTS-1)+not(not(N))*PREV_INDTS';
+export const VIDEOTOOLBOX_TIMES = `${PREVIOUS_DECODE_TIME},${PREVIOUS_DECODE_TIME}`;
+
+/**
  * Every encoder configuration as design §3 writes it. `{Q}` is the tier's quality value, `{G}` the
  * GOP in frames, `{P}` kvazaar's intra period and `{B}` openh264's bit rate in bit/s. A stream type
  * in a name (`-b:v`) is dropped when parsed: `toFfmpegArgs` adds the output stream to every name.
@@ -48,6 +57,10 @@ const PARAMETER_TEXT = {
   },
   // Media Foundation hardware encoders take nv12 only; 10-bit is silently encoded as 8-bit.
   hevc_mf: { '8bit': '-hw_encoding 1 -rate_control quality -quality {Q} -g {G} -pix_fmt nv12' },
+  // VideoToolbox (macOS). `-bf` only allows reordering, whatever its value; it saves 8 to 49 % at equal
+  // quality. ffmpeg 8.1.2 then states decode times too late (it counts on one reordered picture, the encoder
+  // uses two), and its muxers repair that by moving the picture's own time. `VIDEOTOOLBOX_TIMES` fixes it.
+  hevc_videotoolbox: { '10bit': `-q:v {Q} -bf 2 -bsf:v ${VIDEOTOOLBOX_TIMES} -g {G} -profile:v main10 -pix_fmt p010le` },
   // kvazaar takes its own options comma-separated, and frames whose sides are multiples of 8.
   libkvazaar: { '8bit': '-kvazaar-params preset=medium,qp={Q},period={P} -pix_fmt yuv420p' },
   h264_nvenc: { '8bit': '-preset p7 -tune hq -rc vbr -cq {Q} -b:v 0 -rc-lookahead 32 -bf 3 -b_ref_mode middle -g {G} -profile:v high -pix_fmt yuv420p' },
@@ -58,6 +71,7 @@ const PARAMETER_TEXT = {
     '8bit': '-hw_encoding 1 -rate_control quality -quality {Q} -profile:v 100 -g {G} -pix_fmt nv12',
     '8bit_sw': '-rate_control quality -quality {Q} -profile:v 100 -g {G} -pix_fmt nv12',
   },
+  h264_videotoolbox: { '8bit': `-q:v {Q} -bf 2 -bsf:v ${VIDEOTOOLBOX_TIMES} -g {G} -profile:v high -pix_fmt nv12` },
   libopenh264: { '8bit': '-profile:v high -coder cabac -rc_mode bitrate -b:v {B} -g {G} -pix_fmt yuv420p' },
 } as const satisfies Readonly<Record<VideoEncoderId, Partial<Record<VariantKey, string>>>>;
 
@@ -78,13 +92,15 @@ export const VIDEO_TABLE = deepFreeze({
   /**
    * `{Q}` of the other encoders per tier. Hardware encoders take these at 1080p and move them two
    * steps towards better quality for an output short side ≤ 720 and two towards smaller output
-   * above 1440; which way is better follows the row (CQ, ICQ, QVBR and QP fall, MF quality rises).
-   * QSV and AMF are provisional until calibrated on such a device.
+   * above 1440; which way is better follows the row (CQ, ICQ, QVBR and QP fall, MF and VideoToolbox quality rises).
+   * QSV and AMF are provisional until calibrated on such a device. VideoToolbox was matched on an M4
+   * (2026-12-14, XPSNR on five 1080p clips): its quality tier equals libsvtav1's, the others sit about
+   * one and two steps below, because equal quality would cost it twice AV1's size.
    */
   quality: {
     av1_nvenc: [30, 34, 38], av1_qsv: [26, 30, 34], av1_amf: [22, 26, 30],
-    hevc_nvenc: [24, 27, 30], hevc_qsv: [23, 26, 29], hevc_amf: [20, 23, 26], hevc_mf: [80, 70, 60], libkvazaar: [20, 23, 26],
-    h264_nvenc: [21, 24, 27], h264_qsv: [21, 24, 27], h264_amf: [20, 23, 26], h264_mf: [80, 70, 60],
+    hevc_nvenc: [24, 27, 30], hevc_qsv: [23, 26, 29], hevc_amf: [20, 23, 26], hevc_mf: [80, 70, 60], hevc_videotoolbox: [64, 60, 56], libkvazaar: [20, 23, 26],
+    h264_nvenc: [21, 24, 27], h264_qsv: [21, 24, 27], h264_amf: [20, 23, 26], h264_mf: [80, 70, 60], h264_videotoolbox: [74, 68, 64],
   } satisfies Partial<Record<VideoEncoderId, PerTier>>,
   hardwareStep: 2,
   hardwareStepBelow: 720,
@@ -114,6 +130,8 @@ export const VIDEO_TABLE = deepFreeze({
     hevc: { minWidth: 129, minHeight: 33, maxSide: 8192 },
     h264: { minWidth: 145, minHeight: 49, maxSide: 4096 },
   } satisfies Record<CompressCodec, { minWidth: number; minHeight: number; maxSide: number }>,
+  /** VideoToolbox on Apple silicon takes any small picture; H.264 ends at 4096 a side (measured on an M4). */
+  videotoolboxMaxSide: { h264: 4096, hevc: 8192 },
   /** openh264 refuses a picture of more than 4096 × 2304 pixels (measured: `width * height <= 9437184`). */
   openh264MaxPixels: 9_437_184,
   /** Frames per second assumed for the GOP and the openh264 rate when the source does not say. */
@@ -153,9 +171,9 @@ export const variantBitDepth = (variant: VariantKey): 8 | 10 => variant.startsWi
 
 // ── Encoders and chains (design §3) ────────────────────────────────────────────────────────────
 
-type Family = 'nvenc' | 'qsv' | 'amf' | 'mf' | 'cpu';
+type Family = 'nvenc' | 'qsv' | 'amf' | 'mf' | 'videotoolbox' | 'cpu';
 const familyOf = (encoder: VideoEncoderId): Family => encoder.endsWith('_nvenc') ? 'nvenc' : encoder.endsWith('_qsv') ? 'qsv'
-  : encoder.endsWith('_amf') ? 'amf' : encoder.endsWith('_mf') ? 'mf' : 'cpu';
+  : encoder.endsWith('_amf') ? 'amf' : encoder.endsWith('_mf') ? 'mf' : encoder.endsWith('_videotoolbox') ? 'videotoolbox' : 'cpu';
 /** The software encoders of the bundled runtime, which the capability probe does not test (engine design §3). */
 const CPU_ENCODERS: ReadonlySet<VideoEncoderId> = new Set(['libsvtav1', 'libkvazaar', 'libopenh264']);
 const isHardware = (encoder: VideoEncoderId, variant: VariantKey) => familyOf(encoder) !== 'cpu' && variant !== '8bit_sw';
@@ -176,10 +194,10 @@ export const VIDEO_CHAINS: Readonly<Record<CompressCodec | 'av1_gpu', readonly C
   av1_gpu: Object.freeze([link('av1_nvenc', '10bit_uhq', '10bit'), link('av1_qsv', '10bit'), link('av1_amf', '10bit'), link('libsvtav1', '10bit')]),
   hevc: Object.freeze([
     link('hevc_nvenc', '10bit_uhq', '10bit', '8bit_uhq', '8bit'), link('hevc_qsv', '10bit', '8bit'), link('hevc_amf', '10bit', '8bit'),
-    link('hevc_mf', '8bit'), link('libkvazaar', '8bit'),
+    link('hevc_mf', '8bit'), link('hevc_videotoolbox', '10bit'), link('libkvazaar', '8bit'),
   ]),
   h264: Object.freeze([
-    link('h264_nvenc', '8bit'), link('h264_qsv', '8bit'), link('h264_amf', '8bit'), link('h264_mf', '8bit'), link('h264_mf', '8bit_sw'), link('libopenh264', '8bit'),
+    link('h264_nvenc', '8bit'), link('h264_qsv', '8bit'), link('h264_amf', '8bit'), link('h264_mf', '8bit'), link('h264_videotoolbox', '8bit'), link('h264_mf', '8bit_sw'), link('libopenh264', '8bit'),
   ]),
 });
 
@@ -275,7 +293,8 @@ export const openh264Fits = (size: FrameSize) => size.width * size.height <= VID
 
 /**
  * The size precondition of a configuration (AC-ENCODE-02-2, design §7b): NVENC and the Media
- * Foundation hardware encoders take the codec's measured range (`hardwareFrameFits`), NVENC nothing
+ * Foundation hardware encoders take the codec's measured range (`hardwareFrameFits`), VideoToolbox
+ * its largest side, NVENC nothing
  * when the size is unknown; kvazaar a size it rounds down to multiples of 8 (`outputSize`), so not
  * an unknown one; openh264 at most its measured area. The others take any size.
  */
@@ -283,6 +302,7 @@ function takesSize(encoder: VideoEncoderId, variant: VariantKey, codec: Compress
   if (encoder === 'libkvazaar') return size !== null;
   if (encoder === 'libopenh264') return size === null || openh264Fits(size);
   const family = familyOf(encoder);
+  if (family === 'videotoolbox') return size === null || Math.max(size.width, size.height) <= VIDEO_TABLE.videotoolboxMaxSide[codec === 'h264' ? 'h264' : 'hevc'];
   if (family !== 'nvenc' && !(family === 'mf' && isHardware(encoder, variant))) return true;
   if (size === null) return family !== 'nvenc';
   return hardwareFrameFits(codec, size);

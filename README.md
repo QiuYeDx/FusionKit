@@ -103,7 +103,7 @@
 | **字幕格式转换** | 在 SRT、VTT、LRC、ASS、SSA、SBV 之间互转，尽量保留 ASS / SSA 的样式与对齐 |
 | **字幕语言提取** | 从双语字幕中提取指定语言，输出保持原格式 |
 | **本地字幕转写** | 使用本地 Whisper 模型批量把音视频转写为 SRT / LRC，可交接给字幕翻译 |
-| **音视频转换与压缩**（Windows） | 压缩视频、转换格式、提取音频；画质优先 / 均衡 / 体积优先三档，有硬件编码器时自动使用，全程在本机处理 |
+| **音视频转换与压缩** | 压缩视频、转换格式、提取音频；画质优先 / 均衡 / 体积优先三档，有硬件编码器时自动使用，全程在本机处理 |
 | **系统录音**（Windows / macOS 14.2+） | 录下电脑正在播放的声音，保存为 M4A、FLAC、WAV（Windows 另有 MP3、Opus）；可等有声音再开始、安静后自动停止，支持全局快捷键和异常退出后恢复，录完可直接转写 |
 | **文件名 / 文件夹名翻译** | 勾选条目后由 AI 翻译名称，核对修改后重命名；按“由深到浅”执行，失败自动回滚，完成后可撤销 |
 | **长文本翻译**（Beta） | TXT / Markdown / 粘贴文本，逐段对照阅读、试译、单段重译与锁定、暂停续译、从任一段起重新翻译、仅译文或双语导出 |
@@ -212,6 +212,8 @@ pnpm i18n:check
 ```bash
 pnpm build
 ```
+
+在 Mac 上打包前，先运行一次 `node scripts/media-tools/build-macos-arm64.mjs --download`，构建音视频转换用的 ffmpeg（需要 Xcode 命令行工具，以及 Homebrew 的 cmake、meson、ninja、pkgconf）。
 
 产物输出到 `release` 目录。构建会校验并打包本地转写与字幕工作台所需的原生资源（`build/*-resources`，不随 Git 同步），缺失或校验失败时会拒绝继续。macOS 签名与公证步骤见[发布签名与许可说明](docs/features/subtitle-studio/records/2026-09-14-release-signing-readiness.md)。
 

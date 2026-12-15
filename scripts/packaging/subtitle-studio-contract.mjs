@@ -26,6 +26,14 @@ export const APPLICATION_RESOURCES = Object.freeze([
 export const WINDOWS_RESOURCES = Object.freeze([
   Object.freeze({ from: 'build/vc-redist', to: 'vc-redist', filter: Object.freeze(['vc_redist.x64.exe', 'vc-redist.json']) }),
 ]);
+/**
+ * macOS only: the media converter's ffmpeg and ffprobe, built by scripts/media-tools and checked by
+ * the before-pack hook. Windows uses the transcription runtime's. They keep the signature they were
+ * built with: signing them again would change the bytes their manifest names.
+ */
+export const MAC_RESOURCES = Object.freeze([
+  Object.freeze({ from: 'build/media-tools-resources/media-tools', to: 'media-tools', filter: Object.freeze(['**/*']) }),
+]);
 export const NSIS_INCLUDE = 'build/installer.nsh';
 
 /**
@@ -88,14 +96,14 @@ export function assertPackagingConfig(config, { contributionIds = ['legacy', 'st
   for (const [platform, targets, arch] of [['mac', ['dmg', 'zip'], 'arm64'], ['win', ['nsis'], 'x64']]) {
     const value = config[platform];
     if (!value || value.artifactName !== ARTIFACT_NAME_PATTERN || !Array.isArray(value.target) || value.target.length !== targets.length || value.target.some((entry, index) => !exactObject(entry, ['target', 'arch']) || entry.target !== targets[index] || !Array.isArray(entry.arch) || entry.arch.length !== 1 || entry.arch[0] !== arch)) throw packagingError('The builder artifact name or target matrix is invalid.');
-    // Per-platform overrides can silently bypass the common resource contribution; Windows adds exactly the VC++ redistributable.
+    // Per-platform overrides can silently bypass the common resource contribution; each platform adds exactly its own.
     for (const key of ['extraFiles', 'beforePack', 'sign', 'asarUnpack']) if (Object.hasOwn(value, key)) throw packagingError(`Unsupported platform override: ${platform}.${key}`);
-    if (platform === 'mac' ? Object.hasOwn(value, 'extraResources') : !sameMappings(value.extraResources, WINDOWS_RESOURCES)) throw packagingError(`Unsupported platform override: ${platform}.extraResources`);
+    if (!sameMappings(value.extraResources, platform === 'mac' ? MAC_RESOURCES : WINDOWS_RESOURCES)) throw packagingError(`Unsupported platform override: ${platform}.extraResources`);
   }
   if (!config.nsis || config.nsis.include !== NSIS_INCLUDE || config.nsis.perMachine !== false || Object.hasOwn(config.nsis, 'script')) throw packagingError('The NSIS installer must use the reviewed include and stay per-user.');
   if (!sameDmgLayout(config.dmg)) throw packagingError('The DMG must hold exactly the app, the Applications link and the help page.');
-  const ignores = selected.map(([, item]) => `Contents/Resources/${item.to}/`);
-  if (!Array.isArray(config.mac.signIgnore) || config.mac.signIgnore.length !== ignores.length || config.mac.signIgnore.some((value, index) => value !== ignores[index])) throw packagingError('Both frozen resource roots must be excluded from outer signing.');
+  const ignores = [...selected.map(([, item]) => item), ...MAC_RESOURCES].map(item => `Contents/Resources/${item.to}/`);
+  if (!Array.isArray(config.mac.signIgnore) || config.mac.signIgnore.length !== ignores.length || config.mac.signIgnore.some((value, index) => value !== ignores[index])) throw packagingError('The frozen resource roots and the media tools must be excluded from outer signing.');
   for (const key of ['extraFiles', 'afterPack', 'afterSign']) if (Object.hasOwn(config, key)) throw packagingError(`Unaudited packaging hook or resource override: ${key}`);
   return true;
 }

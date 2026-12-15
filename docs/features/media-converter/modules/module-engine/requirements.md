@@ -332,7 +332,7 @@ macOS arm64 使用独立的 `media-tools` 运行时：许可为 LGPL-2.1-or-late
 - **孤儿进程：** 在记录中保存 ffmpeg 的 pid、启动时间和可执行文件路径；启动时先终止匹配的孤儿进程，再清理临时文件。
 - **低占用模式：** macOS 没有 CPU 亲和性，用 `taskpolicy` 或 nice 实现。
 
-进入 I4 前细化。
+2026-12-14 已实现，见 design §12。
 
 ## 约束
 

@@ -115,7 +115,8 @@ const EMPTY_STATE: MediaConverterState = Object.freeze({
 
 /** Hardware video encoders: a running job that uses one makes "detect again" answer `busy` (R-WORKBENCH-05). */
 const HARDWARE_VIDEO_ENCODERS: ReadonlySet<VideoEncoderId> = new Set([
-  'av1_nvenc', 'av1_qsv', 'av1_amf', 'hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_mf', 'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf',
+  'av1_nvenc', 'av1_qsv', 'av1_amf', 'hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_mf', 'hevc_videotoolbox',
+  'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf', 'h264_videotoolbox',
 ]);
 
 /** The job encodes video on a graphics card or media engine (h264_mf's software mode is a CPU encoder). */

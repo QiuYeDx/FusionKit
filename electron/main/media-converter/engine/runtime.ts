@@ -5,13 +5,14 @@ import path from 'node:path';
 import type { RuntimeFailureCode, RuntimeStatus } from '../../../../src/media-converter/contract';
 import { LOCAL_SUBTITLE_MEDIA_POLICY } from '../../subtitle-studio/transcription/native/media-normalizer';
 import { buildLocalSubtitleMediaEnvironment, runLocalSubtitleMediaProcess, type LocalSubtitleMediaProcessResult } from '../../subtitle-studio/transcription/native/media-process';
-import { isLocalSubtitleVerifiedRuntimeBundle, verifyLocalSubtitleRuntimeBundle, type LocalSubtitleResourceEnvironment,
-  type LocalSubtitleVerifiedRuntimeArtifact } from '../../subtitle-studio/transcription/native/resource-path';
+import { isLocalSubtitleVerifiedRuntimeBundle, verifyLocalSubtitleRuntimeBundle, type LocalSubtitleResourceEnvironment } from '../../subtitle-studio/transcription/native/resource-path';
+import { MEDIA_TOOLS_VERSION, MediaToolsError, verifyMediaTools } from './media-tools';
 
 /**
  * The bundled ffmpeg/ffprobe of the media converter (design §1). They come only from the verified
- * transcription runtime (`verifyLocalSubtitleRuntimeBundle`, scope `media`), never from PATH, the
- * registry or a user choice (FK-PIT-0023). Verification hashes about 225 MB, so it runs on the first
+ * transcription runtime (`verifyLocalSubtitleRuntimeBundle`, scope `media`) on Windows and from the
+ * converter's own verified pair on macOS (`media-tools.ts`), never from PATH, the registry or a
+ * user choice (FK-PIT-0023). Verification hashes about 225 MB, so it runs on the first
  * need and its result is reused while both executables keep their size and modification time.
  * A failure is never cached: the next use verifies again.
  */
@@ -58,6 +59,8 @@ export interface MediaRuntimeOptions {
   workingDirectory: string;
   platform?: NodeJS.Platform | string;
   verifyRuntime?: typeof verifyLocalSubtitleRuntimeBundle;
+  /** macOS: the converter's own tools. */
+  verifyTools?: typeof verifyMediaTools;
   spawn?: MediaSpawn;
   statFile?: (file: string) => Promise<FileStat>;
   /** The versions the executables must be; tests change them to prove a mismatch is refused. */
@@ -107,7 +110,7 @@ export function selectMediaTools(bundle: unknown, pinned: Readonly<Record<'darwi
 
 /** Maps a failed `verifyLocalSubtitleRuntimeBundle` to a runtime reason code. */
 export function runtimeFailureCode(error: unknown): RuntimeFailureCode {
-  if (error instanceof MediaRuntimeError) return error.code;
+  if (error instanceof MediaRuntimeError || error instanceof MediaToolsError) return error.code;
   const code = typeof error === 'object' && error !== null && 'code' in error ? (error as { code: unknown }).code : undefined;
   if (code === 'media_runtime_missing' || code === 'runtime_missing') return 'runtime_missing';
   if (code === 'unsupported_platform' || code === 'unsupported_architecture') return 'platform_unsupported';
@@ -140,7 +143,7 @@ export class MediaRuntime implements MediaToolRunner {
 
   /** The verified tools; throws {@link MediaRuntimeError}. Verifies on first use, and again when an executable changed. */
   async acquire(): Promise<MediaTools> {
-    if ((this.#options.platform ?? process.platform) !== 'win32') return this.#fail(new MediaRuntimeError('platform_unsupported', 'The media converter supports Windows only.'));
+    if (this.#platform !== 'win32' && this.#platform !== 'darwin') return this.#fail(new MediaRuntimeError('platform_unsupported', 'The media converter supports Windows and macOS.'));
     const pending = this.#verified ??= this.#verify();
     let verified: Verified;
     try { verified = await pending; }
@@ -175,6 +178,8 @@ export class MediaRuntime implements MediaToolRunner {
     return result;
   }
 
+  get #platform() { return this.#options.platform ?? process.platform; }
+
   #fail(error: unknown): never {
     const failure = error instanceof MediaRuntimeError ? error : new MediaRuntimeError(runtimeFailureCode(error), 'The bundled media runtime could not be verified.');
     this.#status = { state: 'unavailable', code: failure.code };
@@ -186,37 +191,50 @@ export class MediaRuntime implements MediaToolRunner {
       timeoutMs: limits.timeoutMs, stdoutMaxBytes: limits.stdoutMaxBytes, stderrMaxBytes: limits.stderrMaxBytes, signal: limits.signal });
   }
 
-  async #verify(): Promise<Verified> {
+  /** The verified pair of this platform, before it has been started. */
+  async #select(): Promise<{ ffmpeg: string; ffprobe: string; version: string; generation: string; platform: 'darwin' | 'win32' }> {
+    if (this.#platform === 'darwin') {
+      const tools = await (this.#options.verifyTools ?? verifyMediaTools)(this.#options.environment);
+      if (tools.version !== (this.#options.pinnedVersions?.darwin ?? MEDIA_TOOLS_VERSION)) {
+        throw new MediaRuntimeError('runtime_version_mismatch', 'The bundled media tools are not the pinned version.');
+      }
+      return { ...tools, platform: 'darwin' };
+    }
     let bundle: unknown;
     try { bundle = await (this.#options.verifyRuntime ?? verifyLocalSubtitleRuntimeBundle)({ environment: this.#options.environment, scope: 'media' }); }
     catch (error) { throw new MediaRuntimeError(runtimeFailureCode(error), 'The bundled media runtime could not be verified.'); }
     const selected = selectMediaTools(bundle, this.#options.pinnedVersions);
+    return { ...selected, ffmpeg: selected.ffmpeg.absolutePath, ffprobe: selected.ffprobe.absolutePath };
+  }
+
+  async #verify(): Promise<Verified> {
+    const selected = await this.#select();
     const workingDirectory = this.#options.workingDirectory;
     let environment: Readonly<Record<string, string>>;
     try {
       await mkdir(workingDirectory, { recursive: true });
-      environment = buildLocalSubtitleMediaEnvironment({ platform: selected.platform, mediaDirectory: path.dirname(selected.ffmpeg.absolutePath),
+      environment = buildLocalSubtitleMediaEnvironment({ platform: selected.platform, mediaDirectory: path.dirname(selected.ffmpeg),
         tempDirectory: workingDirectory, sourceEnvironment: this.#options.sourceEnvironment });
     } catch { throw new MediaRuntimeError('runtime_spawn_failed', 'The media working directory is unavailable.'); }
-    for (const [tool, artifact] of [['ffmpeg', selected.ffmpeg], ['ffprobe', selected.ffprobe]] as const) {
-      await this.#checkVersion(tool, artifact, selected.version, workingDirectory, environment);
+    for (const [tool, file] of [['ffmpeg', selected.ffmpeg], ['ffprobe', selected.ffprobe]] as const) {
+      await this.#checkVersion(tool, file, selected.version, workingDirectory, environment);
     }
     const stat = this.#options.statFile ?? lstat;
     const stats = {} as Verified['stats'];
-    for (const [tool, artifact] of [['ffmpeg', selected.ffmpeg], ['ffprobe', selected.ffprobe]] as const) {
-      const value = await stat(artifact.absolutePath).catch(() => null);
+    for (const [tool, file] of [['ffmpeg', selected.ffmpeg], ['ffprobe', selected.ffprobe]] as const) {
+      const value = await stat(file).catch(() => null);
       if (!value?.isFile()) throw new MediaRuntimeError('runtime_missing', `The bundled ${tool} disappeared.`);
       stats[tool] = { size: value.size, mtimeMs: value.mtimeMs };
     }
-    const tools: MediaTools = Object.freeze({ ffmpeg: selected.ffmpeg.absolutePath, ffprobe: selected.ffprobe.absolutePath, version: selected.version,
+    const tools: MediaTools = Object.freeze({ ffmpeg: selected.ffmpeg, ffprobe: selected.ffprobe, version: selected.version,
       generation: selected.generation, environment, workingDirectory });
     this.#status = { state: 'ready', version: selected.version };
     return { tools, stats };
   }
 
   /** `<tool> -version` must start and print the pinned version on its first line. */
-  async #checkVersion(tool: MediaTool, artifact: LocalSubtitleVerifiedRuntimeArtifact, version: string, cwd: string, env: Readonly<Record<string, string>>) {
-    const result = await runLocalSubtitleMediaProcess({ command: artifact.absolutePath, args: ['-hide_banner', '-version'], cwd, env, runner: this.#spawn,
+  async #checkVersion(tool: MediaTool, file: string, version: string, cwd: string, env: Readonly<Record<string, string>>) {
+    const result = await runLocalSubtitleMediaProcess({ command: file, args: ['-hide_banner', '-version'], cwd, env, runner: this.#spawn,
       timeoutMs: VERSION_TIMEOUT_MS, stdoutMaxBytes: VERSION_OUTPUT_BYTES, stderrMaxBytes: VERSION_OUTPUT_BYTES });
     if (!succeeded(result)) throw new MediaRuntimeError('runtime_spawn_failed', `The bundled ${tool} could not be started.`);
     const firstLine = result.stdout.toString('utf8').split(/\r?\n/, 1)[0] ?? '';

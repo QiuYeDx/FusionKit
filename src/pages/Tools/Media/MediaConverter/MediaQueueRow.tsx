@@ -54,6 +54,7 @@ import {
   channelsLabel,
   codecDisplayName,
   encoderLabel,
+  isMacConverter,
   notApplicableReason,
   planErrorLabel,
   probeFailureLabels,
@@ -150,6 +151,7 @@ export function failureLabels(code: ItemFailureCode) {
   if (PROBE_CODES.has(code)) return probeFailureLabels(code as Parameters<typeof probeFailureLabels>[0]);
   if (code === "driver_too_old" || code === "no_device") return { reason: ENGINE_UNAVAILABLE_LABELS[code], advice: ENGINE_ADVICE_LABELS[code] };
   if (code === "dolby_vision_p5_unsupported") return { reason: PLAN_ERROR_LABELS.dolby_vision_p5_unsupported, advice: FAILURE_ADVICE_LABELS.not_applicable };
+  if (code === "overwrite_trash_failed" && isMacConverter()) return { reason: "failure.overwrite_trash_failed_mac", advice: "failure_advice.overwrite_trash_failed_mac" } as const;
   const own: OwnFailureCode = NOT_APPLICABLE_CODES.has(code) ? "not_applicable" : Object.hasOwn(FAILURE_LABELS, code) ? (code as OwnFailureCode) : "unknown";
   return { reason: FAILURE_LABELS[own], advice: FAILURE_ADVICE_LABELS[own] };
 }

@@ -7,8 +7,9 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { APPLICATION_RESOURCES, assertPackagingConfig, DMG_CONTENTS, DMG_HELP_FILE, DMG_HELP_NAME, DMG_WINDOW, NSIS_INCLUDE, resolvePackagingTarget, verifyPackagingContributions, loadContributionVerifiers, RESOURCE_CONTRIBUTIONS, WINDOWS_RESOURCES } from './subtitle-studio-contract.mjs';
+import { APPLICATION_RESOURCES, assertPackagingConfig, DMG_CONTENTS, DMG_HELP_FILE, DMG_HELP_NAME, DMG_WINDOW, MAC_RESOURCES, NSIS_INCLUDE, resolvePackagingTarget, verifyPackagingContributions, loadContributionVerifiers, RESOURCE_CONTRIBUTIONS, WINDOWS_RESOURCES } from './subtitle-studio-contract.mjs';
 import { createBeforePackHook } from './subtitle-studio-before-pack.cjs';
+import { MEDIA_TOOLS_RESOURCE } from '../media-tools/verify-staged.mjs';
 import { getLocalSubtitleStagingTarget } from '../subtitle-studio/transcription/runtime/staging-contract.mjs';
 
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -49,7 +50,9 @@ test('validates the real electron-builder resolved configuration without modifyi
   expected.asarUnpack = ['**/onnxruntime-node/bin/**'];
   expected.extraResources.push({ from: RESOURCE_CONTRIBUTIONS.studio.from, to: RESOURCE_CONTRIBUTIONS.studio.to, filter: ['**/*'] });
   for (const item of APPLICATION_RESOURCES) expected.extraResources.push({ from: item.from, to: item.to, filter: ['**/*'] });
-  expected.mac.signIgnore.push('Contents/Resources/subtitle-studio/transcription/');
+  expected.mac.signIgnore.push('Contents/Resources/subtitle-studio/transcription/', 'Contents/Resources/media-tools/');
+  // macOS only: the media converter's ffmpeg.
+  expected.mac.extraResources = MAC_RESOURCES.map(item => ({ from: item.from, to: item.to, filter: [...item.filter] }));
   // Windows only: the VC++ redistributable and the NSIS include that installs it.
   expected.win.extraResources = WINDOWS_RESOURCES.map(item => ({ from: item.from, to: item.to, filter: [...item.filter] }));
   expected.nsis.include = NSIS_INCLUDE;
@@ -79,6 +82,9 @@ test('checks the complete config before loading any verifier', async () => {
     value => { value.win.target[0].target = 'zip'; },
     value => { value.mac.artifactName = '${productName}.${ext}'; },
     value => { value.mac.extraResources = []; },
+    value => { delete value.mac.extraResources; },
+    value => { value.mac.extraResources[0].to = 'ffmpeg'; },
+    value => { value.mac.signIgnore[2] = 'Contents/Resources/'; },
     value => { value.mac.extraResources = structuredClone(value.win.extraResources); },
     value => { delete value.win.extraResources; },
     value => { value.win.extraResources = []; },
@@ -176,7 +182,7 @@ test('dispatches both full verifiers with canonical roots and rejects partial re
     const hook = createBeforePackHook({ host: { platform: 'darwin', arch: 'arm64' }, loadVerifiers: async id => ({
       verifyRuntimeBundle: async options => { calls.push({ id, kind: 'runtime', options }); return { ready: true }; },
       verifyStagedOverwriteNativeAddon: async options => { calls.push({ id, kind: 'overwrite', options }); return { ready: true, moduleExportsVerified: true }; },
-    }) });
+    }), verifyMediaTools: async () => ({ ready: true }) });
     const report = await hook(context(f.root));
     assert.equal(report.ready, true);
     assert.equal(report.officialRuntimeLaunchPerformed, false);
@@ -192,7 +198,7 @@ test('dispatches both full verifiers with canonical roots and rejects partial re
   } finally { f.cleanup(); }
 });
 
-test('stages the VC++ redistributable for Windows only, after both contributions, and refuses an unverified one', async () => {
+test('stages the VC++ redistributable for Windows and checks the media tools for macOS only, after both contributions, and refuses an unverified one', async () => {
   const f = fixture();
   try {
     const calls = [];
@@ -208,7 +214,14 @@ test('stages the VC++ redistributable for Windows only, after both contributions
     assert.equal(windows.ready, true);
 
     calls.length = 0;
-    const mac = await createBeforePackHook({ host: { platform: 'darwin', arch: 'arm64' }, loadVerifiers, prepareVcRedist })(context(f.root));
+    const tools = { ready: true, version: '8.1.2' };
+    const mac = await createBeforePackHook({ host: { platform: 'darwin', arch: 'arm64' }, loadVerifiers, prepareVcRedist,
+      verifyMediaTools: async options => { calls.push(`media-tools:${options.projectRoot}`); return tools; } })(context(f.root));
+    assert.equal(calls.at(-1), `media-tools:${f.root}`);
+    assert.deepEqual(mac.mediaTools, tools);
+    assert.deepEqual(MAC_RESOURCES.map(({ from, to }) => ({ from, to })), [{ ...MEDIA_TOOLS_RESOURCE }]);
+    // Without the tools a Mac package would have a converter that cannot convert.
+    await assert.rejects(createBeforePackHook({ host: { platform: 'darwin', arch: 'arm64' }, loadVerifiers })(context(f.root)), error => error.code === 'runtime_missing' && error.contribution === 'media-tools');
     assert.equal(calls.some(call => call.startsWith('vc-redist')), false);
     assert.equal(Object.hasOwn(mac, 'vcRedist'), false);
 

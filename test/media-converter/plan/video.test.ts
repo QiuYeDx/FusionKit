@@ -105,6 +105,9 @@ const warningCodes = (value: MediaInfo, settings: ConversionSettings, table: Pla
  * are the Main10 rows with Main and the 8-bit pixel format of the §4 table.
  */
 const MAIN10 = '-profile:v main10 -pix_fmt p010le';
+/** B-frames with their decode times moved back by two pictures (design §3, VideoToolbox). */
+const EARLIER = 'setts=pts=PTS:dts=not(N)*(DTS-1)+not(not(N))*PREV_INDTS';
+const REORDERED = `-bf 2 -bsf:v ${EARLIER},${EARLIER}`;
 const DESIGN_ROWS: readonly [VideoEncoderId, VariantKey, string, readonly [number, number, number] | null][] = [
   ['libsvtav1', '10bit', '-preset 6 -crf {Q} -pix_fmt yuv420p10le', [28, 32, 38]],
   ['av1_nvenc', '10bit_uhq', '-preset p7 -tune uhq -rc vbr -cq {Q} -b:v 0 -rc-lookahead 32 -g {G} -pix_fmt p010le', [30, 34, 38]],
@@ -120,12 +123,14 @@ const DESIGN_ROWS: readonly [VideoEncoderId, VariantKey, string, readonly [numbe
   ['hevc_amf', '10bit', `-usage high_quality -quality quality -rc qvbr -qvbr_quality_level {Q} -preanalysis 1 -g {G} ${MAIN10}`, [20, 23, 26]],
   ['hevc_amf', '8bit', '-usage high_quality -quality quality -rc qvbr -qvbr_quality_level {Q} -preanalysis 1 -g {G} -profile:v main -pix_fmt nv12', [20, 23, 26]],
   ['hevc_mf', '8bit', '-hw_encoding 1 -rate_control quality -quality {Q} -g {G} -pix_fmt nv12', [80, 70, 60]],
+  ['hevc_videotoolbox', '10bit', `-q:v {Q} ${REORDERED} -g {G} ${MAIN10}`, [64, 60, 56]],
   ['libkvazaar', '8bit', '-kvazaar-params preset=medium,qp={Q},period={P} -pix_fmt yuv420p', [20, 23, 26]],
   ['h264_nvenc', '8bit', '-preset p7 -tune hq -rc vbr -cq {Q} -b:v 0 -rc-lookahead 32 -bf 3 -b_ref_mode middle -g {G} -profile:v high -pix_fmt yuv420p', [21, 24, 27]],
   ['h264_qsv', '8bit', '-preset veryslow -global_quality {Q} -look_ahead 1 -look_ahead_depth 40 -g {G} -profile:v high -pix_fmt nv12', [21, 24, 27]],
   ['h264_amf', '8bit', '-usage high_quality -quality quality -rc qvbr -qvbr_quality_level {Q} -preanalysis 1 -g {G} -profile:v high -pix_fmt nv12', [20, 23, 26]],
   ['h264_mf', '8bit', '-hw_encoding 1 -rate_control quality -quality {Q} -profile:v 100 -g {G} -pix_fmt nv12', [80, 70, 60]],
   ['h264_mf', '8bit_sw', '-rate_control quality -quality {Q} -profile:v 100 -g {G} -pix_fmt nv12', [80, 70, 60]],
+  ['h264_videotoolbox', '8bit', `-q:v {Q} ${REORDERED} -g {G} -profile:v high -pix_fmt nv12`, [74, 68, 64]],
   ['libopenh264', '8bit', '-profile:v high -coder cabac -rc_mode bitrate -b:v {B} -g {G} -pix_fmt yuv420p', null],
 ];
 const CODEC_OF: Readonly<Record<string, CompressCodec>> = { av1: 'av1', hevc: 'hevc', h264: 'h264', libsvtav1: 'av1', libkvazaar: 'hevc', libopenh264: 'h264' };
@@ -190,6 +195,14 @@ describe('the parameter tables (AC-ENCODE-02-5, design §3)', () => {
     const args = argsOf(HD, compress({ codec: 'hevc' }), CAPS.CPU_ONLY);
     expect(args).toEqual(['-c:v:0', 'libkvazaar', '-kvazaar-params:v:0', 'preset=medium,qp=23,period=144', '-pix_fmt:v:0', 'yuv420p', '-filter:v:0', chain('yuv420p')]);
     expect(option(args, 'kvazaar-params')).not.toContain(':');
+  });
+
+  it('uses VideoToolbox up to its largest side', () => {
+    const encoders = { h264_videotoolbox: { variants: { '8bit': true } }, hevc_videotoolbox: { variants: { '10bit': true } }, libopenh264: { variants: { '8bit': false } }, libkvazaar: { variants: { '8bit': false } } } as const;
+    // 8K: HEVC takes it; H.264 ends at 4096 a side and has nothing to fall back to on a Mac.
+    const large = media({ width: 7680, height: 4320 });
+    expect(option(argsOf(large, compress({ codec: 'hevc' }), caps(encoders)), 'c')).toBe('hevc_videotoolbox');
+    expect(() => argsOf(large, compress({ codec: 'h264' }), caps(encoders))).toThrow();
   });
 
   it('parses only well-formed option text', () => {
@@ -297,22 +310,23 @@ const EVERY: PlannerCapabilities['encoders'] = {
   ...NVENC_ENCODERS, ...MF_ENCODERS,
   av1_qsv: { variants: { '10bit': true } }, hevc_qsv: { variants: { '8bit': true, '10bit': true } }, h264_qsv: { variants: { '8bit': true } },
   av1_amf: { variants: { '10bit': true } }, hevc_amf: { variants: { '8bit': true, '10bit': true } }, h264_amf: { variants: { '8bit': true } },
+  hevc_videotoolbox: { variants: { '10bit': true } }, h264_videotoolbox: { variants: { '8bit': true } },
 };
 
 describe('the encoder chains (AC-ENCODE-02-1, AC-ENCODE-02-2)', () => {
-  it('HEVC: nvenc → qsv → amf → mf (hardware) → libkvazaar, 10-bit before 8-bit, uhq before hq', () => {
+  it('HEVC: nvenc → qsv → amf → mf (hardware) → videotoolbox → libkvazaar, 10-bit before 8-bit, uhq before hq', () => {
     const { order, outcome } = chainOrder('hevc', false, EVERY);
     expect(order).toEqual([
       'hevc_nvenc/10bit_uhq', 'hevc_nvenc/10bit', 'hevc_nvenc/8bit_uhq', 'hevc_nvenc/8bit', 'hevc_qsv/10bit', 'hevc_qsv/8bit',
-      'hevc_amf/10bit', 'hevc_amf/8bit', 'hevc_mf/8bit', 'libkvazaar/8bit',
+      'hevc_amf/10bit', 'hevc_amf/8bit', 'hevc_mf/8bit', 'hevc_videotoolbox/10bit', 'libkvazaar/8bit',
     ]);
     expect(outcome).toEqual({ status: 'error', reason: 'no_encoder_available', alternatives: ['av1', 'h264'] });
-    expect(VIDEO_CHAINS.hevc.map(item => item.encoder)).toEqual(['hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_mf', 'libkvazaar']);
+    expect(VIDEO_CHAINS.hevc.map(item => item.encoder)).toEqual(['hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_mf', 'hevc_videotoolbox', 'libkvazaar']);
   });
 
-  it('H.264: nvenc → qsv → amf → mf (hardware) → mf (software) → libopenh264', () => {
+  it('H.264: nvenc → qsv → amf → mf (hardware) → videotoolbox → mf (software) → libopenh264', () => {
     const { order, outcome } = chainOrder('h264', false, EVERY);
-    expect(order).toEqual(['h264_nvenc/8bit', 'h264_qsv/8bit', 'h264_amf/8bit', 'h264_mf/8bit', 'h264_mf/8bit_sw', 'libopenh264/8bit']);
+    expect(order).toEqual(['h264_nvenc/8bit', 'h264_qsv/8bit', 'h264_amf/8bit', 'h264_mf/8bit', 'h264_videotoolbox/8bit', 'h264_mf/8bit_sw', 'libopenh264/8bit']);
     expect(outcome).toMatchObject({ status: 'error', reason: 'no_encoder_available' });
   });
 
@@ -327,7 +341,7 @@ describe('the encoder chains (AC-ENCODE-02-1, AC-ENCODE-02-2)', () => {
     expect(chosen(HD, compress({ codec: 'hevc' }), caps(EVERY, ['hevc_nvenc']))).toBe('hevc_qsv/10bit');
     expect(chosen(HD, compress({ codec: 'h264' }), caps(EVERY, ['h264_nvenc', 'h264_qsv', 'h264_amf']))).toBe('h264_mf/8bit');
     // The degraded set names an encoder, so both modes of h264_mf go.
-    expect(chosen(HD, compress({ codec: 'h264' }), caps(EVERY, ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf']))).toBe('libopenh264/8bit');
+    expect(chosen(HD, compress({ codec: 'h264' }), caps(EVERY, ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf', 'h264_videotoolbox']))).toBe('libopenh264/8bit');
     expect(chosen(HD, compress({ codec: 'av1', useGpuForAv1: true }), caps(EVERY, ['av1_nvenc']))).toBe('av1_qsv/10bit');
   });
 
@@ -789,12 +803,14 @@ describe('probeArgs (engine design §3)', () => {
       hevc_amf/10bit: -c:v:0 hevc_amf -usage:v:0 high_quality -quality:v:0 quality -rc:v:0 qvbr -qvbr_quality_level:v:0 21 -preanalysis:v:0 1 -g:v:0 150 -profile:v:0 main10 -pix_fmt:v:0 p010le -filter:v:0 format=p010le,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       hevc_amf/8bit: -c:v:0 hevc_amf -usage:v:0 high_quality -quality:v:0 quality -rc:v:0 qvbr -qvbr_quality_level:v:0 21 -preanalysis:v:0 1 -g:v:0 150 -profile:v:0 main -pix_fmt:v:0 nv12 -filter:v:0 format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       hevc_mf/8bit: -c:v:0 hevc_mf -hw_encoding:v:0 1 -rate_control:v:0 quality -quality:v:0 72 -g:v:0 150 -pix_fmt:v:0 nv12 -filter:v:0 format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
+      hevc_videotoolbox/10bit: -c:v:0 hevc_videotoolbox -q:v:0 62 -bf:v:0 2 -bsf:v:0 setts=pts=PTS:dts=not(N)*(DTS-1)+not(not(N))*PREV_INDTS,setts=pts=PTS:dts=not(N)*(DTS-1)+not(not(N))*PREV_INDTS -g:v:0 150 -profile:v:0 main10 -pix_fmt:v:0 p010le -filter:v:0 format=p010le,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       libkvazaar/8bit: -c:v:0 libkvazaar -kvazaar-params:v:0 preset=medium,qp=23,period=144 -pix_fmt:v:0 yuv420p -filter:v:0 format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       h264_nvenc/8bit: -c:v:0 h264_nvenc -preset:v:0 p7 -tune:v:0 hq -rc:v:0 vbr -cq:v:0 22 -b:v:0 0 -rc-lookahead:v:0 32 -bf:v:0 3 -b_ref_mode:v:0 middle -g:v:0 150 -profile:v:0 high -pix_fmt:v:0 yuv420p -filter:v:0 format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       h264_qsv/8bit: -c:v:0 h264_qsv -preset:v:0 veryslow -global_quality:v:0 22 -look_ahead:v:0 1 -look_ahead_depth:v:0 40 -g:v:0 150 -profile:v:0 high -pix_fmt:v:0 nv12 -filter:v:0 format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       h264_amf/8bit: -c:v:0 h264_amf -usage:v:0 high_quality -quality:v:0 quality -rc:v:0 qvbr -qvbr_quality_level:v:0 21 -preanalysis:v:0 1 -g:v:0 150 -profile:v:0 high -pix_fmt:v:0 nv12 -filter:v:0 format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       h264_mf/8bit: -c:v:0 h264_mf -hw_encoding:v:0 1 -rate_control:v:0 quality -quality:v:0 72 -profile:v:0 100 -g:v:0 150 -pix_fmt:v:0 nv12 -filter:v:0 format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       h264_mf/8bit_sw: -c:v:0 h264_mf -rate_control:v:0 quality -quality:v:0 70 -profile:v:0 100 -g:v:0 150 -pix_fmt:v:0 nv12 -filter:v:0 format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
+      h264_videotoolbox/8bit: -c:v:0 h264_videotoolbox -q:v:0 70 -bf:v:0 2 -bsf:v:0 setts=pts=PTS:dts=not(N)*(DTS-1)+not(not(N))*PREV_INDTS,setts=pts=PTS:dts=not(N)*(DTS-1)+not(not(N))*PREV_INDTS -g:v:0 150 -profile:v:0 high -pix_fmt:v:0 nv12 -filter:v:0 format=nv12,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
       libopenh264/8bit: -c:v:0 libopenh264 -profile:v:0 high -coder:v:0 cabac -rc_mode:v:0 bitrate -b:v:0 2488320 -g:v:0 150 -pix_fmt:v:0 yuv420p -filter:v:0 format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
     `);
   });

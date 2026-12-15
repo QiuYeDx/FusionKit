@@ -31,7 +31,7 @@ import { StudioFileName } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { StudioTaskQueue } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
 import { engineView } from "./EngineStatusBadge";
 import { formatBytes } from "./format";
-import { ENGINE_ADVICE_LABELS, ENGINE_UNAVAILABLE_LABELS, requestErrorLabel } from "./labels";
+import { ENGINE_ADVICE_LABELS, ENGINE_UNAVAILABLE_LABELS, isMacConverter, requestErrorLabel } from "./labels";
 import { ENDED_STATUSES, MediaQueueRow, STRETCHED_NAME, endAnnouncement, failureLabels, type RowVisibility } from "./MediaQueueRow";
 import { lossWarnings, planWarningText } from "./PlanSummaryView";
 
@@ -382,7 +382,7 @@ function ReviewEntry({ item, review, settings, flow }: { item: ItemSummary; revi
       </p> : null}
       {replaced.length ? <p data-testid="media-confirm-replace" className={cn(CONFIRM_LINE, "text-muted-foreground")}>
         <Info aria-hidden="true" className="mt-[3px] size-3 shrink-0" />
-        <span className="min-w-0 [overflow-wrap:anywhere]">{t("confirm.replace", { count: replaced.length, names: replaced.join(t("queue.list_separator")) })}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{t(isMacConverter() ? "confirm.replace_mac" : "confirm.replace", { count: replaced.length, names: replaced.join(t("queue.list_separator")) })}</span>
       </p> : null}
     </>}
   </li>;

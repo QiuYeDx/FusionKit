@@ -455,7 +455,7 @@ export class MediaConversionExecutor implements MediaExecutor {
     if (job.conflict !== 'overwrite') return 'number';
     let name: string;
     try { name = numberedName(target.baseName, target.extension, 0); } catch { return 'number'; }
-    const fold = (value: string) => this.#platform === 'win32' ? value.toLowerCase() : value;
+    const fold = (value: string) => this.#platform === 'win32' ? value.toLowerCase() : this.#platform === 'darwin' ? value.normalize('NFC').toLowerCase() : value;
     return job.confirmedReplace.some(confirmed => typeof confirmed === 'string' && fold(confirmed) === fold(name)) ? 'overwrite' : 'number';
   }
 

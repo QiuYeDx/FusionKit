@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { verifyLocalSubtitleRuntimeBundle, type LocalSubtitleResourceEnvironment } from '../../electron/main/subtitle-studio/transcription/native/resource-path';
+import { type LocalSubtitleResourceEnvironment } from '../../electron/main/subtitle-studio/transcription/native/resource-path';
+import { BASIC_ENCODERS, FIXTURE_H264, realFfmpegAvailable } from './helpers/real-runtime';
 import { MediaRuntime, type MediaTools } from '../../electron/main/media-converter/engine/runtime';
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
 import { buildPlan } from '../../electron/main/media-converter/plan/stream-plan';
@@ -44,10 +45,10 @@ import { keepAllTestRuns, pruneStaleRuns, removeTestRun } from '../support/stale
 
 const environment: LocalSubtitleResourceEnvironment = { mode: 'development', appRoot: process.cwd() };
 const ARTIFACTS = path.join(process.cwd(), 'test-results', 'media-converter');
-const available = process.platform === 'win32' && await verifyLocalSubtitleRuntimeBundle({ environment, scope: 'media' }).then(() => true, () => false);
+const available = await realFfmpegAvailable(environment);
 const LIMITS = { timeoutMs: 30_000, stdoutMaxBytes: 4 * 1024 * 1024, stderrMaxBytes: 1024 * 1024 };
 const FFMPEG_DEADLINE_MS = 60_000;
-const CAPS: PlannerCapabilities = { encoders: {}, degraded: [], nvencMin: { width: 144, height: 120 } };
+const CAPS: PlannerCapabilities = { encoders: BASIC_ENCODERS, degraded: [], nvencMin: { width: 144, height: 120 } };
 /** What the engine's process wrapper puts in front (without the progress pipe, which nothing reads here). */
 const PREFIX = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'level+warning'];
 /** Warnings that mean ffmpeg silently did something other than asked (module-encode tasks, common conventions). */

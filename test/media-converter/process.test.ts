@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -84,7 +84,8 @@ function fakeRun(fields: Partial<EncodeProcessRequest> = {}, dependencies: Encod
       return child as unknown as ChildProcess;
     },
     setPriority: (_pid, priority) => { priorities.push(priority); },
-    setAffinity: async () => undefined,
+    // Never the real one: the fake child's pid may be another program's.
+    setAffinity: async () => undefined, setBackground: async () => undefined,
     clock, closeGraceMs: 50, log: message => { logs.push(message); }, ...dependencies,
   });
   return { child, clock, priorities, logs, spawned, result, ready };
@@ -218,12 +219,40 @@ describe('priority and affinity', () => {
     expect((await throwing.result).tuning).toEqual({ priority: 'idle', priorityApplied: true, affinity: 'failed', affinityMask: 0b1100n });
   });
 
-  it('does not try the affinity off Windows, and abandons it when ffmpeg ends first', async () => {
+  it('uses the background policy on macOS in low-usage mode only, and kills at once there', async () => {
+    const calls: string[] = [];
+    const tools = { platform: 'darwin', setAffinity: async () => { calls.push('affinity'); }, setBackground: async (pid: number) => { calls.push(`background ${pid}`); } };
+    const low = fakeRun({ lowUsage: true }, tools);
+    await low.ready;
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await settle();
+    low.child.close();
+    expect((await low.result).tuning).toMatchObject({ priority: 'idle', affinity: 'applied', affinityMask: null });
+    expect(calls).toEqual([`background ${low.child.pid}`]);
+    const plain = fakeRun({}, tools);
+    await plain.ready;
+    plain.child.close();
+    expect((await plain.result).tuning.affinity).toBe('not_requested');
+
+    // SIGTERM would let ffmpeg rewrite the whole file for `+faststart` before it ends.
+    for (const [platform, signal] of [['darwin', 'SIGKILL'], ['win32', undefined]] as const) {
+      const controller = new AbortController();
+      const run = fakeRun({ signal: controller.signal }, { ...tools, platform });
+      const kill = vi.spyOn(run.child, 'kill');
+      await run.ready;
+      controller.abort();
+      expect(kill.mock.calls).toEqual([signal ? [signal] : []]);
+      run.child.close();
+      expect((await run.result).cancelled).toBe(true);
+    }
+  });
+
+  it('tries neither elsewhere, and abandons the affinity when ffmpeg ends first', async () => {
     let calls = 0;
-    const mac = fakeRun({ lowUsage: true }, { platform: 'darwin', setAffinity: async () => { calls++; } });
-    await mac.ready;
-    mac.child.close();
-    expect((await mac.result).tuning.affinity).toBe('not_requested');
+    const linux = fakeRun({ lowUsage: true }, { platform: 'linux', setAffinity: async () => { calls++; }, setBackground: async () => { calls++; } });
+    await linux.ready;
+    linux.child.close();
+    expect((await linux.result).tuning.affinity).toBe('not_requested');
     expect(calls).toBe(0);
     let aborted = false;
     const slow = fakeRun({ lowUsage: true }, { platform: 'win32', setAffinity: (_pid, _mask, signal) => new Promise((_resolve, reject) => {

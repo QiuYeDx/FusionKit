@@ -23,7 +23,7 @@ const COPY = {
     section: '媒体工具', sectionDescription: '处理音视频文件的工具，全程在本机运行。', count: 'FusionKit · 9 个工具', countWithout: 'FusionKit · 8 个工具',
     title: '音视频转换', description: '压缩视频、转换音视频格式、提取音频，全程在本机完成，不上传文件', chips: ['压缩 · 转换 · 提取音频', '本机处理 · 不上传'],
     pageDescription: '压缩视频、转换格式、提取音频，全程在本机完成，文件不会上传。', back: '返回',
-    unsupported: '暂不支持此平台', unsupportedBody: '音视频转换目前只能在 Windows 上使用。',
+    unsupported: '暂不支持此平台', unsupportedBody: '音视频转换需要 Windows，或搭载 Apple 芯片的 Mac。',
   },
   en: {
     section: 'Media tools', sectionDescription: 'Tools for audio and video files that run entirely on this computer.', count: 'FusionKit · 9 tools',
@@ -31,7 +31,7 @@ const COPY = {
     description: 'Compress videos, convert audio and video formats or extract audio, all on this computer with nothing uploaded',
     chips: ['Compress · Convert · Extract audio', 'On this computer · No upload'],
     pageDescription: 'Compress videos, convert formats and extract audio, all on this computer. Files are never uploaded.', back: 'Back',
-    unsupported: 'Not available on this platform', unsupportedBody: 'The media converter currently runs on Windows only.',
+    unsupported: 'Not available on this platform', unsupportedBody: 'The media converter needs Windows or a Mac with Apple silicon.',
   },
 } satisfies Partial<Record<Language, Record<string, string | string[]>>>;
 
@@ -429,7 +429,7 @@ const SETTINGS_COPY = {
     useAv1: '改用 AV1', overwrite: '会把同名旧文件移到回收站；源文件永远不会被覆盖', lowUsageHint: '编码更慢，但尽量不影响游戏和其他程序',
     missing: '之前选择的输出文件夹已不可用，已改回「源文件旁」',
     detecting: '正在检测编码能力', cpuOnly: '仅 CPU', nvenc: 'NVIDIA NVENC', unavailable: '不可用：编码组件已损坏',
-    advice: '随附的 FFmpeg 缺失或被改动。请重新安装 FusionKit 后再试。', redetect: '重新检测', redetectBusy: '有显卡编码任务在运行，结束后才能重新检测',
+    advice: '随附的 FFmpeg 缺失或被改动。请重新安装 FusionKit 后再试。', redetect: '重新检测', redetectBusy: '有硬件编码任务在运行，结束后才能重新检测',
     driver: 'NVIDIA NVENC 的显卡驱动过旧：需要 570 或更新版本。请更新显卡驱动后点「重新检测」。',
     uploadUnavailable: '暂时无法添加文件：编码组件已损坏。随附的 FFmpeg 缺失或被改动。请重新安装 FusionKit 后再试。', added: '已加入 1 个文件',
   },
@@ -453,7 +453,7 @@ const SETTINGS_COPY = {
     missing: 'The output folder chosen before is no longer available; files are saved next to their sources again',
     detecting: 'Detecting encoders', cpuOnly: 'CPU only', nvenc: 'NVIDIA NVENC', unavailable: 'Unavailable: Encoder files damaged',
     advice: 'The bundled FFmpeg is missing or was changed. Reinstall FusionKit and try again.', redetect: 'Detect again',
-    redetectBusy: 'A graphics card encode is running; detect again when it ends',
+    redetectBusy: 'A hardware encode is running; detect again when it ends',
     driver: 'The NVIDIA NVENC graphics driver is too old: version 570 or newer is needed. Update the graphics driver, then click "Detect again".',
     uploadUnavailable: 'Files cannot be added right now: Encoder files damaged. The bundled FFmpeg is missing or was changed. Reinstall FusionKit and try again.',
     added: '1 file added',

@@ -127,8 +127,8 @@ export const CONVERT_VIDEO_CODEC: Readonly<Record<VideoContainer, CompressCodec>
 /** The codec each encoder writes, as ffprobe names it. */
 export const ENCODER_CODEC: Readonly<Record<EncoderId, string>> = Object.freeze({
   libsvtav1: 'av1', av1_nvenc: 'av1', av1_qsv: 'av1', av1_amf: 'av1',
-  hevc_nvenc: 'hevc', hevc_qsv: 'hevc', hevc_amf: 'hevc', hevc_mf: 'hevc', libkvazaar: 'hevc',
-  h264_nvenc: 'h264', h264_qsv: 'h264', h264_amf: 'h264', h264_mf: 'h264', libopenh264: 'h264',
+  hevc_nvenc: 'hevc', hevc_qsv: 'hevc', hevc_amf: 'hevc', hevc_mf: 'hevc', hevc_videotoolbox: 'hevc', libkvazaar: 'hevc',
+  h264_nvenc: 'h264', h264_qsv: 'h264', h264_amf: 'h264', h264_mf: 'h264', h264_videotoolbox: 'h264', libopenh264: 'h264',
   aac: 'aac', libopus: 'opus', libmp3lame: 'mp3', flac: 'flac', alac: 'alac',
   pcm_s16le: 'pcm_s16le', pcm_s24le: 'pcm_s24le', pcm_s32le: 'pcm_s32le', pcm_f32le: 'pcm_f32le',
   mov_text: 'mov_text', srt: 'subrip', webvtt: 'webvtt',

@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { loadContributionVerifiers, RESOURCE_CONTRIBUTIONS, verifyContributionRoot } from './subtitle-studio-contract.mjs';
+import { loadContributionVerifiers, MAC_RESOURCES, RESOURCE_CONTRIBUTIONS, verifyContributionRoot } from './subtitle-studio-contract.mjs';
 
 const require = createRequire(import.meta.url);
 const { signAsync } = require('@electron/osx-sign');
@@ -66,7 +66,7 @@ export function createSigningOptions(appPath, identity, version = signerVersion)
     optionsForFile: () => ({ hardenedRuntime: identity !== '-' }),
     // Only osx-sign 1.0.5 needs this workaround; system deep/strict verification always runs below.
     ...(version === '1.0.5' ? { strictVerify: false } : {}),
-    ignore: candidate => Object.values(RESOURCE_CONTRIBUTIONS).some(item => isPathInside(resourceRoot(appPath, item), candidate)),
+    ignore: candidate => [...Object.values(RESOURCE_CONTRIBUTIONS), ...MAC_RESOURCES].some(item => isPathInside(resourceRoot(appPath, item), candidate)),
   };
 }
 

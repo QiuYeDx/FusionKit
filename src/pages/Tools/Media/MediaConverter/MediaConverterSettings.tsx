@@ -39,6 +39,7 @@ import {
   TASK_LABELS,
   TIER_LABELS,
   encoderLabel,
+  isMacConverter,
   requestErrorLabel,
 } from "./labels";
 
@@ -203,13 +204,14 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
                 </ToolField>
               </div>
 
-              <GpuSwitch
+              {/* The switch is about AV1 only, which no Mac encodes in hardware: there it could never be turned on. */}
+              {isMacConverter() ? null : <GpuSwitch
                 checked={gpuOn}
                 disabledReason={codec !== "av1" ? t("settings.gpu_disabled_codec") : !ready ? t("settings.gpu_disabled_detecting") : !av1Hardware ? t("settings.gpu_disabled_hardware") : null}
                 label={t("settings.gpu_label")}
                 hint={t("settings.gpu_hint")}
                 onCheckedChange={useGpuForAv1 => preferences.setCompress({ useGpuForAv1 })}
-              />
+              />}
 
               <ToolSwitchRow
                 id="media-discard-if-not-smaller"
@@ -324,7 +326,7 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
                 {conflict === "overwrite" ? (
                   <p data-testid="media-overwrite-warning" role="note" className="flex gap-1.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
                     <TriangleAlert aria-hidden className="mt-0.5 size-3 shrink-0" />
-                    <span>{t("settings.overwrite_warning")}</span>
+                    <span>{isMacConverter() ? t("settings.overwrite_warning_mac") : t("settings.overwrite_warning")}</span>
                   </p>
                 ) : null}
               </ToolField>

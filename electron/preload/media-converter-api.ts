@@ -1,5 +1,5 @@
 import { MEDIA_CONVERTER_CHANNELS, mediaConverterEventSchema } from '../../src/media-converter/channels';
-import { QUEUE_LIMITS, type AddFilesResult, type MediaConverterApi, type MediaConverterResult } from '../../src/media-converter/contract';
+import { QUEUE_LIMITS, mediaConverterSupported, type AddFilesResult, type MediaConverterApi, type MediaConverterResult } from '../../src/media-converter/contract';
 
 type ChangeListener = (event: unknown, payload: unknown) => void;
 
@@ -37,16 +37,17 @@ function withLocalOutcome(result: MediaConverterResult<AddFilesResult>, rejected
 }
 
 /**
- * `window.mediaConverter` (module-engine design §8): one method per request channel, `supported`,
+ * `window.mediaConverter` (module-engine design §8): one method per request channel, `supported`, `platform`
  * and the change event subscription; events that fail the schema are dropped. No method takes a
  * path from the renderer: a drop hands over its `File`s, whose paths are read here synchronously,
  * before anything awaits (the drop owns them, FK-PIT-0098), and only the first 100 are sent; the
  * dialogs run in the main process.
  */
-export function createMediaConverterApi(ipc: MediaConverterIpcRenderer, files: MediaConverterFilePaths, platform: string = process.platform): MediaConverterApi {
+export function createMediaConverterApi(ipc: MediaConverterIpcRenderer, files: MediaConverterFilePaths, platform: string = process.platform, arch: string = process.arch): MediaConverterApi {
   const C = MEDIA_CONVERTER_CHANNELS;
   return Object.freeze({
-    supported: platform === 'win32',
+    supported: mediaConverterSupported(platform, arch),
+    platform,
     getSnapshot: () => ipc.invoke(C.getSnapshot, {}),
     addDroppedFiles: dropped => {
       if (!Array.isArray(dropped) || dropped.length === 0) return Promise.resolve(invalidRequest);

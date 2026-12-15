@@ -3,7 +3,7 @@
   "description": "压缩视频、转换格式、提取音频，全程在本机完成，文件不会上传。",
   "unsupported": {
     "title": "暂不支持此平台",
-    "body": "音视频转换目前只能在 Windows 上使用。"
+    "body": "音视频转换需要 Windows，或搭载 Apple 芯片的 Mac。"
   },
   "upload": {
     "title": "添加音视频文件",
@@ -98,6 +98,7 @@
       "overwrite": "覆盖"
     },
     "overwrite_warning": "会把同名旧文件移到回收站；源文件永远不会被覆盖",
+    "overwrite_warning_mac": "会把同名旧文件移到废纸篓；源文件永远不会被覆盖",
     "low_usage_label": "低占用模式",
     "low_usage_hint": "编码更慢，但尽量不影响游戏和其他程序",
     "low_usage_on": "低占用"
@@ -107,13 +108,14 @@
     "detecting_detail": "正在用小样测试本机的显卡和 CPU 编码器。可以先添加文件，检测完成后才能开始。",
     "cpu_only": "仅 CPU",
     "cpu_only_detail": "本机没有可用的显卡编码器，所有编码都由 CPU 完成。",
-    "hardware_title": "可用的显卡编码器",
+    "hardware_title": "可用的硬件编码器",
     "list_separator": "、",
     "family": {
       "nvenc": "NVIDIA NVENC",
       "qsv": "Intel Quick Sync",
       "amf": "AMD AMF",
-      "mf": "Windows 媒体基础"
+      "mf": "Windows 媒体基础",
+      "videotoolbox": "Apple VideoToolbox"
     },
     "degraded": "本次运行中出错、已暂停使用：{{encoders}}。重新检测后恢复。",
     "driver_update_version": "{{family}} 的显卡驱动过旧：需要 {{version}} 或更新版本。请更新显卡驱动后点「重新检测」。",
@@ -130,14 +132,14 @@
       "unknown": "检测失败"
     },
     "advice": {
-      "platform_unsupported": "音视频转换目前只能在 Windows 上使用。",
+      "platform_unsupported": "音视频转换需要 Windows，或搭载 Apple 芯片的 Mac。",
       "reinstall": "随附的 FFmpeg 缺失或被改动。请重新安装 FusionKit 后再试。",
       "spawn_failed": "FFmpeg 无法启动，可能被安全软件拦截。请检查后点「重新检测」。",
       "retry": "请稍后点「重新检测」。",
       "driver": "请更新显卡驱动后点「重新检测」。"
     },
     "redetect": "重新检测",
-    "redetect_busy": "有显卡编码任务在运行，结束后才能重新检测"
+    "redetect_busy": "有硬件编码任务在运行，结束后才能重新检测"
   },
   "encoders": {
     "libsvtav1": "SVT-AV1（CPU）",
@@ -148,11 +150,13 @@
     "hevc_qsv": "Intel Quick Sync HEVC",
     "hevc_amf": "AMD AMF HEVC",
     "hevc_mf": "Windows 媒体基础 HEVC",
+    "hevc_videotoolbox": "Apple VideoToolbox HEVC",
     "libkvazaar": "Kvazaar HEVC（CPU）",
     "h264_nvenc": "NVIDIA NVENC H.264",
     "h264_qsv": "Intel Quick Sync H.264",
     "h264_amf": "AMD AMF H.264",
     "h264_mf": "Windows 媒体基础 H.264",
+    "h264_videotoolbox": "Apple VideoToolbox H.264",
     "h264_mf_sw": "Windows 媒体基础 H.264（CPU）",
     "libopenh264": "OpenH264（CPU）",
     "aac": "AAC",
@@ -426,6 +430,7 @@
     "output_dir_unwritable": "输出文件夹无法写入",
     "output_path_too_long": "输出路径太长",
     "overwrite_trash_failed": "无法把同名旧文件移到回收站",
+    "overwrite_trash_failed_mac": "无法把同名旧文件移到废纸篓",
     "output_publish_failed": "无法保存输出文件",
     "confirmation_required": "需要先确认",
     "no_encoder_available": "本机没有能处理这个文件的编码器",
@@ -446,8 +451,9 @@
     "file_too_large_for_volume": "目标磁盘是 FAT32 格式，单个文件不能超过 4 GB。请把输出放到 NTFS 或 exFAT 磁盘上。",
     "output_is_input": "输出文件会和某个源文件同名同位置。请换一个输出位置后重试。",
     "output_dir_unwritable": "目标文件夹不存在或没有写入权限。请换一个输出位置后重试。",
-    "output_path_too_long": "输出文件的完整路径超过了 Windows 的长度限制。请换一个层级更浅的输出文件夹。",
+    "output_path_too_long": "输出文件的完整路径太长。请换一个层级更浅的输出文件夹。",
     "overwrite_trash_failed": "同名旧文件没能移到回收站，所以没有覆盖它。可以改用「自动编号」后重试。",
+    "overwrite_trash_failed_mac": "同名旧文件没能移到废纸篓，所以没有覆盖它。可以改用「自动编号」后重试。",
     "output_publish_failed": "转换已完成，但无法把结果保存为最终文件名，未完成的文件已删除。请检查目标文件夹后重试。",
     "confirmation_required": "这个文件需要先确认（例如有损音频转为无损格式）。请重新点「开始」，在确认框中确认。",
     "no_encoder_available": "本机没有能处理这个画面的编码器。请换一种输出编码后重新开始。",
@@ -464,7 +470,9 @@
     "resolved": "已改为 MKV，内容会完整保留",
     "lossless": "有损音频转为无损格式：体积会变大，音质不会变好",
     "replace": "会把同名旧文件移到回收站：{{names}}",
+    "replace_mac": "会把同名旧文件移到废纸篓：{{names}}",
     "replace_one": "会把同名旧文件移到回收站：{{names}}",
+    "replace_mac_one": "会把同名旧文件移到废纸篓：{{names}}",
     "skip": "跳过",
     "include": "恢复",
     "skipped": "本次跳过，不会开始",

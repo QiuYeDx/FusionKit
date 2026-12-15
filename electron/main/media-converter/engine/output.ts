@@ -293,7 +293,8 @@ class OutputClaims {
   constructor(readonly platform: NodeJS.Platform | string) {}
 
   #key(target: string) {
-    return this.platform === 'win32' ? path.win32.resolve(target).toLowerCase() : path.resolve(target);
+    // A Mac's volumes usually ignore case and Unicode composition too; taking two such names for one only numbers the second.
+    return this.platform === 'win32' ? path.win32.resolve(target).toLowerCase() : this.platform === 'darwin' ? path.resolve(target).normalize('NFC').toLowerCase() : path.resolve(target);
   }
 
   /** False when another owner holds the name. */

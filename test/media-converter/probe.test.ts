@@ -27,10 +27,10 @@ function info(name: string): MediaInfo {
 const primary = (value: MediaInfo) => value.video.find(stream => stream.index === value.primaryVideoIndex)!;
 
 describe('the runtime without a staged bundle', () => {
-  it('refuses every platform but Windows without touching the runtime', async () => {
+  it('refuses every platform but Windows and macOS without touching the runtime', async () => {
     let verified = 0;
     const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(os.tmpdir(), 'unused'),
-      platform: 'darwin', verifyRuntime: async () => { verified++; throw new Error('must not verify'); } });
+      platform: 'linux', verifyRuntime: async () => { verified++; throw new Error('must not verify'); }, verifyTools: async () => { verified++; throw new Error('must not verify'); } });
     await expect(runtime.acquire()).rejects.toMatchObject({ code: 'platform_unsupported' });
     expect(runtime.status()).toEqual({ state: 'unavailable', code: 'platform_unsupported' });
     expect(await new MediaProber({ runtime }).probe(path.join(FIXTURES, 'portrait.json'))).toEqual({ ok: false, code: 'platform_unsupported' });

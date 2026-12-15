@@ -57,7 +57,17 @@
     "icon": "build/FusionKit.icns",
     "signIgnore": [
       "Contents/Resources/local-subtitle/",
-      "Contents/Resources/subtitle-studio/transcription/"
+      "Contents/Resources/subtitle-studio/transcription/",
+      "Contents/Resources/media-tools/"
+    ],
+    "extraResources": [
+      {
+        "from": "build/media-tools-resources/media-tools",
+        "to": "media-tools",
+        "filter": [
+          "**/*"
+        ]
+      }
     ]
   },
   "win": {

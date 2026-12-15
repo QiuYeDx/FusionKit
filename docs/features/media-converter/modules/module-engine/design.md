@@ -541,6 +541,20 @@ encode 模块给出基础名与扩展名。目录取源文件旁，或用户指�
 - **预览计划的替代编码。** `preview-plan` 的结果增加一种：`{status: 'error', reason: 'no_encoder_available', alternatives}`，`alternatives` 是这张画面能用的其他编码（可能为空，去重）。其他规划错误与「不适用」仍以错误码返回。`start` 拒绝这类条目时只给原因码。
 - **裸视频流。** 裸 H.264/HEVC 不再只换封装，一律重新编码，原因与实测见 encode §7b。
 
+### 12. macOS 媒体引擎（I4，2026-12-14）
+
+本节与 §1、§4 冲突时以本节为准。
+
+- **支持范围**：`mediaConverterSupported(platform, arch)`：Windows 与 Apple 芯片的 Mac；其他平台仍统一返回 `platform_unsupported`。
+- **构建**：`scripts/media-tools/build-macos-arm64.mjs` 从固定版本与 SHA-256 的源码构建 ffmpeg/ffprobe 8.1.2（LGPL-2.1，静态链接，无网络），含 VideoToolbox、SVT-AV1、dav1d、Opus、LAME、zimg、soxr。libvpx 与 libvmaf 留到 I2。产物与许可证在 `build/media-tools-resources/media-tools`。
+- **校验**：`engine/media-tools.ts` 按清单核对大小与 SHA-256，不改动转写运行时。打包钩子用 `verify-staged.mjs` 校验；签名时排除该目录，否则字节会变。
+- **编码器**：`hevc_videotoolbox`（Main10，Q 64/60/56）与 `h264_videotoolbox`（High，Q 74/68/64，最长边 4096）。在 M4 上用 5 段 1080p 素材按 XPSNR 对齐 SVT-AV1：画质档相当，另两档略低以换体积。
+- **B 帧时间戳**：ffmpeg 8.1.2 给出的 DTS 偏晚，封装时会改动 PTS。用两级 `setts` 让每个包取前一个包的 DTS；必须写 `pts=PTS`，否则 PTS 会被写成 DTS。
+- **取消与残留**：非 Windows 用 SIGKILL。启动时先结束父进程已不在的本应用 ffmpeg，再清理临时文件。
+- **低占用**：`taskpolicy -b`。
+- **界面**：Mac 没有 AV1 硬件编码，隐藏“使用显卡加速”；“回收站”显示为“废纸篓”。
+- **未验证**：M1–M3、较旧的 macOS、长视频、含转写组件的完整安装包。
+
 ## 代码落点
 
 | 路径 | 作用 |

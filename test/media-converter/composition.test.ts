@@ -38,7 +38,7 @@ import { keepAllTestRuns, pruneStaleRuns, removeTestRun } from '../support/stale
  * Electron: the preload exposes `window.mediaConverter` and the legacy bridge refuses its channels;
  * the main process registers it before the first window, guarded, and joins its shutdown to the
  * shared application shutdown; `registerMediaConverter` registers every channel, and with the
- * platform stubbed as darwin every channel answers `platform_unsupported`, `supported` is false, and
+ * platform stubbed as linux every channel answers `platform_unsupported`, `supported` is false, and
  * neither the runtime nor anything on disk is touched.
  */
 
@@ -181,17 +181,18 @@ describe('media converter composition', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledOnce();
   });
 
-  it('exposes one method per request channel, supported on Windows only', () => {
+  it('exposes one method per request channel, supported on Windows and on Macs with Apple silicon', () => {
     const ipc = { invoke: vi.fn(async () => ({ ok: true, value: {} })), on: vi.fn(), removeListener: vi.fn() };
     const files = { getPathForFile: vi.fn(() => '') };
     const api = createMediaConverterApi(ipc, files, 'win32');
     expect(Object.isFrozen(api)).toBe(true);
     const methods = Object.keys(C).filter(key => key !== 'changed');
-    expect(Object.keys(api).sort()).toEqual([...methods, 'onChanged', 'supported'].sort());
+    expect(Object.keys(api).sort()).toEqual([...methods, 'onChanged', 'platform', 'supported'].sort());
     expect(api.supported).toBe(true);
 
     // `supported` reads the platform the preload runs on.
-    expect(onPlatform('darwin', () => createMediaConverterApi(ipc, files).supported)).toBe(false);
+    expect(createMediaConverterApi(ipc, files, 'darwin', 'arm64')).toMatchObject({ supported: true, platform: 'darwin' });
+    expect(createMediaConverterApi(ipc, files, 'darwin', 'x64').supported).toBe(false);
     expect(onPlatform('linux', () => createMediaConverterApi(ipc, files).supported)).toBe(false);
     expect(onPlatform('win32', () => createMediaConverterApi(ipc, files).supported)).toBe(true);
   });
@@ -351,9 +352,9 @@ describe('media converter composition', () => {
     }
   });
 
-  it('answers platform_unsupported on every channel on darwin and touches nothing', async () => {
-    const dir = await userData('darwin');
-    const { handlers, registration, call, trusted } = setup('darwin', dir);
+  it('answers platform_unsupported on every channel of another platform and touches nothing', async () => {
+    const dir = await userData('linux');
+    const { handlers, registration, call, trusted } = setup('linux', dir);
     expect([...handlers.keys()].sort()).toEqual([...REQUEST_CHANNELS].sort());
     await registration.ready;
     const unsupported = { ok: false, error: { code: 'platform_unsupported' } };
@@ -376,7 +377,7 @@ describe('media converter composition', () => {
 
     // The preload of that platform says so before any request.
     const ipc = { invoke: vi.fn(async (channel: string, payload: unknown) => call(channel, payload)), on: vi.fn(), removeListener: vi.fn() };
-    const api = onPlatform('darwin', () => createMediaConverterApi(ipc, { getPathForFile: () => 'C:\\Media\\clip.mp4' }));
+    const api = onPlatform('linux', () => createMediaConverterApi(ipc, { getPathForFile: () => 'C:\\Media\\clip.mp4' }));
     expect(api.supported).toBe(false);
     expect(await api.getSnapshot()).toEqual(unsupported);
     expect(await api.addDroppedFiles([{}] as unknown as File[])).toEqual(unsupported);

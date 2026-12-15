@@ -133,10 +133,10 @@ export function missingSoftware(software: SoftwareCapabilities): string[] {
 // ── Candidates ─────────────────────────────────────────────────────────────────────────────────
 
 const familyOf = (encoder: VideoEncoderId): HardwareEncoderFamily | null => {
-  const match = /_(nvenc|qsv|amf|mf)$/.exec(encoder);
+  const match = /_(nvenc|qsv|amf|mf|videotoolbox)$/.exec(encoder);
   return match ? match[1] as HardwareEncoderFamily : null;
 };
-/** A graphics card or media engine encodes: any NVENC, QSV, AMF or MF configuration but h264_mf's software mode. */
+/** A graphics card or media engine encodes: any NVENC, QSV, AMF, VideoToolbox or MF configuration but h264_mf's software mode. */
 export const isHardwareConfiguration = (encoder: VideoEncoderId, variant: VariantKey) => familyOf(encoder) !== null && variant !== '8bit_sw';
 
 export interface CapabilityCandidate {
@@ -157,6 +157,8 @@ export interface CapabilityCandidate {
 const HARDWARE_ORDER = [
   'h264_nvenc', 'hevc_nvenc', 'av1_nvenc', 'h264_qsv', 'hevc_qsv', 'av1_qsv', 'h264_amf', 'hevc_amf', 'av1_amf',
 ] as const satisfies readonly VideoEncoderId[];
+/** macOS has one family, the Mac's own media engine. */
+const MAC_HARDWARE = ['h264_videotoolbox', 'hevc_videotoolbox'] as const satisfies readonly VideoEncoderId[];
 
 const candidate = (encoder: VideoEncoderId, variant: VariantKey): CapabilityCandidate =>
   Object.freeze({ encoder, variant, hardware: isHardwareConfiguration(encoder, variant), args: Object.freeze(probeArgs(encoder, variant)), guard: false });
@@ -179,9 +181,14 @@ function mfTenBitGuard(): CapabilityCandidate {
  * choose, then h264_mf and hevc_mf in hardware mode, the hevc_mf 10-bit check, and h264_mf in
  * software mode. The list is fixed: whatever else `-encoders` shows (`*_d3d12va`, `*_vulkan`,
  * `*_vaapi`, `av1_mf`) is never a candidate (AC-ENGINE-03-4), and the CPU encoders are not tested.
+ * On macOS the list is VideoToolbox's configurations.
  */
-export function capabilityCandidates(): CapabilityCandidate[] {
+export function capabilityCandidates(platform: NodeJS.Platform | string = 'win32'): CapabilityCandidate[] {
   const list: CapabilityCandidate[] = [];
+  if (platform === 'darwin') {
+    for (const encoder of MAC_HARDWARE) for (const variant of encoderVariants(encoder)) list.push(candidate(encoder, variant));
+    return list;
+  }
   for (const encoder of HARDWARE_ORDER) for (const variant of encoderVariants(encoder)) list.push(candidate(encoder, variant));
   for (const encoder of ['h264_mf', 'hevc_mf'] as const) {
     for (const variant of encoderVariants(encoder)) if (variant !== '8bit_sw') list.push(candidate(encoder, variant));
@@ -431,8 +438,8 @@ export function resolveEncoders(caps: PlannerCapabilities): ResolvedEncoders {
 }
 
 /** The table the test switches give: nothing works but the CPU, or exactly NVENC. */
-function overrideResults(kind: 'cpu_only' | 'nvenc'): CapabilityProbeResult[] {
-  return capabilityCandidates().map(entry => ({
+function overrideResults(kind: 'cpu_only' | 'nvenc', platform: NodeJS.Platform | string): CapabilityProbeResult[] {
+  return capabilityCandidates(platform).map(entry => ({
     encoder: entry.encoder, variant: entry.variant, hardware: entry.hardware, guard: entry.guard,
     outcome: kind === 'nvenc' && familyOf(entry.encoder) === 'nvenc' ? 'available' : 'no_device',
     source: 'override', durationMs: null, detail: null, minimumDriver: null,
@@ -481,6 +488,8 @@ export interface MediaCapabilitiesOptions {
   runtime: CapabilityRuntime;
   /** `userData/media-converter`: holds `capabilities.json`. */
   root: string;
+  /** Which encoders are tested; default `win32`. */
+  platform?: NodeJS.Platform | string;
   /** Electron's `app.getGPUInfo('basic')` by default; tests answer for it. */
   gpuInfo?: () => Promise<unknown>;
   /**
@@ -510,6 +519,7 @@ const completed = (result: MediaRunResult) => result.status === 'closed' && resu
 export class MediaCapabilities implements QueueCapabilities {
   readonly #runtime: CapabilityRuntime;
   readonly #file: string;
+  readonly #platform: NodeJS.Platform | string;
   readonly #gpuInfo: () => Promise<unknown>;
   readonly #hardwareBusy: () => boolean;
   readonly #override: MediaCapsOverride | null;
@@ -530,6 +540,7 @@ export class MediaCapabilities implements QueueCapabilities {
   constructor(options: MediaCapabilitiesOptions) {
     if (!path.isAbsolute(options.root)) throw new TypeError('The media converter folder must be a full path.');
     this.#runtime = options.runtime;
+    this.#platform = options.platform ?? 'win32';
     this.#file = path.join(options.root, CAPABILITY_POLICY.fileName);
     this.#gpuInfo = options.gpuInfo ?? electronGpuInfo;
     this.#hardwareBusy = options.isHardwareEncodeRunning;
@@ -655,7 +666,7 @@ export class MediaCapabilities implements QueueCapabilities {
     const startedAt = this.#clock.now();
     await this.#runtime.acquire();
     if (override.kind === 'detecting') await this.#clock.delay(override.milliseconds, this.#stop.signal);
-    const results = overrideResults(override.kind === 'nvenc' ? 'nvenc' : 'cpu_only');
+    const results = overrideResults(override.kind === 'nvenc' ? 'nvenc' : 'cpu_only', this.#platform);
     this.#report = { forced: false, startedAt, testMs: 0, key: null, results, persisted: false };
     return { ok: true, measured: { results, softwareEncoders: null } };
   }
@@ -748,7 +759,7 @@ export class MediaCapabilities implements QueueCapabilities {
    */
   async #persist(key: CapabilityCacheKey, results: readonly CapabilityProbeResult[], kept: Record<string, CacheEntry>): Promise<boolean> {
     const now = this.#clock.now();
-    const digests = new Map(capabilityCandidates().map(entry => [candidateKey(entry.encoder, entry.variant), argumentsDigest(entry.args)]));
+    const digests = new Map(capabilityCandidates(this.#platform).map(entry => [candidateKey(entry.encoder, entry.variant), argumentsDigest(entry.args)]));
     const entries: Record<string, CacheEntry> = {};
     for (const result of results) {
       const id = candidateKey(result.encoder, result.variant);
@@ -775,7 +786,7 @@ export class MediaCapabilities implements QueueCapabilities {
     const deadline = this.#clock.monotonic() + CAPABILITY_POLICY.budgetMs;
     const redact = createLogRedactor({ work: [work, tools.workingDirectory] });
     const results: CapabilityProbeResult[] = [];
-    for (const entry of capabilityCandidates()) {
+    for (const entry of capabilityCandidates(this.#platform)) {
       const base = { encoder: entry.encoder, variant: entry.variant, hardware: entry.hardware, guard: entry.guard, durationMs: null, minimumDriver: null };
       if (!listed.has(entry.encoder)) {
         results.push({ ...base, outcome: 'runtime_missing', source: 'not_listed', detail: `${entry.encoder} is not in -encoders` });

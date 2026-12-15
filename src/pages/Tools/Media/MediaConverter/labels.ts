@@ -86,11 +86,13 @@ export const ENCODER_LABELS = {
   hevc_qsv: "encoders.hevc_qsv",
   hevc_amf: "encoders.hevc_amf",
   hevc_mf: "encoders.hevc_mf",
+  hevc_videotoolbox: "encoders.hevc_videotoolbox",
   libkvazaar: "encoders.libkvazaar",
   h264_nvenc: "encoders.h264_nvenc",
   h264_qsv: "encoders.h264_qsv",
   h264_amf: "encoders.h264_amf",
   h264_mf: "encoders.h264_mf",
+  h264_videotoolbox: "encoders.h264_videotoolbox",
   h264_mf_sw: "encoders.h264_mf_sw",
   libopenh264: "encoders.libopenh264",
   aac: "encoders.aac",
@@ -112,12 +114,16 @@ export function encoderLabel(encoder: EncoderId, variant: VariantKey | null = nu
   return encoder === "h264_mf" && variant === "8bit_sw" ? ENCODER_LABELS.h264_mf_sw : ENCODER_LABELS[encoder];
 }
 
+/** A Mac: it says Trash instead of Recycle Bin, and no Mac encodes AV1 in hardware. */
+export const isMacConverter = (): boolean => typeof window !== "undefined" && window.mediaConverter?.platform === "darwin";
+
 /** Hardware encoder families as the engine badge names them ("NVIDIA NVENC"). */
 export const HARDWARE_FAMILY_LABELS = {
   nvenc: "engine.family.nvenc",
   qsv: "engine.family.qsv",
   amf: "engine.family.amf",
   mf: "engine.family.mf",
+  videotoolbox: "engine.family.videotoolbox",
 } as const satisfies Record<HardwareEncoderFamily, string>;
 
 /** The family of a hardware video encoder, by its ffmpeg name. */
@@ -126,6 +132,7 @@ export function hardwareFamilyOf(encoder: string): HardwareEncoderFamily | null 
   if (encoder.endsWith("_qsv")) return "qsv";
   if (encoder.endsWith("_amf")) return "amf";
   if (encoder.endsWith("_mf")) return "mf";
+  if (encoder.endsWith("_videotoolbox")) return "videotoolbox";
   return null;
 }
 

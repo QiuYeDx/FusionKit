@@ -393,8 +393,8 @@ export function defaultConversionSettings(task: ConversionTask, compressCodec: C
 /** Video encoders the planner can choose, the CPU ones included; the interface maps each to a friendly name. */
 export const VIDEO_ENCODERS = [
   'libsvtav1', 'av1_nvenc', 'av1_qsv', 'av1_amf',
-  'hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_mf', 'libkvazaar',
-  'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf', 'libopenh264',
+  'hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_mf', 'hevc_videotoolbox', 'libkvazaar',
+  'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf', 'h264_videotoolbox', 'libopenh264',
 ] as const;
 /** Audio encoders, the PCM ones of WAV output and lossless extraction included. */
 export const AUDIO_ENCODERS = ['aac', 'libopus', 'libmp3lame', 'flac', 'alac', 'pcm_s16le', 'pcm_s24le', 'pcm_s32le', 'pcm_f32le'] as const;
@@ -539,7 +539,7 @@ export const capabilityDefaultsSchema = z.strictObject({ compressCodec: compress
 export type CapabilityDefaults = z.infer<typeof capabilityDefaultsSchema>;
 
 /** Families of hardware encoders; a driver update is suggested per family. */
-export const HARDWARE_ENCODER_FAMILIES = ['nvenc', 'qsv', 'amf', 'mf'] as const;
+export const HARDWARE_ENCODER_FAMILIES = ['nvenc', 'qsv', 'amf', 'mf', 'videotoolbox'] as const;
 export type HardwareEncoderFamily = (typeof HARDWARE_ENCODER_FAMILIES)[number];
 
 /**
@@ -919,10 +919,15 @@ type MediaConverterInvokers = {
     (request: MediaConverterRequest<K>) => Promise<MediaConverterResult<MediaConverterValues[K]>>;
 };
 
+/** Windows, and Macs with Apple silicon, for which the application brings a media engine of its own (R-ENGINE-09). */
+export const mediaConverterSupported = (platform: string, arch: string): boolean => platform === 'win32' || (platform === 'darwin' && arch === 'arm64');
+
 /** `window.mediaConverter`: one method per request channel, the platform flag and the change event subscription. */
 export interface MediaConverterApi extends MediaConverterInvokers {
-  /** Windows only until I4; elsewhere every request answers `platform_unsupported` (AC-ENGINE-01-3). */
+  /** {@link mediaConverterSupported}; elsewhere every request answers `platform_unsupported` (AC-ENGINE-01-3). */
   readonly supported: boolean;
+  /** For the words that differ by system (Recycle Bin, Trash) and controls that make no sense on one. */
+  readonly platform: string;
   getSnapshot(): Promise<MediaConverterResult<MediaConverterSnapshot>>;
   /**
    * The files of a drop. The preload reads their paths before anything awaits (the drop owns them)

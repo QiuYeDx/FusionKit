@@ -3,7 +3,7 @@
   "description": "Compress videos, convert formats and extract audio, all on this computer. Files are never uploaded.",
   "unsupported": {
     "title": "Not available on this platform",
-    "body": "The media converter currently runs on Windows only."
+    "body": "The media converter needs Windows or a Mac with Apple silicon."
   },
   "upload": {
     "title": "Add audio and video files",
@@ -98,6 +98,7 @@
       "overwrite": "Overwrite"
     },
     "overwrite_warning": "The old file of that name goes to the Recycle Bin; a source file is never overwritten",
+    "overwrite_warning_mac": "The old file of that name goes to the Trash; a source file is never overwritten",
     "low_usage_label": "Low-usage mode",
     "low_usage_hint": "Encodes more slowly but keeps games and other apps running smoothly",
     "low_usage_on": "Low usage"
@@ -107,13 +108,14 @@
     "detecting_detail": "Short test encodes check the graphics card and CPU encoders of this computer. You can add files now; conversions start once this is done.",
     "cpu_only": "CPU only",
     "cpu_only_detail": "No graphics encoder works on this computer, so the CPU does all encoding.",
-    "hardware_title": "Graphics encoders available",
+    "hardware_title": "Hardware encoders available",
     "list_separator": ", ",
     "family": {
       "nvenc": "NVIDIA NVENC",
       "qsv": "Intel Quick Sync",
       "amf": "AMD AMF",
-      "mf": "Windows Media Foundation"
+      "mf": "Windows Media Foundation",
+      "videotoolbox": "Apple VideoToolbox"
     },
     "degraded": "Paused after an error in this session: {{encoders}}. Detecting again brings them back.",
     "driver_update_version": "The {{family}} graphics driver is too old: version {{version}} or newer is needed. Update the graphics driver, then click \"Detect again\".",
@@ -130,14 +132,14 @@
       "unknown": "Detection failed"
     },
     "advice": {
-      "platform_unsupported": "The media converter works on Windows only for now.",
+      "platform_unsupported": "The media converter needs Windows or a Mac with Apple silicon.",
       "reinstall": "The bundled FFmpeg is missing or was changed. Reinstall FusionKit and try again.",
       "spawn_failed": "FFmpeg cannot start; security software may be blocking it. Check it, then click \"Detect again\".",
       "retry": "Click \"Detect again\" in a moment.",
       "driver": "Update the graphics driver, then click \"Detect again\"."
     },
     "redetect": "Detect again",
-    "redetect_busy": "A graphics card encode is running; detect again when it ends"
+    "redetect_busy": "A hardware encode is running; detect again when it ends"
   },
   "encoders": {
     "libsvtav1": "SVT-AV1 (CPU)",
@@ -148,11 +150,13 @@
     "hevc_qsv": "Intel Quick Sync HEVC",
     "hevc_amf": "AMD AMF HEVC",
     "hevc_mf": "Windows Media Foundation HEVC",
+    "hevc_videotoolbox": "Apple VideoToolbox HEVC",
     "libkvazaar": "Kvazaar HEVC (CPU)",
     "h264_nvenc": "NVIDIA NVENC H.264",
     "h264_qsv": "Intel Quick Sync H.264",
     "h264_amf": "AMD AMF H.264",
     "h264_mf": "Windows Media Foundation H.264",
+    "h264_videotoolbox": "Apple VideoToolbox H.264",
     "h264_mf_sw": "Windows Media Foundation H.264 (CPU)",
     "libopenh264": "OpenH264 (CPU)",
     "aac": "AAC",
@@ -426,6 +430,7 @@
     "output_dir_unwritable": "The output folder cannot be written to",
     "output_path_too_long": "The output path is too long",
     "overwrite_trash_failed": "The old file could not be moved to the Recycle Bin",
+    "overwrite_trash_failed_mac": "The old file could not be moved to the Trash",
     "output_publish_failed": "The output could not be saved",
     "confirmation_required": "Needs confirming first",
     "no_encoder_available": "No encoder on this computer can handle this file",
@@ -446,8 +451,9 @@
     "file_too_large_for_volume": "The target disk uses FAT32, which cannot hold files over 4 GB. Save the output to an NTFS or exFAT disk.",
     "output_is_input": "The output would have the same name and place as a source file. Choose another output folder and try again.",
     "output_dir_unwritable": "The target folder does not exist or cannot be written to. Choose another output folder and try again.",
-    "output_path_too_long": "The output's full path is longer than Windows allows. Choose an output folder closer to the top of the disk.",
+    "output_path_too_long": "The output's full path is too long. Choose an output folder closer to the top of the disk.",
     "overwrite_trash_failed": "The old file of that name could not be moved to the Recycle Bin, so it was not replaced. Switch to “Number it” and try again.",
+    "overwrite_trash_failed_mac": "The old file of that name could not be moved to the Trash, so it was not replaced. Switch to “Number it” and try again.",
     "output_publish_failed": "The conversion finished, but the result could not be saved under its final name; the unfinished file was deleted. Check the target folder and try again.",
     "confirmation_required": "This file needs a confirmation first (for example lossy audio to a lossless format). Start it again and confirm in the dialog.",
     "no_encoder_available": "No encoder on this computer can handle this picture. Choose another output codec and start again.",
@@ -464,7 +470,9 @@
     "resolved": "Changed to MKV; nothing is lost",
     "lossless": "Lossy audio to a lossless format: the file gets larger, the sound does not get better",
     "replace": "Moves the old files of the same name to the Recycle Bin: {{names}}",
+    "replace_mac": "Moves the old files of the same name to the Trash: {{names}}",
     "replace_one": "Moves the old file of the same name to the Recycle Bin: {{names}}",
+    "replace_mac_one": "Moves the old file of the same name to the Trash: {{names}}",
     "skip": "Skip",
     "include": "Include",
     "skipped": "Skipped this time; it will not start",

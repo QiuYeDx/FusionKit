@@ -18,6 +18,8 @@ release
 /build/subtitle-studio-resources/
 /build/subtitle-studio-accelerators/
 /build/vc-redist/
+/build/media-tools-resources/
+/build/media-tools-sources/
 
 # Editor directories and files
 .vscode/.debug.env

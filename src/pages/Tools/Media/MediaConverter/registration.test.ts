@@ -162,7 +162,7 @@ describe("media converter page", () => {
       expect(markup).toContain("压缩视频、转换格式、提取音频，全程在本机完成，文件不会上传。");
       expect(markup).toContain('data-testid="media-converter-unsupported"');
       expect(markup).toContain("暂不支持此平台");
-      expect(markup).toContain("音视频转换目前只能在 Windows 上使用。");
+      expect(markup).toContain("音视频转换需要 Windows，或搭载 Apple 芯片的 Mac。");
       // No settings column and no file picker.
       expect(markup).toMatch(/<aside class="[^"]*\bhidden\b[^"]*"><\/aside>/);
       expect(markup).not.toContain('data-slot="tool-file-picker"');

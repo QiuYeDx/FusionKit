@@ -3,7 +3,7 @@
   "description": "動画の圧縮、形式の変換、音声の抽出をすべてこのパソコン上で行います。ファイルはアップロードされません。",
   "unsupported": {
     "title": "このプラットフォームには未対応です",
-    "body": "音声・動画変換は現在 Windows でのみ利用できます。"
+    "body": "音声・動画変換には Windows、または Apple シリコン搭載の Mac が必要です。"
   },
   "upload": {
     "title": "音声・動画ファイルを追加",
@@ -98,6 +98,7 @@
       "overwrite": "上書き"
     },
     "overwrite_warning": "同じ名前の古いファイルはごみ箱に移されます。元ファイルが上書きされることはありません",
+    "overwrite_warning_mac": "同じ名前の古いファイルはゴミ箱に移されます。元ファイルが上書きされることはありません",
     "low_usage_label": "低負荷モード",
     "low_usage_hint": "エンコードは遅くなりますが、ゲームやほかのアプリへの影響を抑えます",
     "low_usage_on": "低負荷"
@@ -107,13 +108,14 @@
     "detecting_detail": "短いテストエンコードで、このパソコンのグラフィックスと CPU のエンコーダーを確認しています。ファイルは先に追加できます。開始できるのは検出の完了後です。",
     "cpu_only": "CPU のみ",
     "cpu_only_detail": "このパソコンで使えるグラフィックスエンコーダーはありません。すべて CPU でエンコードします。",
-    "hardware_title": "使えるグラフィックスエンコーダー",
+    "hardware_title": "使えるハードウェアエンコーダー",
     "list_separator": "、",
     "family": {
       "nvenc": "NVIDIA NVENC",
       "qsv": "Intel Quick Sync",
       "amf": "AMD AMF",
-      "mf": "Windows Media Foundation"
+      "mf": "Windows Media Foundation",
+      "videotoolbox": "Apple VideoToolbox"
     },
     "degraded": "この起動中にエラーが出たため使用を停止中：{{encoders}}。再検出すると元に戻ります。",
     "driver_update_version": "{{family}} のグラフィックスドライバーが古すぎます。{{version}} 以降が必要です。ドライバーを更新してから「再検出」をクリックしてください。",
@@ -130,14 +132,14 @@
       "unknown": "検出に失敗しました"
     },
     "advice": {
-      "platform_unsupported": "音声・動画変換は現在 Windows でのみ使えます。",
+      "platform_unsupported": "音声・動画変換には Windows、または Apple シリコン搭載の Mac が必要です。",
       "reinstall": "同梱の FFmpeg が見つからないか、変更されています。FusionKit を再インストールしてからお試しください。",
       "spawn_failed": "FFmpeg を起動できません。セキュリティソフトがブロックしている可能性があります。確認してから「再検出」をクリックしてください。",
       "retry": "しばらくしてから「再検出」をクリックしてください。",
       "driver": "グラフィックスドライバーを更新してから「再検出」をクリックしてください。"
     },
     "redetect": "再検出",
-    "redetect_busy": "グラフィックスでのエンコード中です。終わってから再検出してください"
+    "redetect_busy": "ハードウェアでのエンコード中です。終わってから再検出してください"
   },
   "encoders": {
     "libsvtav1": "SVT-AV1（CPU）",
@@ -148,11 +150,13 @@
     "hevc_qsv": "Intel Quick Sync HEVC",
     "hevc_amf": "AMD AMF HEVC",
     "hevc_mf": "Windows Media Foundation HEVC",
+    "hevc_videotoolbox": "Apple VideoToolbox HEVC",
     "libkvazaar": "Kvazaar HEVC（CPU）",
     "h264_nvenc": "NVIDIA NVENC H.264",
     "h264_qsv": "Intel Quick Sync H.264",
     "h264_amf": "AMD AMF H.264",
     "h264_mf": "Windows Media Foundation H.264",
+    "h264_videotoolbox": "Apple VideoToolbox H.264",
     "h264_mf_sw": "Windows Media Foundation H.264（CPU）",
     "libopenh264": "OpenH264（CPU）",
     "aac": "AAC",
@@ -426,6 +430,7 @@
     "output_dir_unwritable": "出力フォルダーに書き込めません",
     "output_path_too_long": "出力パスが長すぎます",
     "overwrite_trash_failed": "同名の古いファイルをごみ箱に移せませんでした",
+    "overwrite_trash_failed_mac": "同名の古いファイルをゴミ箱に移せませんでした",
     "output_publish_failed": "出力を保存できませんでした",
     "confirmation_required": "先に確認が必要です",
     "no_encoder_available": "このファイルを処理できるエンコーダーがこのパソコンにありません",
@@ -446,8 +451,9 @@
     "file_too_large_for_volume": "保存先のディスクは FAT32 形式で、4 GB を超えるファイルを保存できません。NTFS か exFAT のディスクに保存してください。",
     "output_is_input": "出力ファイルが元のファイルと同じ場所・同じ名前になります。別の保存先を選んで再試行してください。",
     "output_dir_unwritable": "保存先フォルダーが存在しないか、書き込み権限がありません。別の保存先を選んで再試行してください。",
-    "output_path_too_long": "出力ファイルのフルパスが Windows の長さの上限を超えています。階層の浅いフォルダーを保存先にしてください。",
+    "output_path_too_long": "出力ファイルのフルパスが長すぎます。階層の浅いフォルダーを保存先にしてください。",
     "overwrite_trash_failed": "同名の古いファイルをごみ箱に移せなかったため、上書きしていません。「番号を付ける」に切り替えて再試行してください。",
+    "overwrite_trash_failed_mac": "同名の古いファイルをゴミ箱に移せなかったため、上書きしていません。「番号を付ける」に切り替えて再試行してください。",
     "output_publish_failed": "変換は終わりましたが、結果を最終的なファイル名で保存できませんでした。未完成のファイルは削除済みです。保存先フォルダーを確認して再試行してください。",
     "confirmation_required": "このファイルは先に確認が必要です（非可逆の音声をロスレス形式に変換する場合など）。もう一度開始して、確認ダイアログで確認してください。",
     "no_encoder_available": "この映像を処理できるエンコーダーがこのパソコンにありません。別の出力コーデックを選んで開始し直してください。",
@@ -464,7 +470,9 @@
     "resolved": "MKV に変更しました。内容はすべて保持されます",
     "lossless": "非可逆の音声をロスレス形式に変換します：サイズは大きくなり、音質は良くなりません",
     "replace": "同名の古いファイルをごみ箱に移します：{{names}}",
+    "replace_mac": "同名の古いファイルをゴミ箱に移します：{{names}}",
     "replace_one": "同名の古いファイルをごみ箱に移します：{{names}}",
+    "replace_mac_one": "同名の古いファイルをゴミ箱に移します：{{names}}",
     "skip": "スキップ",
     "include": "戻す",
     "skipped": "今回はスキップします。開始しません",

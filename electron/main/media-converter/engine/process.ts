@@ -180,6 +180,18 @@ export function setAffinityWithPowerShell(pid: number, mask: bigint, signal?: Ab
   });
 }
 
+/**
+ * macOS has no affinity; the background policy does the same job: the scheduler keeps ffmpeg on the
+ * efficiency cores and slows its disk access. Rejects on any failure.
+ */
+export function setBackgroundWithTaskpolicy(pid: number, signal?: AbortSignal): Promise<void> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return Promise.reject(new TypeError('The process id is invalid.'));
+  return new Promise((resolve, reject) => {
+    execFile('/usr/sbin/taskpolicy', ['-b', '-p', String(pid)], { timeout: ENCODE_PROCESS_POLICY.affinityTimeoutMs, maxBuffer: 64 * 1024, signal },
+      (error, _stdout, stderr) => error ? reject(new Error(`taskpolicy failed: ${String(stderr).trim().slice(0, 300) || error.message}`)) : resolve());
+  });
+}
+
 // ── stderr ─────────────────────────────────────────────────────────────────────────────────────
 
 export type StderrFailure = 'disk_full' | 'output_open_failed';
@@ -306,6 +318,8 @@ export interface EncodeProcessDependencies {
   readonly spawn?: MediaSpawn;
   readonly setPriority?: (pid: number, priority: number) => void;
   readonly setAffinity?: (pid: number, mask: bigint, signal: AbortSignal) => Promise<void>;
+  /** macOS: {@link setBackgroundWithTaskpolicy}. */
+  readonly setBackground?: (pid: number, signal: AbortSignal) => Promise<void>;
   readonly logicalProcessors?: () => number;
   readonly platform?: NodeJS.Platform | string;
   readonly thresholds?: Partial<StallThresholds>;
@@ -317,7 +331,7 @@ export interface EncodeProcessDependencies {
 export interface EncodeTuning {
   readonly priority: 'below_normal' | 'idle';
   readonly priorityApplied: boolean;
-  /** Low-usage mode only; `abandoned` when ffmpeg ended before PowerShell did. */
+  /** Low-usage mode only: the affinity on Windows, the background policy on macOS; `abandoned` when ffmpeg ended before it was set. */
   readonly affinity: 'not_requested' | 'applied' | 'failed' | 'abandoned';
   readonly affinityMask: bigint | null;
 }
@@ -449,6 +463,7 @@ export async function runEncodeProcess(request: EncodeProcessRequest, dependenci
     let stall: StallAssessment | null = null;
     let cancelled = false;
     let spawned = false;
+    let limiting = false;
     let settled = false;
     let killed = false;
     let spawnError: string | null = null;
@@ -469,8 +484,9 @@ export async function runEncodeProcess(request: EncodeProcessRequest, dependenci
     const kill = () => {
       if (killed || settled) return;
       killed = true;
-      // On Windows this is TerminateProcess; files are touched only after `close`.
-      try { child.kill(); } catch (error) { stdioError ??= errorCode(error, 'KILL_FAILED'); }
+      // On Windows this is TerminateProcess; files are touched only after `close`. Elsewhere SIGTERM would let
+      // ffmpeg finish the file first (`+faststart` rewrites all of it), and the partial is deleted anyway.
+      try { if (platform === 'win32') child.kill(); else child.kill('SIGKILL'); } catch (error) { stdioError ??= errorCode(error, 'KILL_FAILED'); }
       armCloseDeadline();
     };
     const onAbort = () => { cancelled = true; kill(); };
@@ -513,7 +529,14 @@ export async function runEncodeProcess(request: EncodeProcessRequest, dependenci
         (dependencies.setPriority ?? os.setPriority)(pid, request.lowUsage ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL);
         tuning.priorityApplied = true;
       } catch (error) { log('Could not lower the ffmpeg priority', error); }
+      if (request.lowUsage && platform === 'darwin') {
+        limiting = true;
+        void Promise.resolve().then(() => (dependencies.setBackground ?? setBackgroundWithTaskpolicy)(pid, affinityStop.signal)).then(
+          () => { if (!affinityStop.signal.aborted) tuning.affinity = 'applied'; },
+          error => { if (!affinityStop.signal.aborted) { tuning.affinity = 'failed'; log('Could not move ffmpeg to the background', error); } });
+      }
       if (request.lowUsage && platform === 'win32') {
+        limiting = true;
         const setAffinity = dependencies.setAffinity ?? ((id: number, value: bigint, signal: AbortSignal) => setAffinityWithPowerShell(id, value, signal));
         // Inside a promise, so even a setter that throws at once only fails the affinity, never the run.
         void Promise.resolve().then(() => {
@@ -557,7 +580,7 @@ export async function runEncodeProcess(request: EncodeProcessRequest, dependenci
       settled = true;
       stopWatchdog?.();
       if (closeTimer) clearTimeout(closeTimer);
-      if (tuning.affinityMask !== null && tuning.affinity === 'not_requested') tuning.affinity = 'abandoned';
+      if (limiting && tuning.affinity === 'not_requested') tuning.affinity = 'abandoned';
       affinityStop.abort();
       request.signal?.removeEventListener('abort', onAbort);
       child.removeListener('spawn', onSpawn);

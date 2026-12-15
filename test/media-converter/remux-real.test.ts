@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { verifyLocalSubtitleRuntimeBundle, type LocalSubtitleResourceEnvironment } from '../../electron/main/subtitle-studio/transcription/native/resource-path';
+import { type LocalSubtitleResourceEnvironment } from '../../electron/main/subtitle-studio/transcription/native/resource-path';
+import { BASIC_ENCODERS, FIXTURE_H264, realFfmpegAvailable } from './helpers/real-runtime';
 import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime';
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
 import { buildPlan } from '../../electron/main/media-converter/plan/stream-plan';
@@ -23,9 +24,9 @@ import { keepAllTestRuns, pruneStaleRuns, removeTestRun } from '../support/stale
 
 const environment: LocalSubtitleResourceEnvironment = { mode: 'development', appRoot: process.cwd() };
 const ARTIFACTS = path.join(process.cwd(), 'test-results', 'media-converter');
-const available = process.platform === 'win32' && await verifyLocalSubtitleRuntimeBundle({ environment, scope: 'media' }).then(() => true, () => false);
+const available = await realFfmpegAvailable(environment);
 const LIMITS = { timeoutMs: 30_000, stdoutMaxBytes: 4 * 1024 * 1024, stderrMaxBytes: 1024 * 1024 };
-const CAPS: PlannerCapabilities = { encoders: {}, degraded: [], nvencMin: { width: 144, height: 120 } };
+const CAPS: PlannerCapabilities = { encoders: BASIC_ENCODERS, degraded: [], nvencMin: { width: 144, height: 120 } };
 /** What the engine's process wrapper puts in front (without the progress pipe, which nothing reads here). */
 const PREFIX = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'level+warning'];
 /** Warnings that mean ffmpeg silently did something other than asked (module-encode tasks, common conventions). */
@@ -104,7 +105,7 @@ beforeAll(async () => {
     '-f', 'lavfi', '-i', 'testsrc=s=320x180:d=2:r=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2:sample_rate=48000',
     '-f', 'lavfi', '-i', 'sine=frequency=660:duration=2:sample_rate=48000', '-i', path.join(root, 'signs.srt'), '-f', 'ffmetadata', '-i', path.join(root, 'metadata.txt'),
     '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-map_metadata', '4', '-map_chapters', '4',
-    '-c:v', 'libopenh264', '-c:a', 'aac', '-c:s', 'srt',
+    '-c:v', FIXTURE_H264, '-c:a', 'aac', '-c:s', 'srt',
     '-metadata:s:a:0', 'title=Main audio', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'title=Commentary', '-metadata:s:a:1', 'language=jpn',
     '-metadata:s:s:0', 'title=Signs', '-metadata:s:s:0', 'language=eng',
     '-disposition:a:0', 'default', '-disposition:a:1', 'comment', '-disposition:s:0', 'forced',

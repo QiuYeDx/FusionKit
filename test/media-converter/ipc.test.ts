@@ -314,7 +314,7 @@ describe('media converter IPC: who and what is served', () => {
     expect(await api.addDroppedFiles('C:\\Windows\\win.ini' as unknown as File[])).toEqual(INVALID);
     expect(invoke).not.toHaveBeenCalled();
     // Every other method passes its request on unchanged, to its own fixed channel, where the schema decides.
-    const methods = Object.keys(api).filter(key => key !== 'supported' && key !== 'onChanged' && key !== 'addDroppedFiles');
+    const methods = Object.keys(api).filter(key => key !== 'supported' && key !== 'platform' && key !== 'onChanged' && key !== 'addDroppedFiles');
     for (const method of methods) await (api as unknown as Record<string, (request?: unknown) => Promise<unknown>>)[method]({ probe: method });
     expect(invoke.mock.calls.map(([channel]) => channel).sort()).toEqual(REQUEST_CHANNELS.filter(channel => channel !== C.addDroppedFiles).sort());
     for (const [channel, payload] of invoke.mock.calls as unknown as [string, unknown][]) {

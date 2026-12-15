@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { RESOURCE_CONTRIBUTIONS } from './subtitle-studio-contract.mjs';
+import { MAC_RESOURCES, RESOURCE_CONTRIBUTIONS } from './subtitle-studio-contract.mjs';
 import { collectPackagedResourceIntegrity, createIntegritySnapshot, createSigningOptions, signPackagedApplication } from './sign-subtitle-studio.mjs';
 
 const appPath = path.join(path.parse(process.cwd()).root, 'test-app', 'FusionKit.app');
@@ -31,13 +31,13 @@ function dependencies(overrides = {}) {
     }, ...overrides };
 }
 
-test('protects both exact resource subtrees while retaining outer-app signing', () => {
+test('protects both exact resource subtrees and the media tools while retaining outer-app signing', () => {
   const options = createSigningOptions(appPath, '-', '1.0.5');
   assert.equal(options.strictVerify, false);
   assert.equal(options.identityValidation, false);
   assert.deepEqual(options.optionsForFile(appPath), { hardenedRuntime: false });
   assert.deepEqual(options.optionsForFile(path.join(appPath, 'Contents', 'Frameworks', 'Electron Framework.framework')), { hardenedRuntime: false });
-  for (const item of Object.values(RESOURCE_CONTRIBUTIONS)) {
+  for (const item of [...Object.values(RESOURCE_CONTRIBUTIONS), ...MAC_RESOURCES]) {
     const root = path.join(appPath, 'Contents', 'Resources', item.to);
     assert.equal(options.ignore(root), true);
     assert.equal(options.ignore(path.join(root, 'native', 'addon.node')), true);

@@ -120,8 +120,8 @@ export const TOOL_META: Record<ToolKey, ToolMeta> = {
 export const toneCss = (meta: Pick<ToolMeta, "toneVar">) => `var(${meta.toneVar})`;
 
 /**
- * Whether the media converter runs here: the preload's `supported`, true only on Windows until its
- * macOS engine ships (I4). Elsewhere the catalog leaves the tool out, and its route, still
+ * Whether the media converter runs here: the preload's `supported`, true on Windows and on Macs
+ * with Apple silicon. Elsewhere the catalog leaves the tool out, and its route, still
  * registered, explains why instead of redirecting (AC-WORKBENCH-01-2).
  */
 export const isMediaConverterSupported = (): boolean =>

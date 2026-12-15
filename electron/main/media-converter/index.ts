@@ -3,10 +3,12 @@ import {
   type BrowserWindow, type Dialog, type IpcMainInvokeEvent, type Shell,
 } from 'electron';
 import path from 'node:path';
+import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { MediaCapabilities } from './engine/capabilities';
 import { MediaConversionExecutor } from './engine/executor';
+import { endOrphanedTools } from './engine/media-tools';
 import { InputRegistry, type DropResolveOptions } from './engine/inputs';
 import { MediaOutputs } from './engine/output';
 import { MediaProber } from './engine/probe';
@@ -25,8 +27,8 @@ import { resolveMediaTestHooks, type MediaTestHooks } from './test-hooks';
  * over `<userData>/media-converter`, with the `media-converter:` IPC. Registration reads nothing
  * heavy: it empties the work folder and settles the partials left by an earlier run, then restores
  * the queue; requests wait for both. The runtime is verified and the encoders detected only when
- * the tool page first asks for a snapshot or the first file is added. Outside Windows (I1–I3) every
- * channel answers `platform_unsupported` and nothing else is built (AC-ENGINE-01-3).
+ * the tool page first asks for a snapshot or the first file is added. Outside Windows and Macs
+ * with Apple silicon every channel answers `platform_unsupported` and nothing else is built (AC-ENGINE-01-3).
  *
  * `shutdown` joins the shared application shutdown (AC-ENGINE-05-4): requests answer `busy`, the
  * queue stops scheduling, cancels its runs and waits for ffmpeg to close and the partials to be
@@ -45,6 +47,8 @@ export interface RegisterMediaConverterOptions {
   /** `app.getPath('userData')`; the converter keeps its state in `<userData>/media-converter`. */
   userDataPath: string;
   platform: NodeJS.Platform | string;
+  /** Default `process.arch`. */
+  arch?: string;
   ipc?: MediaConverterIpc;
   dialog?: Pick<Dialog, 'showOpenDialog'>;
   shell?: Pick<Shell, 'showItemInFolder' | 'trashItem'>;
@@ -67,7 +71,7 @@ export interface MediaConverterRegistration {
   shutdown(reason: ApplicationShutdownReason): Promise<void>;
   /**
    * Adds files that another tool of the application made (the audio recorder's published recording)
-   * to the queue, as a drop would. False when the converter cannot take them (not Windows, a
+   * to the queue, as a drop would. False when the converter cannot take them (another platform, a
    * shutdown, the queue refused every file).
    */
   addPaths(paths: readonly string[]): Promise<boolean>;
@@ -90,7 +94,7 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   const trust = options.trust ?? mainWindowTrust(getWindow);
   const log = options.log ?? defaultLog;
 
-  if (platform !== 'win32') {
+  if (!mediaConverterSupported(platform, options.arch ?? process.arch)) {
     const registration = registerMediaConverterIpc({ ipc, handlers: null, trust, log });
     const stopped = Promise.resolve();
     return { ready: Promise.resolve(), shutdown: () => { registration.close(); return stopped; }, addPaths: () => Promise.resolve(false) };
@@ -105,7 +109,7 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   const outputs = new MediaOutputs({ root, trashItem: target => electronShell.trashItem(target), platform });
   let queue: MediaQueue | undefined;
   const capabilities = new MediaCapabilities({
-    runtime, root, override: hooks.caps, log,
+    runtime, root, platform, override: hooks.caps, log,
     gpuInfo: options.gpuInfo ?? (() => app.getGPUInfo('basic')),
     // "Detect again" waits while a hardware encode runs (AC-ENGINE-03-2).
     isHardwareEncodeRunning: () => queue?.isHardwareEncodeRunning() ?? false,
@@ -121,8 +125,12 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
 
   // Before any request: no detection may start in `work/` while the cleanup empties it, and the
   // first snapshot (and any command) must include what state.json kept.
+  const orphansEnded = platform === 'darwin'
+    ? endOrphanedTools(options.environment).then(count => { if (count) log(`Ended ${count} encode(s) an earlier run left behind.`); }, error => log('Left-over encodes could not be looked for.', error))
+    : Promise.resolve();
   const ready = Promise.all([
-    outputs.cleanupAtStartup().catch(error => log('The partials of an earlier run could not be cleaned up.', error)),
+    // An encode that outlived a crash would go on writing its partial, so it is ended first.
+    orphansEnded.then(() => outputs.cleanupAtStartup()).catch(error => log('The partials of an earlier run could not be cleaned up.', error)),
     mediaQueue.restore(),
   ]).then(() => undefined, error => log('The media converter could not get ready.', error));
 
