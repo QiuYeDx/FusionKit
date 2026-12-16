@@ -1,5 +1,5 @@
 import { scanJapaneseAsmrTiming, type JapaneseAsmrDecodeInterval, type JapaneseAsmrTimingPlan } from './native/japanese-asmr-segmentation';
-import { judgeJapaneseAsmrRetry } from './native/japanese-asmr-recovery';
+import { japaneseAsmrReadingsAgree, judgeJapaneseAsmrReading } from './native/japanese-asmr-recovery';
 import type { JapaneseAsmrHost } from './native/japanese-asmr-host';
 import { JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID } from '../../../../src/subtitle-studio/transcription/japanese-asmr-contract';
 import type { JapaneseAsmrPhase, JapaneseAsmrReviewRange } from '../../../../src/subtitle-studio/transcription/task-contract';
@@ -1376,24 +1376,24 @@ export class TranscriptionExecutor {
     let done = 0;
     let bytes = 0;
 
-    const decode = async (interval: JapaneseAsmrDecodeInterval, windowKey: string, retry: boolean) => {
+    const decode = async (interval: JapaneseAsmrDecodeInterval, windowKey: string, attempt: "first" | "retry" | "confirm") => {
       const { startFrame, endFrame } = interval;
-      const decodeStartFrame = retry ? interval.retryStartFrame : interval.decodeStartFrame;
-      const decodeEndFrame = retry ? interval.retryEndFrame : interval.decodeEndFrame;
+      const decodeStartFrame = attempt === "retry" ? interval.retryStartFrame : interval.decodeStartFrame;
+      const decodeEndFrame = attempt === "retry" ? interval.retryEndFrame : interval.decodeEndFrame;
       const descriptor = { rootPlanId, windowKey, rootWindowKey: windowKey, retryDepth: 0,
         startFrame: decodeStartFrame, endFrame: decodeEndFrame, coreStartFrame: startFrame, coreEndFrame: endFrame,
         startMs: asmrMs(decodeStartFrame), endMs: asmrMs(decodeEndFrame), coreStartMs: asmrMs(startFrame), coreEndMs: asmrMs(endFrame) };
       const window = await this.#media.materializeWindow({ normalized, descriptor, signal: context.signal,
-        ...(retry ? { conditionQuietAudio: true, quietAudioMode: "gated_v1" as const } : {}) });
+        ...(attempt === "retry" ? { conditionQuietAudio: true, quietAudioMode: "gated_v1" as const } : {}) });
       try {
         assertWindowBrand(window, descriptor, context, normalized.normalizationId, consumed, this.#validateWindowBrand);
         const resolved = await this.#media.resolveWindow(window, { taskId: context.taskId, taskGeneration: context.generation, descriptor });
         assertResolvedWindowMatchesBrand(window, resolved);
         const request = createInferenceRequest(context, resolved, this.#claimRequestGeneration());
         // whisper.cpp discards text it is unsure of once its own no-speech estimate passes this
-        // threshold (0.6 by default). A retry keeps that text, so it can be judged here instead.
+        // threshold (0.6 by default). Later attempts keep that text, so it can be judged here instead.
         const { response } = await this.#runInference(lease, { ...request, language: "ja", vadEnabled: false,
-          noTimestamps: true, beamSize: 5, temperature: 0, ...(retry ? { noSpeechThreshold: 0.95 } : {}) }, context.signal);
+          noTimestamps: true, beamSize: 5, temperature: 0, ...(attempt === "first" ? {} : { noSpeechThreshold: 0.95 }) }, context.signal);
         return { text: response.result.text.trim().replace(/\r\n?/gu, "\n"), segments: response.result.segments };
       } finally { await this.#media.disposeWindow(window); }
     };
@@ -1402,13 +1402,25 @@ export class TranscriptionExecutor {
     for (const [index, interval] of plan.intervals.entries()) {
       throwIfCancelled(context.signal);
       const windowKey = `asmr-${index + 1}`;
-      let text = interval.evidence === "detected" ? (await decode(interval, windowKey, false)).text : "";
-      if (!text) {
+      const { evidence } = interval;
+      let text = "";
+      const first = evidence === "possible" ? undefined : await decode(interval, windowKey, "first");
+      if (first?.text && evidence === "detected") text = first.text;
+      else if (first?.text) {
+        const verdict = judgeJapaneseAsmrReading(first, interval);
+        if (verdict === "accepted") text = first.text;
+        else if (verdict === "uncertain") review.push(reviewRange(interval, "uncertain"));
+      } else {
         throwIfCancelled(context.signal);
-        const retry = await decode(interval, windowKey, true);
-        const verdict = judgeJapaneseAsmrRetry(retry, interval);
+        const retry = await decode(interval, windowKey, "retry");
+        let verdict = judgeJapaneseAsmrReading(retry, interval);
+        if (verdict !== "no_speech") {
+          throwIfCancelled(context.signal);
+          const confirmation = await decode(interval, windowKey, "confirm");
+          if (!japaneseAsmrReadingsAgree(retry.text, confirmation.text)) verdict = "no_speech";
+        }
         if (verdict === "accepted") text = retry.text;
-        else if (interval.evidence === "detected") review.push(reviewRange(interval, "empty"));
+        else if (evidence !== "possible") review.push(reviewRange(interval, "empty"));
         else if (verdict === "uncertain") review.push(reviewRange(interval, "uncertain"));
       }
       bytes += Buffer.byteLength(text);

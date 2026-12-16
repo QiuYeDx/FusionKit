@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { planJapaneseAsmrDecoding, scanJapaneseAsmrTiming, type JapaneseAsmrFrameTrack } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation';
-import { judgeJapaneseAsmrRetry } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-recovery';
+import { containsJapaneseWords, japaneseAsmrReadingsAgree, judgeJapaneseAsmrReading } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-recovery';
 
 const samples = (ms: number) => 16 * ms;
 type Span = readonly [fromMs: number, toMs: number];
@@ -67,6 +67,15 @@ describe('Japanese ASMR segmentation', () => {
     ]);
   });
 
+  it('recognizes a detected line from the same audio whether or not something faint is next to it', () => {
+    const line = { startFrame: samples(3_000), endFrame: samples(5_000) };
+    const faint = { startFrame: samples(5_100), endFrame: samples(6_000) };
+    const plan = (possible: (typeof faint)[]) => planJapaneseAsmrDecoding({ detected: [line], possible, totalFrames: samples(9_000), track: speechTrack(9_000) }).intervals[0]!;
+    const { decodeStartFrame, decodeEndFrame } = plan([]);
+    expect(plan([faint])).toMatchObject({ decodeStartFrame, decodeEndFrame });
+    expect(plan([faint]).retryEndFrame).toBe(samples(5_050));
+  });
+
   it('cuts long speech at its short pauses', () => {
     const speech = { startFrame: 0, endFrame: samples(23_000) };
     const pauses: Span[] = [[6_000, 6_160], [12_500, 12_660], [18_000, 18_160]];
@@ -79,13 +88,15 @@ describe('Japanese ASMR segmentation', () => {
     });
   });
 
-  it('keeps up to 20 seconds without a pause whole, and covers longer speech completely', () => {
+  it('keeps lines up to 20 seconds whole even with pauses, and covers longer speech completely', () => {
     const whole = { startFrame: 0, endFrame: samples(19_000) };
-    expect(planJapaneseAsmrDecoding({ detected: [whole], totalFrames: samples(19_000), track: speechTrack(19_000) }).intervals).toHaveLength(1);
+    expect(planJapaneseAsmrDecoding({ detected: [whole], totalFrames: samples(19_000), track: speechTrack(19_000, [[6_000, 6_160], [12_500, 12_660]]) }).intervals)
+      .toMatchObject([{ ...whole, evidence: 'detected' }]);
 
     const endless = { startFrame: samples(1_000), endFrame: samples(181_000) };
     const { intervals, unreliableCuts } = planJapaneseAsmrDecoding({ detected: [endless], totalFrames: samples(182_000), track: speechTrack(182_000) });
     expect(unreliableCuts).toEqual([endless]);
+    expect(new Set(intervals.map(interval => interval.evidence))).toEqual(new Set(['long_speech']));
     expect(intervals[0]!.startFrame).toBe(endless.startFrame);
     expect(intervals.at(-1)!.endFrame).toBe(endless.endFrame);
     intervals.forEach((interval, index) => {
@@ -121,23 +132,39 @@ describe('Japanese ASMR segmentation', () => {
   });
 });
 
-describe('Japanese ASMR retry text', () => {
-  const judge = (text: string, evidence: 'detected' | 'possible', averageLogProbability = -0.3, noSpeechProbability = 0.1, ms = 2_000) =>
-    judgeJapaneseAsmrRetry({ text, segments: [{ averageLogProbability, noSpeechProbability }] }, { evidence, startFrame: 0, endFrame: samples(ms) });
+describe('Japanese ASMR recovered text', () => {
+  const judge = (text: string, evidence: 'detected' | 'long_speech' | 'possible', averageLogProbability = -0.3, noSpeechProbability = 0.1, ms = 2_000) =>
+    judgeJapaneseAsmrReading({ text, segments: [{ averageLogProbability, noSpeechProbability }] }, { evidence, startFrame: 0, endFrame: samples(ms) });
 
-  it('accepts confident lines, short answers included', () => {
-    expect(judge('こっちにおいで。', 'possible')).toBe('accepted');
-    expect(judge('うん', 'possible')).toBe('accepted');
-    expect(judge('んっ…', 'detected')).toBe('accepted');
+  it.each(['こっちにおいで。', '好き', '来て…', 'ねえ', 'はい。', 'だめっ', 'もっともっと', 'まって！', 'まだまだ', 'いいよぉ', 'おはよう', 'おやすみ', 'ありがとう', 'すごい',
+    'やばい', 'かわいい', 'ちょっと', 'どうしたの？', 'なにこれ', 'やめて', 'そんな', 'みんな！', 'きもちいい？', 'いっちゃう', 'コメントありがとう', 'OK', 'んっ…ちゅっ、好きだよ', 'はぁ…きもちいいね'])(
+    'takes %s as speech', text => expect(containsJapaneseWords(text)).toBe(true));
+
+  it.each(['', '…♡', 'はぁ…はぁ…', 'ンッ、んー', 'あっ、あんっ', 'うん', 'ふふっ', 'あはははっ', 'えへへ', 'ちゅっ', 'ちゅぱっ、れろぉ…', 'じゅるるっ、じゅぽっ', 'んちゅぅ、ちゅるっ', 'れろれろれろ',
+    'くちゅくちゅ', 'ぴちゃぴちゃ', 'カリカリ', 'かりかりごりごり', 'ゴソゴソ', 'ざーっ…ざーっ…', 'ドンッ', 'どくん、どくん', 'ガタガタッ', 'パチパチパチ', 'ぐちゅっ、ぬぷっ', 'ごくっ…ごくり',
+    'ふにゃあ', 'ひゃうっ', 'きゃあっ', 'すぅー…はぁー…', '（ため息）', '(拍手)', '*キス音*', 'Ahh', 'zzz'])(
+    'does not take %s as speech', text => expect(containsJapaneseWords(text)).toBe(false));
+
+  it('accepts confident speech and never sound words, however confident', () => {
+    for (const evidence of ['detected', 'long_speech', 'possible'] as const) {
+      expect(judge('こっちにおいで。', evidence)).toBe('accepted');
+      expect(judge('んっ、ちゅっ…はぁ', evidence, -0.05, 0)).toBe('no_speech');
+    }
     expect(judge('こっちにおいで。', 'detected', -0.9, 0.9)).toBe('accepted');
   });
 
-  it('reports doubtful text and drops breaths from weak intervals', () => {
+  it('reports doubtful speech', () => {
     expect(judge('こっちにおいで。', 'possible', -0.9)).toBe('uncertain');
     expect(judge('こっちにおいで。', 'possible', -0.3, 0.8)).toBe('uncertain');
     expect(judge('こっちにおいで。', 'detected', -1.2)).toBe('uncertain');
     expect(judge('ねえねえねえねえねえねえねえ', 'detected')).toBe('uncertain');
     expect(judge('今日はとてもいい天気なので散歩に行きましょう', 'possible', -0.3, 0.1, 400)).toBe('uncertain');
-    for (const text of ['', '…♡', 'はぁ…はぁ…', 'ンッ、んー']) expect(judge(text, 'possible')).toBe('no_text');
+  });
+
+  it('compares two readings by their sounds', () => {
+    expect(japaneseAsmrReadingsAgree('ねえ、こっちにおいで。', 'ネエこっちおいで')).toBe(true);
+    expect(japaneseAsmrReadingsAgree('耳かきするね', '耳かきするよ')).toBe(true);
+    expect(japaneseAsmrReadingsAgree('ご視聴ありがとう', 'そうだったんだね')).toBe(false);
+    expect(japaneseAsmrReadingsAgree('こっちにおいで', '')).toBe(false);
   });
 });

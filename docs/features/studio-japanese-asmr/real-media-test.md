@@ -1,6 +1,6 @@
 # 日语 / ASMR 漏字幕补救：真实素材测试交接
 
-写给在**有素材的设备**上执行测试的 AI。代码已实现，单元测试已通过，但**从未用真实模型和真实音频验证过**。你的任务是回答三个问题：
+写给在**有素材的设备**上执行测试的 AI。首版经用户试听，补回了一些说话声，但多出大量拟声词字幕；随后已修订为只补有实际词句的内容，**修订后还没有用真实音频验证过**。请重点检查第 2 个问题。你的任务是回答三个问题：
 
 1. 以前漏掉的句子，现在有字幕了吗？
 2. 有没有多出不该有的字幕（喘息、音效、幻觉）？
@@ -113,9 +113,10 @@ ffmpeg -i <素材> -map 0:a:0 -ac 1 -ar 16000 -c:a pcm_s16le <样本目录>/audi
 | --- | --- | --- |
 | `probe.md` 中该段没有区间，最高概率低于 0.25 | 打轴没听出人声 | `japanese-asmr-segmentation.ts` 的 `POSSIBLE.onset` / `offset`。概率接近 0 时降阈值没有意义，需要换思路 |
 | 概率超过 0.25 但没有区间 | 太短、离相邻语音太近，或空隙太短 | `POSSIBLE.minSpeech`、`GAP_GUARD`、`MIN_GAP` |
-| 有 `possible` 区间，待听校原因是「疑似有人声，识别不可靠」 | 文字没通过把关 | `japanese-asmr-recovery.ts` 的 `POLICY.possible` |
-| 有 `possible` 区间，待听校里也没有 | 识别结果为空，或只有喘息和单音 | 同一文件的 `distinctSounds` 规则 |
-| 有 `detected` 区间，待听校原因是「未识别到文字」 | 重试后仍为空或不可靠 | `POLICY.detected`，或识别模型的限制 |
+| 有 `possible` 区间，待听校原因是「疑似有人声，识别不可靠」 | 文字没通过把关 | `japanese-asmr-recovery.ts` 的 `POLICY.minLogProbability.possible` 和 `maxNoSpeechProbability` |
+| 有 `possible` 区间，待听校里也没有 | 识别结果为空、只有拟声词，或两次识别结果不一致 | 同一文件的 `containsJapaneseWords`、`SHORT_WORDS` 和 `POLICY.minAgreement` |
+| 有 `long_speech` 区间，但没有字幕 | 该段只识别出拟声词，或文字不可靠（见待听校） | 同上，以及 `POLICY.minLogProbability.long_speech` |
+| 有 `detected` 区间，待听校原因是「未识别到文字」 | 重试后仍为空、只有拟声词或不可靠 | `POLICY.minLogProbability.detected`，或识别模型的限制 |
 | 时间段有字幕，但只有一部分文字 | 识别漏字，不是打轴问题 | 记录该字幕的时长 |
 
 前两个文件都在 `electron/main/subtitle-studio/transcription/native/`。

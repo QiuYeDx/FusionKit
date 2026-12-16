@@ -16,8 +16,8 @@ const RETRY_CONTEXT = ms(480);
 interface DetectionPolicy { readonly onset: number; readonly offset: number; readonly minSpeech: number }
 const DETECTED: DetectionPolicy = { onset: 0.5, offset: 0.35, minSpeech: ms(100) };
 /**
- * Applied only where the first pass found nothing. Every hit still has to be recognized with
- * a credible text, so this side favours finding faint speech over rejecting noise.
+ * Applied only where the first pass found nothing. Sound effects pass it too, so every hit
+ * still has to be recognized as actual words, twice, before it becomes a subtitle.
  */
 const POSSIBLE: DetectionPolicy = { onset: 0.25, offset: 0.15, minSpeech: ms(300) };
 const CLOSE_SILENCE = ms(180);
@@ -37,8 +37,11 @@ export interface JapaneseAsmrDecodeInterval extends JapaneseAsmrSpeechInterval {
   /** Wider audio for another attempt when the first one returns no text. */
   readonly retryStartFrame: number;
   readonly retryEndFrame: number;
-  /** `possible` was only found by the relaxed second look; its text needs a confidence check. */
-  readonly evidence: 'detected' | 'possible';
+  /**
+   * `long_speech` is a piece of continuous speech too long for one request, `possible` was only
+   * found by the relaxed second look. Text from either is checked before it becomes a subtitle.
+   */
+  readonly evidence: 'detected' | 'long_speech' | 'possible';
 }
 
 export interface JapaneseAsmrTimingPlan {
@@ -131,25 +134,32 @@ export function planJapaneseAsmrDecoding(input: {
   for (const line of merged) {
     const { pieces, reliable } = splitLongSpeech(line, track);
     if (!reliable && line.evidence === 'detected') unreliableCuts.push({ startFrame: line.startFrame, endFrame: line.endFrame });
-    lines.push(...pieces.map(piece => ({ ...piece, evidence: line.evidence })));
+    const evidence = line.evidence === 'detected' && pieces.length > 1 ? 'long_speech' : line.evidence;
+    lines.push(...pieces.map(piece => ({ ...piece, evidence })));
   }
   if (lines.length > LOCAL_SUBTITLE_LIMITS.maxTranscriptSegments)
     throw createLocalSubtitleError('limit_exceeded', 'Too many ASMR speech intervals.', { stage: 'transcribing' });
-  const intervals = lines.map((line, index) => {
-    // Cap extra audio at the midpoint of each gap so neighbouring decodes cannot overlap.
-    const left = index === 0 ? 0 : Math.ceil((lines[index - 1]!.endFrame + line.startFrame) / 2);
-    const right = index + 1 === lines.length ? totalFrames : Math.ceil((line.endFrame + lines[index + 1]!.startFrame) / 2);
-    const spare = MAX_DECODE_SAMPLES - (line.endFrame - line.startFrame);
-    const pad = (context: number) => {
-      const before = Math.max(0, Math.min(context, Math.floor(spare / 2), line.startFrame - left));
-      const after = Math.max(0, Math.min(context, spare - before, right - line.endFrame));
-      return [line.startFrame - before, line.endFrame + after] as const;
-    };
-    const [decodeStartFrame, decodeEndFrame] = pad(CONTEXT);
-    const [retryStartFrame, retryEndFrame] = pad(RETRY_CONTEXT);
+  // Weak finds must not change how a detected line is recognized, so its first attempt ignores them.
+  const first = new Map([...padLines(lines, CONTEXT, totalFrames), ...padLines(lines.filter(line => line.evidence !== 'possible'), CONTEXT, totalFrames)]);
+  const retry = padLines(lines, RETRY_CONTEXT, totalFrames);
+  const intervals = lines.map(line => {
+    const [decodeStartFrame, decodeEndFrame] = first.get(line)!;
+    const [retryStartFrame, retryEndFrame] = retry.get(line)!;
     return { ...line, decodeStartFrame, decodeEndFrame, retryStartFrame, retryEndFrame };
   });
   return { intervals, unreliableCuts };
+}
+
+/** Adds context, capped at the midpoint of each gap so neighbouring decodes cannot overlap. */
+function padLines(lines: readonly Line[], context: number, totalFrames: number) {
+  return new Map(lines.map((line, index) => {
+    const left = index === 0 ? 0 : Math.ceil((lines[index - 1]!.endFrame + line.startFrame) / 2);
+    const right = index + 1 === lines.length ? totalFrames : Math.ceil((line.endFrame + lines[index + 1]!.startFrame) / 2);
+    const spare = MAX_DECODE_SAMPLES - (line.endFrame - line.startFrame);
+    const before = Math.max(0, Math.min(context, Math.floor(spare / 2), line.startFrame - left));
+    const after = Math.max(0, Math.min(context, spare - before, right - line.endFrame));
+    return [line, [line.startFrame - before, line.endFrame + after] as const] as const;
+  }));
 }
 
 /** Overlapped 30 s windows; `begin` and `stop` keep the predictions furthest from each window edge. */
@@ -244,14 +254,14 @@ function mergeShortPauses(intervals: readonly JapaneseAsmrSpeechInterval[], evid
 }
 
 /**
- * Cuts speech longer than a subtitle line at its pauses. Up to 20 s a line without a pause stays
- * whole; beyond that it is cut at the quietest point, because recognition cannot take it in one piece.
+ * Cuts speech too long for one request at its pauses, or at the quietest point where it has none.
+ * Lines up to 20 s stay whole: cutting those only breaks working subtitles into fragments.
  */
 function splitLongSpeech(line: JapaneseAsmrSpeechInterval, track: JapaneseAsmrFrameTrack): { pieces: JapaneseAsmrSpeechInterval[]; reliable: boolean } {
   const pieces: JapaneseAsmrSpeechInterval[] = [];
   let reliable = true;
   let startFrame = line.startFrame;
-  if (line.endFrame - startFrame > TARGET_SAMPLES) {
+  if (line.endFrame - startFrame > MAX_DECODE_SAMPLES) {
     const pauseAt = createPauseFinder(line, track);
     while (line.endFrame - startFrame > TARGET_SAMPLES) {
       const latest = line.endFrame - SPLIT.minPiece;

@@ -86,7 +86,7 @@ export async function probeTiming(input: { samples: Int16Array; ranges: readonly
 
 export function renderProbe(result: Awaited<ReturnType<typeof probeTiming>>): string {
   const count = (evidence: string) => result.intervals.filter(interval => interval.evidence === evidence).length;
-  return ['# 打轴诊断', '', `主检测区间 ${count('detected')} 个，二次检测候选 ${count('possible')} 个。`, '',
+  return ['# 打轴诊断', '', `主检测区间 ${count('detected')} 个，超长语音切出 ${count('long_speech')} 段，二次检测候选 ${count('possible')} 个。`, '',
     '| 时间段 | 原音量最高概率 | 放大后最高概率 | 送去识别的区间 |', '| --- | --- | --- | --- |',
     ...result.ranges.map(range => `| ${time(range.startMs)} – ${time(range.endMs)} | ${range.original.toFixed(3)} | ${range.amplified?.toFixed(3) ?? '未放大'} | ${
       range.intervals.map(interval => `${time(interval.startMs)} – ${time(interval.endMs)} ${interval.evidence}`).join('<br>') || '无'} |`), ''].join('\n');

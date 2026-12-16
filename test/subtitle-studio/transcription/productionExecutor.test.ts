@@ -2502,10 +2502,13 @@ describe("Studio Japanese/ASMR recognition", () => {
   const heard = (text: string, averageLogProbability = -0.3, noSpeechProbability = 0.1) => ({ text, averageLogProbability, noSpeechProbability });
 
   async function run(totalMs: number, spans: readonly ReturnType<typeof speech>[],
-    answer: (window: LocalSubtitleMediaStructuralWindow, retry: boolean) => ReturnType<typeof heard> | undefined) {
+    answer: (window: LocalSubtitleMediaStructuralWindow, retry: boolean, attempt: number) => ReturnType<typeof heard> | undefined) {
+    const attempts = new Map<number, number>();
     const harness = await createHarness({ totalFrames: totalMs * 16, modelId: JAPANESE_ASMR_MODEL_ID,
       inference: ({ request, window }) => {
-        const result = answer(window, request.noSpeechThreshold !== undefined);
+        const attempt = (attempts.get(window.coreStartMs) ?? 0) + 1;
+        attempts.set(window.coreStartMs, attempt);
+        const result = answer(window, request.noSpeechThreshold !== undefined, attempt);
         const response = serverResponse(request, window.endMs - window.startMs, result ? [{ ...rawSegment(0, 0, 100, result.text),
           averageLogProbability: result.averageLogProbability, noSpeechProbability: result.noSpeechProbability }] : []);
         return { processEpoch: 1, response };
@@ -2550,10 +2553,10 @@ describe("Studio Japanese/ASMR recognition", () => {
       (window, retry) => window.startMs < 4_000 ? heard("おはよう") : retry ? heard("起きてる？", -0.9, 0.8) : undefined);
     expect(cues(result)).toEqual([[1_000, 3_000, "おはよう"], [6_000, 8_000, "起きてる？"]]);
     expect(review(result)).toEqual([]);
-    expect(requests.map(request => request.noSpeechThreshold)).toEqual([undefined, undefined, 0.95]);
+    expect(requests.map(request => request.noSpeechThreshold)).toEqual([undefined, undefined, 0.95, 0.95]);
     const windows = harness.media.materializeWindow.mock.calls.map(([request]) => request);
-    expect(windows.map(window => window.quietAudioMode)).toEqual([undefined, undefined, "gated_v1"]);
-    expect([windows[2]!.descriptor.startMs, windows[2]!.descriptor.endMs]).toEqual([5_520, 8_480]);
+    expect(windows.map(window => window.quietAudioMode)).toEqual([undefined, undefined, "gated_v1", undefined]);
+    expect(windows.slice(2).map(({ descriptor }) => [descriptor.startMs, descriptor.endMs])).toEqual([[5_520, 8_480], [5_880, 8_120]]);
   });
 
   it("keeps weak intervals only with trustworthy text", async () => {
@@ -2563,8 +2566,21 @@ describe("Studio Japanese/ASMR recognition", () => {
         : window.startMs < 12_000 ? heard("ご視聴ありがとう", -1.4) : heard("はぁ…"));
     expect(cues(result)).toEqual([[1_000, 3_000, "おはよう"], [5_000, 7_000, "耳かきするね"]]);
     expect(review(result)).toEqual([{ startMs: 9_000, endMs: 11_000, reason: "uncertain" }]);
-    expect(requests).toHaveLength(4);
+    // Text with words is read a second time; breaths are dropped after one reading.
+    expect(requests).toHaveLength(6);
     expect(updateAsmr.mock.lastCall).toEqual([{ stage: "recognizing", done: 4, total: 4 }, 95]);
+  });
+
+  it("adds no sound words, and keeps the ones the plain pass always had", async () => {
+    const { result } = await run(60_000, [speech(1_000, 3_000, 0.9), speech(6_000, 8_000, 0.9), speech(12_000, 14_000, 0.35), speech(20_000, 50_000, 0.9)],
+      (window, retry) => window.startMs < 4_000 ? heard("んっ…ちゅっ") : window.startMs < 9_000 ? (retry ? heard("はぁ、んっ", -0.1) : undefined) : heard("じゅるっ、れろれろ", -0.1));
+    expect(cues(result)).toEqual([[1_000, 3_000, "んっ…ちゅっ"]]);
+    expect(review(result)).toEqual([{ startMs: 6_000, endMs: 8_000, reason: "empty" }, { startMs: 20_000, endMs: 50_000, reason: "too_long" }]);
+  });
+
+  it("drops a weak interval whose text changes between readings", async () => {
+    const { result } = await run(12_000, [speech(5_000, 7_000, 0.35)], (_window, _retry, attempt) => heard(attempt === 1 ? "ご視聴ありがとう" : "そうだったんだね"));
+    expect(result).toMatchObject({ status: "no_content", asmrReview: [] });
   });
 
   it("still reports a line that stays empty", async () => {
