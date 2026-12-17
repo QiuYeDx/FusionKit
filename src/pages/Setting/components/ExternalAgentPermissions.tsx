@@ -11,10 +11,11 @@ import {
 } from "@/agent/external/contract";
 
 /** The operations grouped as the user thinks of them; every permission code appears once. */
-const PERMISSION_GROUPS: ReadonlyArray<{ key: "studio" | "knowledge" | "files" | "safety"; codes: ExternalPermissionCode[] }> = [
+const PERMISSION_GROUPS: ReadonlyArray<{ key: "studio" | "knowledge" | "files" | "media" | "safety"; codes: ExternalPermissionCode[] }> = [
   { key: "studio", codes: ["import_studio_subtitles", "create_studio_translation_track", "write_studio_translations", "split_studio_cue", "insert_studio_cue", "export_studio_document", "start_studio_transcription"] },
   { key: "knowledge", codes: ["prepare_knowledge_changes"] },
   { key: "files", codes: ["convert_subtitle_files", "extract_subtitle_language", "rename_paths", "undo_name_changes"] },
+  { key: "media", codes: ["start_media_conversion", "cancel_media_task"] },
   { key: "safety", codes: ["overwrite_files"] },
 ];
 const LEVELS: ExternalPermission[] = ["deny", "ask", "allow"];

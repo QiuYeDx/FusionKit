@@ -20,6 +20,12 @@ export const MEDIA_CONVERTER_CHANNELS = {
   revealOutput: 'media-converter:reveal-output',
   setOptions: 'media-converter:set-options',
   redetectCapabilities: 'media-converter:redetect-capabilities',
+  /** For the assistant and external agents only: the channels that take paths and answer the paths of their own tasks (AC-AGENT-03-8). */
+  agentInspect: 'media-converter:agent-inspect',
+  agentPlan: 'media-converter:agent-plan',
+  agentStart: 'media-converter:agent-start',
+  agentTasks: 'media-converter:agent-tasks',
+  agentCancel: 'media-converter:agent-cancel',
   /** Main process → renderer: `queueEventSchema`, with a global, strictly increasing sequence. */
   changed: 'media-converter:changed',
 } as const;

@@ -2,6 +2,7 @@ import { tool } from "ai";
 import { planningAgentTools } from "./planning-tools";
 import { modernAgentTools } from "./modern-tools";
 import { knowledgeAgentTools } from "./knowledge-tools";
+import { mediaAgentTools } from "./media-tools";
 import { webAgentTools } from "./web-tools";
 import { navigationAgentTools } from "./navigation-tools";
 import {
@@ -35,6 +36,7 @@ export const agentTools = {
   ...planningAgentTools,
   ...modernAgentTools,
   ...knowledgeAgentTools,
+  ...mediaAgentTools,
   ...webAgentTools,
   ...navigationAgentTools,
   scan_subtitle_files: tool({

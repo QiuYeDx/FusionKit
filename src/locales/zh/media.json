@@ -480,5 +480,30 @@
     "start": "开始 {{count}} 个文件",
     "start_one": "开始 {{count}} 个文件",
     "start_none": "没有要开始的文件"
+  },
+  "agent": {
+    "resolution": "最高 {{size}}p",
+    "location_source": "保存在各自原文件旁",
+    "location_directory": "保存到「{{directory}}」",
+    "losses_title": "转换后会有以下变化，原文件不受影响：",
+    "loss_line": "{{loss}}（{{count}} 个文件）",
+    "loss_line_one": "{{loss}}（{{count}} 个文件）",
+    "replace_warning": "会替换 {{count}} 个已有文件，旧文件先移到回收站：",
+    "replace_warning_one": "会替换 {{count}} 个已有文件，旧文件先移到回收站：",
+    "replace_warning_mac": "会替换 {{count}} 个已有文件，旧文件先移到废纸篓：",
+    "replace_warning_mac_one": "会替换 {{count}} 个已有文件，旧文件先移到废纸篓：",
+    "loss": {
+      "subtitle_dropped": "部分字幕会被丢弃",
+      "attachment_dropped": "附件（如字体）会被丢弃",
+      "cover_dropped": "封面会被丢弃",
+      "chapters_dropped": "章节信息会被丢弃",
+      "subtitle_styling_lost": "字幕样式会丢失",
+      "hdr_tonemapped": "HDR 会转为 SDR",
+      "dolby_vision_rpu_dropped": "杜比视界的动态元数据会被丢弃",
+      "downmixed_to_stereo": "多声道音频会缩混为立体声",
+      "chroma_subsampled": "色度采样会降为 4:2:0",
+      "lossy_to_lossless": "有损音频转为无损格式，体积变大但音质不会变好"
+    },
+    "resolution_original": "保持原分辨率"
   }
 }

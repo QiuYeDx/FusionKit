@@ -1,0 +1,50 @@
+2026-12-16，macOS arm64，Node 22.24.0，基线 c7878614（v0.6.0）
+
+基线：24 个文件、43 项失败；7196 通过；334 跳过。
+改动后：24 个文件、43 项失败；7272 通过；294 跳过。
+失败名单逐项相同，错误内容去掉随机 id 与数字后也相同；没有新增失败。
+
+失败名单：
+src/agent/knowledge-tools.test.ts :: translation knowledge search lists the catalog with language pairs, counts and presets
+test/e2e.spec.ts :: [electron-vite-react] e2e tests settings radio groups use the compact SegmentedControl without clipped labels
+test/external-agent-activity.electron.test.ts :: external agent activity records what external agents did, tells the user about changes made without asking, and keeps the record across restarts
+test/external-agent-classic.electron.test.ts :: external agents use the classic tools without an API key converts, extracts, renames with its own names and undoes, each confirmed as the trust level says
+test/external-agent-settings.electron.test.ts :: external agent settings turns access on, shows state, configurations and connections, and manages them
+test/external-agent-stdio.electron.test.ts :: external agents reach FusionKit through the stdio bridge runs the bridge with FusionKit's own executable and starts FusionKit when it is not running
+test/help.electron.test.ts :: help page lists every section with a stable anchor, jumps to them, copies the macOS command and reopens the setup guide
+test/media-converter/output.test.ts :: publishing without replacing anything after the placeholder rename, FAT and unknown volumes are checked by size, other volumes by identity
+test/media-converter/output.test.ts :: startup cleanup deletes matching leftovers, drops records of files that are gone or not ours, keeps unmounted and failed ones, and empties work/
+test/media-converter/process.test.ts :: the ffmpeg arguments adds the common prefix once and refuses what the prefix owns, a cap without -fs, and -fs without a cap
+test/media-converter/process.test.ts :: the ffmpeg arguments moves a filter over 8 KB into a file of the working directory
+test/media-converter/process.test.ts :: the ffmpeg arguments pins each input to its probed demuxer, the file protocol and a file: path
+test/media-converter/queue.test.ts :: confirmations and retry lists the files an overwrite would replace and keeps the confirmed names for the executor
+test/name-translation/executor.test.ts :: name translation executor handles swaps, chains and case-only renames through temporary names
+test/name-translation/executor.test.ts :: name translation executor never overwrites a target that appears after validation
+test/name-translation/executor.test.ts :: name translation executor rejects conflicts with entries that stay in place and duplicate targets
+test/name-translation/executor.test.ts :: name translation executor renames a folder together with its nested files and folders
+test/name-translation/executor.test.ts :: name translation executor reports invalid names, replaced sources and protected paths
+test/name-translation/executor.test.ts :: name translation executor resumes an interrupted undo and tolerates a truncated journal line
+test/name-translation/executor.test.ts :: name translation executor rolls back every completed step when a later rename fails
+test/name-translation/main-services.test.ts :: name translation listing rejects missing, protected and temporary drag proxy paths
+test/projectMetadata.test.ts :: project build metadata keeps current release documentation synchronized with package.json
+test/speech-resources/engine/acceleratorManager.test.ts :: speech resource engine accelerator manager routes accelerator list, install and delete through the existing managed-resource API
+test/subtitle-studio-provenance/shared-resources.test.ts :: neutral shared resource extraction provenance accepts a reviewed source change only for its exact current bytes
+test/subtitle-studio-provenance/shared-resources.test.ts :: neutral shared resource extraction provenance reconstructs every output in an isolated fixture using the captured authoritative source bytes
+test/subtitle-studio-provenance/shared-resources.test.ts :: neutral shared resource extraction provenance replays the reviewed transforms from the actual pinned Git commit and checks six exact historical snapshots
+test/subtitle-studio-provenance/windows-addon-copy.test.ts :: T07 independent Windows addon tooling provenance preflights destination conflict and never overwrites user bytes or publishes partial provenance
+test/subtitle-studio-provenance/windows-addon-copy.test.ts :: T07 independent Windows addon tooling provenance reconstructs six Windows scripts from the fixed source and verifies frozen C++ dependencies
+test/subtitle-studio-provenance/windows-addon-copy.test.ts :: T07 independent Windows addon tooling provenance records the exact recovery-host environment repair and its reason
+test/subtitle-studio-provenance/windows-addon-copy.test.ts :: T07 independent Windows addon tooling provenance rejects a different source commit and modified source digest
+test/subtitle-studio-provenance/windows-addon-copy.test.ts :: T07 independent Windows addon tooling provenance rejects stale exact transforms, undeclared dependencies and unused C++ edits
+test/subtitle-studio/boundaries.test.ts :: studio boundaries keeps the current repository within audited dependency boundaries
+test/subtitle-studio/cue-recognize.test.ts :: recognizing a cue again follows the model profile: a text-only model hears the cue alone, in its language and without a prompt
+test/subtitle-studio/cue-recognize.test.ts :: recognizing a cue again gains a quiet clip and sends it with voice padding, as a gained transcription window
+test/subtitle-studio/cue-recognize.test.ts :: recognizing a cue again hands the model a 16 kHz clip of the cue with a second of context on each side, then removes it
+test/subtitle-studio/cue-recognize.test.ts :: recognizing a cue again keeps a text-only model's padding off the cues around the cue, so their words do not join its text
+test/subtitle-studio/cue-recognize.test.ts :: recognizing a cue again keeps only the segments over the cue: the context around it, or a neighbour heard with it, does not become its text
+test/subtitle-studio/cue-recognize.test.ts :: recognizing a cue again rates the result as the transcript is rated and names the review rules it trips
+test/subtitle-studio/cue-recognize.test.ts :: recognizing a cue again refuses long cues and missing media, and removes the clip when the model fails or is stopped
+test/subtitle-studio/ipc.test.ts :: production Subtitle Studio IPC handler composition plays original audio through owner-bound fixed channels without exposing media paths
+test/system/gpu.test.ts :: NVIDIA detection asks nvidia-smi first, then Windows, within the command timeout
+test/update-dialog.electron.test.ts :: update dialog finds a new version through a mirror at launch, downloads it with progress and restarts into the installer
+test/update-dialog.electron.test.ts :: update dialog offers "restart FusionKit" when the installer did not take over

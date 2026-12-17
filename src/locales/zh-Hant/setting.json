@@ -450,7 +450,8 @@
         "knowledge": "修改翻譯資料",
         "structure": "修改字幕結構",
         "files": "轉換字幕檔案",
-        "rename": "重新命名檔案"
+        "rename": "重新命名檔案",
+        "media": "轉換影音"
       },
       "summary": {
         "import": "把 {{count}} 個路徑中的字幕匯入字幕工作台。",
@@ -468,7 +469,14 @@
         "extract_source": "從 {{count}} 個雙語字幕檔案中只保留 {{language}}，新檔案儲存在各自原檔案旁，重名時自動編號。",
         "extract_directory": "從 {{count}} 個雙語字幕檔案中只保留 {{language}}，新檔案儲存到「{{directory}}」，重名時自動編號。",
         "rename_paths": "把下面 {{count}} 個檔案或資料夾改為外部 Agent 給出的名稱。按由深到淺執行，失敗時自動還原；完成後可以復原。",
-        "undo_rename": "復原外部 Agent 之前的一次重新命名，把檔案和資料夾改回原來的名稱。"
+        "undo_rename": "復原外部 Agent 之前的一次重新命名，把檔案和資料夾改回原來的名稱。",
+        "media_compress": "壓縮 {{count}} 個影片：{{quality}}，{{codec}}，{{resolution}}。輸出{{location}}。",
+        "media_convert": "把 {{count}} 個檔案轉換為 {{format}}，需要重新編碼時用「{{quality}}」。輸出{{location}}。",
+        "media_extract": "從 {{count}} 個檔案中擷取音訊，格式：{{format}}。輸出{{location}}。",
+        "media_compress_one": "壓縮 {{count}} 個影片：{{quality}}，{{codec}}，{{resolution}}。輸出{{location}}。",
+        "media_convert_one": "把 {{count}} 個檔案轉換為 {{format}}，需要重新編碼時用「{{quality}}」。輸出{{location}}。",
+        "media_extract_one": "從 {{count}} 個檔案中擷取音訊，格式：{{format}}。輸出{{location}}。",
+        "cancel_media": "取消轉換任務「{{name}}」。未完成的輸出會被清理，原檔案不受影響。"
       },
       "content": {
         "source": "原文",
@@ -562,7 +570,11 @@
         "restored": "復原 {{count}} 項原名",
         "queued_one": "{{count}} 個轉寫任務已排隊",
         "files_one": "寫出 {{count}} 個檔案",
-        "restored_one": "復原 {{count}} 項原名"
+        "restored_one": "復原 {{count}} 項原名",
+        "replaced": "取代 {{count}} 個既有檔案",
+        "replaced_one": "取代 {{count}} 個既有檔案",
+        "conversions": "{{count}} 個轉換任務已加入佇列",
+        "conversions_one": "{{count}} 個轉換任務已加入佇列"
       },
       "error": {
         "read_only": "目前為唯讀權限，修改被拒絕。",
@@ -642,7 +654,11 @@
         "inspect_name_paths": "檢查要改名的項目",
         "rename_paths": "重新命名檔案",
         "undo_name_changes": "復原重新命名",
-        "open_fusionkit_page": "開啟頁面"
+        "open_fusionkit_page": "開啟頁面",
+        "inspect_media_files": "查看媒體資訊",
+        "start_media_conversion": "轉換影音",
+        "get_media_tasks": "查看轉換任務",
+        "cancel_media_task": "取消轉換任務"
       },
       "done": {
         "import": "從 {{count}} 個路徑匯入字幕到字幕工作台",
@@ -669,7 +685,14 @@
         "convert_directory_one": "把 {{count}} 個字幕檔案轉換為 {{format}}，儲存到「{{directory}}」",
         "extract_source_one": "從 {{count}} 個雙語字幕檔案中擷取 {{language}}，儲存在原檔案旁",
         "extract_directory_one": "從 {{count}} 個雙語字幕檔案中擷取 {{language}}，儲存到「{{directory}}」",
-        "rename_paths_one": "把 {{count}} 個檔案或資料夾改為外部 Agent 給出的名稱"
+        "rename_paths_one": "把 {{count}} 個檔案或資料夾改為外部 Agent 給出的名稱",
+        "media_compress": "壓縮 {{count}} 個影片（{{quality}}，{{codec}}，{{resolution}}），輸出{{location}}",
+        "media_compress_one": "壓縮 {{count}} 個影片（{{quality}}，{{codec}}，{{resolution}}），輸出{{location}}",
+        "media_convert": "把 {{count}} 個檔案轉換為 {{format}}，輸出{{location}}",
+        "media_convert_one": "把 {{count}} 個檔案轉換為 {{format}}，輸出{{location}}",
+        "media_extract": "從 {{count}} 個檔案中擷取音訊（{{format}}），輸出{{location}}",
+        "media_extract_one": "從 {{count}} 個檔案中擷取音訊（{{format}}），輸出{{location}}",
+        "cancel_media": "取消轉換任務「{{name}}」"
       },
       "changes_count_one": "{{count}} 項變更",
       "undone_toast_one": "已復原 {{count}} 項原名"
@@ -691,7 +714,8 @@
         "studio": "字幕工作台",
         "knowledge": "翻譯資料",
         "files": "檔案工具",
-        "safety": "附加限制"
+        "safety": "附加限制",
+        "media": "影音"
       },
       "overwrite_files": "覆蓋既有檔案",
       "codes": {
@@ -708,7 +732,9 @@
         "extract_subtitle_language": "從雙語字幕中擷取一種語言並寫出新檔案。",
         "rename_paths": "依外部 Agent 給出的名稱重新命名檔案和資料夾。",
         "undo_name_changes": "復原一次重新命名，恢復原來的名稱。",
-        "overwrite_files": "任何會取代既有檔案的操作（匯出、轉換、擷取時選擇覆蓋）還需要滿足這一項，取兩者中更嚴格的一個。"
+        "overwrite_files": "任何會取代既有檔案的操作（匯出、轉換、擷取時選擇覆蓋）還需要滿足這一項，取兩者中更嚴格的一個。",
+        "start_media_conversion": "壓縮影片、轉換格式或擷取音訊，並寫出新檔案。",
+        "cancel_media_task": "取消由 Agent 發起的轉換任務；你自己發起的任務不受影響。"
       }
     },
     "templates": {

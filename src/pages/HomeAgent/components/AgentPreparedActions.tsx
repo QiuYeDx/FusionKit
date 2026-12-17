@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, BookOpen, CheckCircle2, Loader2, PauseCircle, Play, Workflow, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, BookOpen, CheckCircle2, Loader2, PauseCircle, Play, Workflow, XCircle } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useNavigate } from "react-router-dom";
 import { usePreparedActionsStore, type PreparedAction } from "@/agent/prepared-actions";
@@ -16,8 +16,11 @@ import { actionErrorMessage } from "./action-error";
 import AgentActionReceipt from "./AgentActionReceipt";
 import AgentKnowledgeChanges, { knowledgeChangesSummary, knowledgeSavedSummary } from "./AgentKnowledgeChanges";
 import { actionFailureReceipt, actionReceipt, agentToolPath, groupPreparedActions, objectValue } from "../presentation";
+import { mediaLossText, mediaSummaryValues, replaceWarningKey } from "@/services/media-converter/agent-labels";
 import { resourceNameKey } from "@/pages/Tools/Subtitle/SubtitleStudio/resource-names";
 
+const mediaTitles = { "home:prepared_media_compress_summary": "media:settings.task.compress", "home:prepared_media_convert_summary": "media:settings.task.convert",
+  "home:prepared_media_extract_summary": "media:settings.task.extract" } as const;
 const actionStatusKeys = { ready: "home:action_ready", running: "home:action_running", completed: "home:action_completed", failed: "home:action_failed", dismissed: "home:action_dismissed" } as const;
 
 /** The prepared action a tool result created, shown as a card at the end of that turn. */
@@ -62,6 +65,7 @@ function ActionCard({ action, busy, flat = false }: { action: PreparedAction; bu
   const labels = capabilityLabels[action.toolKey as keyof typeof capabilityLabels];
   const title = action.summaryKey === "home:prepared_translation_summary" ? t("home:prepared_translation_title")
     : action.summaryKey === "home:prepared_transcription_summary" ? t("home:prepared_transcription_title")
+    : action.media ? t(mediaTitles[action.summaryKey as keyof typeof mediaTitles])
     : action.knowledge ? t("home:prepared_knowledge_title") : labels ? t(labels.title) : action.title;
   // The files are the receipt's items; the summary keeps to one line of what will happen.
   const asmrTranscription = action.summaryKey === "home:prepared_transcription_summary" && action.summaryValues?.mode === "japanese_asmr";
@@ -69,7 +73,7 @@ function ActionCard({ action, busy, flat = false }: { action: PreparedAction; bu
     ...(action.summaryKey === "home:prepared_transcription_summary" ? { model: modelName(action.summaryValues.model, t) } : {}) } : undefined;
   const summary = action.knowledge ? knowledgeSavedSummary(action, t) ?? knowledgeChangesSummary(action.knowledge, t)
     : asmrTranscription ? t("home:prepared_transcription_asmr_summary", values)
-    : action.summaryKey ? t(action.summaryKey, values) : action.summary;
+    : action.summaryKey ? t(action.summaryKey, action.media && action.summaryValues ? mediaSummaryValues(t as never, action.summaryValues) : values) : action.summary;
   const focusCollectionId = objectValue(action.result).focusCollectionId;
   const pipeline = pipelineLines(action.summaryValues, t, i18n.resolvedLanguage || i18n.language);
   const Icon = { ready: Play, running: Loader2, completed: CheckCircle2, failed: XCircle, dismissed: PauseCircle }[action.status];
@@ -112,6 +116,13 @@ function ActionCard({ action, busy, flat = false }: { action: PreparedAction; bu
       {pipeline.length > 0 && <div className="flex items-start gap-1.5 text-xs leading-5 text-foreground/80" data-testid="prepared-pipeline">
         <Workflow aria-hidden className="mt-1 size-3 shrink-0 text-muted-foreground" />
         <div className="min-w-0 [overflow-wrap:anywhere]">{pipeline.map((line, index) => <p key={index} className={index ? "text-muted-foreground" : undefined}>{line}</p>)}</div>
+      </div>}
+      {action.media && (action.media.losses.length > 0 || action.media.replaces.length > 0) && <div className="flex items-start gap-1.5 rounded-smooth-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-1.5 text-xs leading-5 text-amber-700 dark:text-amber-300" data-testid="prepared-media-warnings">
+        <AlertTriangle aria-hidden className="mt-1 size-3 shrink-0" />
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          {action.media.losses.map(loss => <p key={loss.code}>{mediaLossText(t as never, loss)}</p>)}
+          {action.media.replaces.length > 0 && <p>{t(replaceWarningKey(), { count: action.media.replaces.length })} {action.media.replaces.slice(0, 5).join(", ")}{action.media.replaces.length > 5 ? " …" : ""}</p>}
+        </div>
       </div>}
       {action.error && <p className="text-xs leading-5 text-destructive [overflow-wrap:anywhere]">{actionErrorMessage(action.error, t)}</p>}
       {action.knowledge && <AgentKnowledgeChanges action={action} />}

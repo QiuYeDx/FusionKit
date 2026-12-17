@@ -555,12 +555,17 @@ encode 模块给出基础名与扩展名。目录取源文件旁，或用户指�
 - **界面**：Mac 没有 AV1 硬件编码，隐藏“使用显卡加速”；“回收站”显示为“废纸篓”。
 - **未验证**：M1–M3、较旧的 macOS、长视频、含转写组件的完整安装包。
 
+### 13. Agent 专用通道（I5，2026-12-16）
+
+`agent-inspect`、`agent-plan`、`agent-start`、`agent-tasks`、`agent-cancel` 由 `electron/main/media-converter/agent/service.ts` 处理，是唯一接收或返回路径的通道。`MediaQueue.enqueuePlanned` 把已计划的文件直接作为 `queued` 条目加入，条目带 `origin: "agent"` 并写入 `state.json`。行为见 module-agent 的 R-AGENT-03，方案见 module-agent 设计。
+
 ## 代码落点
 
 | 路径 | 作用 |
 | --- | --- |
 | `electron/main/media-converter/index.ts` | 注册与关停 |
 | `electron/main/media-converter/ipc.ts` | 通道与信任 |
+| `electron/main/media-converter/agent/service.ts` | Agent 专用通道：检查、计划、启动、任务、取消 |
 | `electron/main/media-converter/test-hooks.ts` | 测试开关 |
 | `electron/main/media-converter/engine/runtime.ts` | 运行时校验与缓存 |
 | `electron/main/media-converter/engine/probe.ts` | 预检、探测、规范化 |

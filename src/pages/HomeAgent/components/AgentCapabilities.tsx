@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { ArrowUpRight, Blocks } from "lucide-react";
 import { AGENT_CAPABILITIES } from "@/agent/capability-catalog";
+import { mediaConverterAvailable } from "@/services/media-converter/agent-media";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ScrollableDialog, ScrollableDialogContent, ScrollableDialogHeader } from "@/components/qiuye-ui/scrollable-dialog";
@@ -16,6 +17,7 @@ export const capabilityLabels = {
   extractor: { title: "home:capability_extractor", description: "home:capability_extractor_description" },
   localSubtitleTranscriber: { title: "home:capability_local", description: "home:capability_local_description" },
   nameTranslator: { title: "home:capability_names", description: "home:capability_names_description" },
+  mediaConverter: { title: "home:capability_media", description: "home:capability_media_description" },
 } as const;
 
 export default function AgentCapabilities() {
@@ -33,7 +35,7 @@ export default function AgentCapabilities() {
       </ScrollableDialogHeader>
       <ScrollableDialogContent className="p-0 [&_[data-dialog-body-measure]]:p-3 [&_[data-dialog-body-measure]]:min-w-0 [&_[data-slot=scroll-area-viewport]>div]:!block" fadeMasks fadeMaskHeight={20}>
         <div className="space-y-1" data-testid="agent-capabilities-list">
-          {AGENT_CAPABILITIES.map(capability => {
+          {AGENT_CAPABILITIES.filter(capability => capability.toolKey !== "mediaConverter" || mediaConverterAvailable()).map(capability => {
             const labels = capabilityLabels[capability.toolKey as keyof typeof capabilityLabels];
             if (!labels) return null;
             return <div key={capability.toolKey} className="flex items-start gap-3 rounded-smooth-lg p-2 hover:bg-muted/40">

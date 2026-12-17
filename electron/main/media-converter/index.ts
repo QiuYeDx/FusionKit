@@ -6,6 +6,7 @@ import path from 'node:path';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
+import { MediaAgentService } from './agent/service';
 import { MediaCapabilities } from './engine/capabilities';
 import { MediaConversionExecutor } from './engine/executor';
 import { endOrphanedTools } from './engine/media-tools';
@@ -134,8 +135,12 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
     mediaQueue.restore(),
   ]).then(() => undefined, error => log('The media converter could not get ready.', error));
 
+  const agent = new MediaAgentService({
+    queue: mediaQueue, prober, capabilities, platform, log,
+    wouldReplace: (directory, baseName, extension) => outputs.wouldReplace(directory, baseName, extension),
+  });
   const handlers = createMediaConverterHandlers({
-    queue: mediaQueue, capabilities, dialog: options.dialog ?? dialog, getWindow, log,
+    queue: mediaQueue, agent, capabilities, dialog: options.dialog ?? dialog, getWindow, log,
     reveal: mediaConverterRevealer(hooks.reveal, electronShell),
     drop: options.drop,
   });

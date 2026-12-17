@@ -32,9 +32,8 @@ const EXPERIMENTAL_TOOLS: ToolTileItem[] = [
 ];
 
 /**
- * Tools that work on audio and video files, shown only where their engine runs (Windows until I4). Declared
- * here, outside the classic and featured lists the agent capability catalog is checked against: the agent
- * cannot run them yet (I5).
+ * Tools that work on audio and video files, shown only where their engine runs. Agents run the media converter
+ * (AGENT_CAPABILITIES); the audio recorder is the user's alone. The capability catalog test names both.
  */
 const MEDIA_TOOLS: ToolTileItem[] = [
   { id: "mediaConverter", titleKey: "tools:fields.media_converter", descKey: "tools:field_desc.media_converter",

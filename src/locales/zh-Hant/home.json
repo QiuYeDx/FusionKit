@@ -604,5 +604,30 @@
       "description": "字幕翻譯中斷時 FusionKit 會留下復原紀錄。掃描資料夾後，可以從中斷的位置繼續翻譯。",
       "fusionkit": "掃描 `{{path}}` 裡的字幕翻譯復原紀錄，把還沒完成的翻譯任務繼續做完。"
     }
-  }
+  },
+  "capability_media": "影音轉換",
+  "capability_media_description": "壓縮影片、轉換格式或擷取音訊，全程在本機處理；輸入檔案路徑即可準備，並可查看進度。",
+  "prepared_media_compress_summary": "{{count}} 個影片 · {{quality}} · {{codec}} · {{resolution}} · {{location}}",
+  "prepared_media_compress_summary_one": "{{count}} 個影片 · {{quality}} · {{codec}} · {{resolution}} · {{location}}",
+  "prepared_media_convert_summary": "{{count}} 個檔案 → {{format}} · {{quality}} · {{location}}",
+  "prepared_media_convert_summary_one": "{{count}} 個檔案 → {{format}} · {{quality}} · {{location}}",
+  "prepared_media_extract_summary": "{{count}} 個檔案 · {{format}} · {{location}}",
+  "prepared_media_extract_summary_one": "{{count}} 個檔案 · {{format}} · {{location}}",
+  "task_skipped": "已跳過",
+  "task_checking": "正在檢查",
+  "task_not_started": "未開始",
+  "task_input_changed": "原檔案已變更",
+  "action_error_media_overwrite": "只有你在最新的訊息中明確要求覆蓋時，才會取代既有檔案。",
+  "action_error_media_none": "該路徑下沒有音訊或影片檔案。",
+  "action_error_media_nothing": "沒有可以轉換的檔案。",
+  "action_error_media_too_many": "一次最多處理 100 個檔案，請減少檔案或選擇較小的資料夾。",
+  "action_error_media_directory": "輸出資料夾不存在或無法使用。",
+  "action_error_media_platform": "影音轉換只支援 Windows 和搭載 Apple 晶片的 Mac。",
+  "action_error_media_already_target": "已經是目標格式，無需轉換。",
+  "action_error_media_changed": "檔案在檢查後被修改，未處理。請重新準備。",
+  "action_error_media_queue_full": "轉換佇列已滿，請先清理既有任務。",
+  "tool_name_media_inspect": "查看媒體資訊",
+  "tool_name_media_prepare": "準備影音轉換",
+  "tool_name_media_tasks": "查看轉換任務",
+  "action_error_media_path": "只能使用你在對話中輸入的路徑（或其中的檔案），請直接寫出完整路徑。"
 }

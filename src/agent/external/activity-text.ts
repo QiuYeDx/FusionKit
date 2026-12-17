@@ -1,10 +1,11 @@
 import type { ActivityRecord } from "./activity";
+import { mediaSummaryValues } from "@/services/media-converter/agent-labels";
 import { isExternalToolName } from "./catalog";
 
 /** A translate function from the setting namespace. */
 type T = (key: string, options?: Record<string, unknown>) => string;
 
-export const ACTIVITY_RESULT_KEYS = ["written", "unchanged", "imported", "total", "queued", "files", "skipped", "failed", "renamed", "restored"] as const;
+export const ACTIVITY_RESULT_KEYS = ["written", "unchanged", "imported", "total", "queued", "files", "skipped", "failed", "renamed", "restored", "conversions", "replaced"] as const;
 type ResultKey = (typeof ACTIVITY_RESULT_KEYS)[number];
 const KNOWN_ERRORS = ["read_only", "not_permitted", "declined_by_user", "confirmation_expired", "cancelled", "tool_timeout", "fusionkit_window_unavailable",
   "revision_conflict", "invalid_arguments", "tool_failed"] as const;
@@ -21,7 +22,7 @@ export function activitySentence(t: T, record: ActivityRecord): string {
   const summary = record.note?.summary;
   if (summary) {
     const content = summary.content ? t(`setting:external_agent.confirm.content.${summary.content}`) : "";
-    return t(`setting:external_agent.activity.done.${summary.key}`, { ...summary.values, content });
+    return t(`setting:external_agent.activity.done.${summary.key}`, { ...(summary.action === "media" ? mediaSummaryValues(t, summary.values) : summary.values), content });
   }
   const document = record.note?.target?.documentName;
   const action = toolLabel(t, record.tool);
@@ -52,7 +53,7 @@ export function activityBadges(t: T, record: ActivityRecord): ActivityBadge[] {
 export function activityResults(t: T, record: ActivityRecord): string[] {
   const result = record.note?.result;
   if (!result) return [];
-  return ACTIVITY_RESULT_KEYS.filter((key: ResultKey) => typeof result[key] === "number" && (key !== "skipped" && key !== "failed" && key !== "unchanged" || result[key] > 0))
+  return ACTIVITY_RESULT_KEYS.filter((key: ResultKey) => typeof result[key] === "number" && (key !== "skipped" && key !== "failed" && key !== "unchanged" && key !== "replaced" || result[key] > 0))
     .map((key: ResultKey) => t(`setting:external_agent.activity.result.${key}`, { count: result[key] }));
 }
 

@@ -12,6 +12,7 @@ import { encodingSchema } from "@/subtitle-studio/domain";
 import { transcriptionTaskConfigSchema } from "@/subtitle-studio/transcription/task-contract";
 import { transcriptionModelMismatch } from "@/subtitle-studio/transcription-model-profiles";
 import type { DocumentSummary, StudioResult } from "@/subtitle-studio/ipc-contract";
+import { mediaConverterAvailable } from "@/services/media-converter/agent-media";
 import { AGENT_CAPABILITIES } from "./capability-catalog";
 import { SettingsResolver } from "./tool-page-settings";
 import { translationDraftMemory } from "@/services/subtitle-studio/translation-draft";
@@ -36,7 +37,7 @@ const LOCAL_RESOURCES_HINT = "Local transcription is not ready on this computer.
   + "and offer to open it (open_app_page with page subtitle_studio and studioView resources). For the NVIDIA pack, suggest the CPU or installing the pack there. "
   + "If the transcription program itself is not ready, suggest restarting FusionKit or the help page (open_app_page help). Do not retry until the user says it is ready.";
 export const succeeded = (data: unknown): PreparedActionResult => ({ success: true, data });
-function receipt(phase: PreparedActionReceipt["phase"], items: PreparedActionReceipt["items"]): PreparedActionReceipt {
+export function receipt(phase: PreparedActionReceipt["phase"], items: PreparedActionReceipt["items"]): PreparedActionReceipt {
   const bounded = items.slice(0, 50).map(item => ({ ...item, name: safeText(item.name) }));
   const failureCount = bounded.filter(item => item.status === "failed").length;
   return { phase, total: bounded.length, successCount: bounded.length - failureCount, failureCount, items: bounded };
@@ -75,7 +76,7 @@ export async function run<S extends z.ZodType>(schema: S, input: unknown, option
   }
 }
 /** What the user of this session wrote; another session's words never authorize anything here. */
-function sessionMessages(sessionId: string) {
+export function sessionMessages(sessionId: string) {
   return useAgentStore.getState().slots[sessionId]?.session.messages ?? [];
 }
 function redactSecrets(text: string): string {
@@ -148,8 +149,9 @@ const emptySchema = z.object({}).strict();
 const pageSchema = z.object(page).strict();
 
 export const modernAgentTools = {
-  list_agent_capabilities: tool({ description: "Discover FusionKit's seven official featured/classic tools, their routes and supported actions. Experimental tools are not included. Route links do not start tasks.",
-    inputSchema: emptySchema, execute: (args, options) => run(emptySchema, args, options, async () => succeeded({ tools: AGENT_CAPABILITIES })) }),
+  list_agent_capabilities: tool({ description: "Discover FusionKit's official tools (featured, classic and the media converter), their routes and supported actions. Experimental tools are not included. Route links do not start tasks.",
+    inputSchema: emptySchema, execute: (args, options) => run(emptySchema, args, options, async () => succeeded({ tools: AGENT_CAPABILITIES.map(item => item.toolKey !== "mediaConverter" || mediaConverterAvailable() ? item
+      : { ...item, available: false, reason: "platform_unsupported: the media converter runs on Windows and on Macs with Apple silicon only." }) })) }),
   list_studio_documents: tool({ description: "Search the subtitle studio library. Returns documentId and revision for preparing translation, bounded metadata only. Supports imported subtitles and transcribed media documents.",
     inputSchema: listStudioDocumentsSchema, execute: (args, options) => run(listStudioDocumentsSchema, args, options, async (input, ctx) => {
       const snapshot = unwrap(await studio().listDocuments({ offset: input.offset, pageSize: input.limit, query: input.query, format: input.format, status: input.status }));

@@ -67,6 +67,8 @@ const persistedItemSchema = z.strictObject({
   log: z.string().max(QUEUE_LIMITS.logTailBytes).nullable(),
   addedAt: timestamp,
   finishedAt: timestamp.nullable(),
+  /** An agent started it; absent for the user's own items. */
+  origin: z.literal('agent').optional(),
 });
 const stateFileSchema = z.object({
   version: z.literal(1),

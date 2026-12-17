@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { AudioLines, BookOpenText, ChevronRight, Eye, FileInput, FileOutput, Files, FolderOpen, Languages, Loader2, PencilLine, Scissors, Undo2, type LucideIcon } from "lucide-react";
+import { AudioLines, BookOpenText, ChevronRight, Eye, FileInput, FileOutput, Files, Film, FolderOpen, Languages, Loader2, PencilLine, Scissors, Undo2, type LucideIcon } from "lucide-react";
 import { toast } from "@/utils/toast";
 import { Button } from "@/components/ui/button";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -12,13 +12,14 @@ import { studioDocumentPath } from "@/pages/Tools/Subtitle/SubtitleStudio/naviga
 
 const ICONS: Record<ActivityAction, LucideIcon> = {
   import: FileInput, translation: Languages, structure: Scissors, export: FileOutput,
-  transcription: AudioLines, knowledge: BookOpenText, files: Files, rename: PencilLine,
+  transcription: AudioLines, knowledge: BookOpenText, files: Files, rename: PencilLine, media: Film,
 };
 /** Changes recorded without a summary (refused before the window saw them) still show what kind they were. */
 const TOOL_ACTIONS: Partial<Record<string, ActivityAction>> = {
   import_studio_subtitles: "import", create_studio_translation_track: "translation", write_studio_translations: "translation",
   split_studio_cue: "structure", insert_studio_cue: "structure", export_studio_document: "export", start_studio_transcription: "transcription",
   prepare_knowledge_changes: "knowledge", convert_subtitle_files: "files", extract_subtitle_language: "files", rename_paths: "rename", undo_name_changes: "rename",
+  start_media_conversion: "media", cancel_media_task: "media",
 };
 const TONES: Record<ActivityTone, string> = {
   neutral: "border-border text-muted-foreground",

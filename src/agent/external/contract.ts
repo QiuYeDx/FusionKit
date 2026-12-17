@@ -61,7 +61,7 @@ export const EXTERNAL_PERMISSION_CODES = [
   "import_studio_subtitles", "create_studio_translation_track", "write_studio_translations",
   "split_studio_cue", "insert_studio_cue", "export_studio_document", "start_studio_transcription",
   "prepare_knowledge_changes", "convert_subtitle_files", "extract_subtitle_language",
-  "rename_paths", "undo_name_changes", "overwrite_files",
+  "rename_paths", "undo_name_changes", "start_media_conversion", "cancel_media_task", "overwrite_files",
 ] as const;
 export type ExternalPermissionCode = typeof EXTERNAL_PERMISSION_CODES[number];
 /** deny: refused; ask: the user confirms in FusionKit; allow: runs without asking. */

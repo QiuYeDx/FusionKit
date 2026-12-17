@@ -450,7 +450,8 @@
         "knowledge": "翻訳資料の変更",
         "structure": "字幕構成の変更",
         "files": "字幕ファイルの変換",
-        "rename": "ファイル名の変更"
+        "rename": "ファイル名の変更",
+        "media": "メディアの変換"
       },
       "summary": {
         "import": "{{count}} 個のパスにある字幕を字幕ワークベンチに読み込みます。",
@@ -468,7 +469,14 @@
         "extract_source": "{{count}} 件の二言語字幕から {{language}} だけを残します。新しいファイルは元のファイルの横に保存し、同名のファイルには番号を付けます。",
         "extract_directory": "{{count}} 件の二言語字幕から {{language}} だけを残し、新しいファイルを「{{directory}}」に保存します。同名のファイルには番号を付けます。",
         "rename_paths": "以下の {{count}} 件のファイル・フォルダーを外部エージェントが示した名前に変更します。深い階層から順に実行し、失敗したときは元に戻します。完了後も元に戻せます。",
-        "undo_rename": "外部エージェントによる以前の名前変更を元に戻し、ファイルとフォルダーを元の名前にします。"
+        "undo_rename": "外部エージェントによる以前の名前変更を元に戻し、ファイルとフォルダーを元の名前にします。",
+        "media_compress": "{{count}} 件の動画を圧縮します：{{quality}}、{{codec}}、{{resolution}}。出力は{{location}}に保存します。",
+        "media_convert": "{{count}} 件のファイルを {{format}} に変換します。再エンコードが必要な場合は「{{quality}}」を使います。出力は{{location}}に保存します。",
+        "media_extract": "{{count}} 件のファイルから音声を抽出します。形式：{{format}}。出力は{{location}}に保存します。",
+        "media_compress_one": "{{count}} 件の動画を圧縮します：{{quality}}、{{codec}}、{{resolution}}。出力は{{location}}に保存します。",
+        "media_convert_one": "{{count}} 件のファイルを {{format}} に変換します。再エンコードが必要な場合は「{{quality}}」を使います。出力は{{location}}に保存します。",
+        "media_extract_one": "{{count}} 件のファイルから音声を抽出します。形式：{{format}}。出力は{{location}}に保存します。",
+        "cancel_media": "「{{name}}」の変換をキャンセルします。未完成の出力は削除され、元のファイルはそのまま残ります。"
       },
       "content": {
         "source": "原文",
@@ -562,7 +570,11 @@
         "restored": "{{count}} 件の名前を復元",
         "queued_one": "文字起こし {{count}} 件を待機列に追加",
         "files_one": "{{count}} ファイルを書き出し",
-        "restored_one": "{{count}} 件の名前を復元"
+        "restored_one": "{{count}} 件の名前を復元",
+        "replaced": "既存ファイル {{count}} 件を置き換え",
+        "replaced_one": "既存ファイル {{count}} 件を置き換え",
+        "conversions": "変換タスク {{count}} 件を追加",
+        "conversions_one": "変換タスク {{count}} 件を追加"
       },
       "error": {
         "read_only": "読み取り専用のため変更は拒否されました。",
@@ -642,7 +654,11 @@
         "inspect_name_paths": "名前を変更する項目を確認",
         "rename_paths": "ファイル名を変更",
         "undo_name_changes": "名前の変更を元に戻す",
-        "open_fusionkit_page": "ページを開く"
+        "open_fusionkit_page": "ページを開く",
+        "inspect_media_files": "メディア情報の確認",
+        "start_media_conversion": "メディアの変換",
+        "get_media_tasks": "変換タスクの確認",
+        "cancel_media_task": "変換のキャンセル"
       },
       "done": {
         "import": "{{count}} 件のパスから字幕スタジオに字幕を読み込みました",
@@ -669,7 +685,14 @@
         "convert_directory_one": "{{count}} 件の字幕ファイルを {{format}} に変換し、「{{directory}}」に保存しました",
         "extract_source_one": "{{count}} 件の二言語字幕から {{language}} を抽出し、元のファイルの横に保存しました",
         "extract_directory_one": "{{count}} 件の二言語字幕から {{language}} を抽出し、「{{directory}}」に保存しました",
-        "rename_paths_one": "{{count}} 件のファイル・フォルダーを外部エージェントが示した名前に変更しました"
+        "rename_paths_one": "{{count}} 件のファイル・フォルダーを外部エージェントが示した名前に変更しました",
+        "media_compress": "{{count}} 件の動画を圧縮（{{quality}}、{{codec}}、{{resolution}}）。出力は{{location}}に保存",
+        "media_compress_one": "{{count}} 件の動画を圧縮（{{quality}}、{{codec}}、{{resolution}}）。出力は{{location}}に保存",
+        "media_convert": "{{count}} 件のファイルを {{format}} に変換。出力は{{location}}に保存",
+        "media_convert_one": "{{count}} 件のファイルを {{format}} に変換。出力は{{location}}に保存",
+        "media_extract": "{{count}} 件のファイルから音声を抽出（{{format}}）。出力は{{location}}に保存",
+        "media_extract_one": "{{count}} 件のファイルから音声を抽出（{{format}}）。出力は{{location}}に保存",
+        "cancel_media": "「{{name}}」の変換をキャンセル"
       },
       "changes_count_one": "変更 {{count}} 件",
       "undone_toast_one": "{{count}} 件の名前を元に戻しました"
@@ -691,7 +714,8 @@
         "studio": "字幕スタジオ",
         "knowledge": "翻訳資料",
         "files": "ファイルツール",
-        "safety": "追加の制限"
+        "safety": "追加の制限",
+        "media": "音声・動画"
       },
       "overwrite_files": "既存ファイルの上書き",
       "codes": {
@@ -708,7 +732,9 @@
         "extract_subtitle_language": "対訳字幕から 1 言語を取り出して新しいファイルを書き出します。",
         "rename_paths": "Agent が示した名前でファイルとフォルダーの名前を変更します。",
         "undo_name_changes": "名前の変更を取り消して元の名前に戻します。",
-        "overwrite_files": "既存ファイルを置き換える操作（上書きでの書き出し・変換・抽出）はこの項目も満たす必要があり、より厳しい方が適用されます。"
+        "overwrite_files": "既存ファイルを置き換える操作（上書きでの書き出し・変換・抽出）はこの項目も満たす必要があり、より厳しい方が適用されます。",
+        "start_media_conversion": "動画の圧縮、形式の変換、音声の抽出を行い、新しいファイルを書き出します。",
+        "cancel_media_task": "Agent が開始した変換をキャンセルします。自分で開始したタスクには影響しません。"
       }
     },
     "templates": {

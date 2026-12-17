@@ -24,7 +24,7 @@ export function isModernToolResult(toolName: string) {
 
 const classicLabels = { translate: "home:capability_translator", convert: "home:capability_converter", extract: "home:capability_extractor" } as const;
 const classicPaths = { translate: "/tools/subtitle/translator", convert: "/tools/subtitle/converter", extract: "/tools/subtitle/extractor" } as const;
-const TASK_QUERIES = ["get_studio_tasks", "get_local_transcription_status", "get_classic_subtitle_tasks"];
+const TASK_QUERIES = ["get_studio_tasks", "get_local_transcription_status", "get_classic_subtitle_tasks", "get_media_tasks"];
 
 const dataOf = (result: ToolResult) => result.data && typeof result.data === "object" ? result.data as Record<string, any> : {};
 
@@ -70,6 +70,7 @@ export function toolResultSummary(result: ToolResult, t: TFunction): string | un
     collections: Number(data.pagination?.collections?.total ?? (Array.isArray(data.collections) ? data.collections.length : 0)) });
   if (result.toolName === "list_translation_knowledge_catalog") return t("home:result_knowledge_catalog", { collections: Number(data.pagination?.collections?.total ?? 0), presets: Number(data.pagination?.presets?.total ?? 0) });
   if (typeof data.total === "number") return t("home:result_found", { count: data.total });
+  if (result.toolName === "inspect_media_files" && Array.isArray(data.files)) return t("home:result_found", { count: data.files.length });
   if (Array.isArray(data.tools)) return t("home:result_capabilities", { count: data.tools.length });
   return undefined;
 }

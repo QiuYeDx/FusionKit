@@ -92,10 +92,14 @@ export type PlanConfirmationCode = z.infer<typeof planConfirmationCodeSchema>;
  * `mp4_default_subtitle_forced`, `mp4_default_audio_forced`, `duration_unverified`,
  * `output_name_collision`) only inform.
  */
-export const PLAN_LOSS_CODES: readonly PlanWarningCode[] = [
+const PLAN_LOSSES = [
   'subtitle_dropped', 'attachment_dropped', 'cover_dropped', 'chapters_dropped', 'subtitle_styling_lost', 'hdr_tonemapped',
   'dolby_vision_rpu_dropped', 'downmixed_to_stereo', 'chroma_subsampled',
-];
+] as const satisfies readonly PlanWarningCode[];
+export const PLAN_LOSS_CODES: readonly PlanWarningCode[] = PLAN_LOSSES;
+/** What an agent's plan reports per file: those losses, and what a plan has to have confirmed. */
+export type AgentLoss = (typeof PLAN_LOSSES)[number] | PlanConfirmationCode;
+export const isPlanLoss = (code: PlanWarningCode): code is (typeof PLAN_LOSSES)[number] => PLAN_LOSS_CODES.includes(code);
 
 // ── Runtime status ─────────────────────────────────────────────────────────────────────────────
 
@@ -827,7 +831,7 @@ export type AddFilesResult = z.infer<typeof addFilesResultSchema>;
 // ── IPC ────────────────────────────────────────────────────────────────────────────────────────
 // module-engine design §8. One strict request schema per channel of `channels.ts`; the main process
 // answers only the main frame of the application window and every result is `{ok: true, value}` or
-// `{ok: false, error: {code}}`. Paths never reach the renderer, and the renderer never sends one:
+// `{ok: false, error: {code}}`. Outside the agent channels, paths never reach the renderer, and the renderer never sends one:
 // a drop's paths are taken by the preload from the dropped `File`s, and the dialogs run in the main process.
 
 /** What `pick-files` offers in the main-process dialog. */
@@ -836,6 +840,109 @@ export type PickFileFilter = (typeof PICK_FILE_FILTERS)[number];
 
 /** A path the preload read from a dropped `File`; the main process checks it again (fully qualified, a regular file, not a %TEMP% copy). */
 const droppedPathSchema = z.string().min(1).max(32_767).regex(/^[^\0]+$/);
+
+// ── Agents ─────────────────────────────────────────────────────────────────────────────────────
+// module-agent design. The assistant and external agents name files by path, so these requests take
+// paths and answer the paths of the tasks an agent started; every other channel stays without paths
+// (AC-ENGINE-07, AC-AGENT-03-8). The caller has authorized the paths; the main process checks the files.
+
+export const AGENT_MEDIA_LIMITS = Object.freeze({
+  /** Files and folders one call names. */
+  paths: 50,
+  /** Files one inspection describes. */
+  inspectFiles: 50,
+  /** Files one conversion call starts: as many as one add of the page. */
+  files: QUEUE_LIMITS.filesPerAdd,
+  taskPage: 50,
+  taskIds: 100,
+});
+
+const agentPathSchema = z.string().min(1).max(4096).regex(/^[^\0]+$/);
+const agentPathsSchema = z.array(agentPathSchema).min(1).max(AGENT_MEDIA_LIMITS.paths);
+export const agentInspectRequestSchema = z.strictObject({ paths: agentPathsSchema, recursive: z.boolean() });
+/** The settings of the page, with `auto` for the codec this computer defaults to: no ffmpeg argument or encoder name can be given. */
+export const agentSettingsSchema = z.discriminatedUnion('task', [
+  compressSettingsSchema.extend({ codec: z.enum([...COMPRESS_CODECS, 'auto']) }), convertSettingsSchema, extractAudioSettingsSchema,
+]);
+export type AgentSettings = z.infer<typeof agentSettingsSchema>;
+/** Beside each source, a folder given by path (for these tasks only), or one the page knows. */
+export const agentOutputSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('source') }),
+  z.strictObject({ mode: z.literal('path'), directory: agentPathSchema }),
+  z.strictObject({ mode: z.literal('known'), directoryId: outputDirectoryIdSchema }),
+]);
+export type AgentOutput = z.infer<typeof agentOutputSchema>;
+export const agentPlanRequestSchema = z.strictObject({ paths: agentPathsSchema, recursive: z.boolean(), settings: agentSettingsSchema, output: agentOutputSchema, conflict: outputConflictSchema });
+export type AgentPlanRequest = z.infer<typeof agentPlanRequestSchema>;
+export const agentPlanIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+export const agentStartRequestSchema = z.strictObject({
+  planId: agentPlanIdSchema,
+  /** The files the plan would replace may be replaced, and its losses are accepted. */
+  accepted: z.strictObject({ replaceExisting: z.boolean(), losses: z.boolean() }),
+});
+export const agentTasksRequestSchema = z.strictObject({
+  taskIds: z.array(itemIdSchema).min(1).max(AGENT_MEDIA_LIMITS.taskIds).optional(),
+  status: z.enum(['all', 'active', 'finished']),
+  offset: z.number().int().min(0).max(100_000),
+  limit: z.number().int().min(1).max(AGENT_MEDIA_LIMITS.taskPage),
+});
+export type AgentTasksRequest = z.infer<typeof agentTasksRequestSchema>;
+export const agentCancelRequestSchema = z.strictObject({ taskId: itemIdSchema });
+
+/** Why a whole agent request did nothing; `limit` comes with `too_many_files`. */
+export const AGENT_REFUSALS = ['no_media_found', 'too_many_files', 'output_directory_unavailable', 'plan_expired', 'confirmation_required',
+  'task_not_found', 'not_started_by_agent', 'not_running'] as const;
+export type AgentRefusal = (typeof AGENT_REFUSALS)[number];
+export interface AgentRefused { status: 'refused'; code: AgentRefusal; limit?: number }
+export type AgentFileCode = ItemFailureCode | 'queue_full';
+export interface AgentRejectedFile { path: string; code: AgentFileCode }
+export interface AgentInspection {
+  status: 'ok';
+  files: { path: string; media: MediaInfo }[];
+  rejected: AgentRejectedFile[];
+  /** More files than one inspection describes were found. */
+  truncated: boolean;
+}
+export interface AgentPlannedFile {
+  path: string;
+  outputs: { fileName: string; container: OutputContainer }[];
+  remuxOnly: boolean;
+  /** What the conversion loses or makes worse (`PLAN_LOSS_CODES`), and `lossy_to_lossless`. */
+  losses: AgentLoss[];
+  /** Names of existing files the outputs replace (overwrite only). */
+  replaces: string[];
+}
+export interface AgentPlan {
+  status: 'ok';
+  /** Null when no file can be converted. It runs once, as planned, within 30 minutes. */
+  planId: string | null;
+  /** With the codec `auto` resolved. */
+  settings: ConversionSettings;
+  /** The output folder; null beside each source. */
+  directory: string | null;
+  files: AgentPlannedFile[];
+  /** Already what was asked for: nothing to do. */
+  skipped: { path: string; reason: PlanSkipCode }[];
+  rejected: AgentRejectedFile[];
+}
+export interface AgentStarted { status: 'ok'; tasks: { taskId: string; path: string }[]; rejected: AgentRejectedFile[] }
+export interface AgentTask {
+  taskId: string;
+  startedBy: 'agent' | 'user';
+  /** The file name and its folder's name; the paths only for a task an agent started. */
+  fileName: string;
+  folderName: string;
+  path: string | null;
+  settings: ConversionSettings | null;
+  state: ItemState;
+  progress: ItemProgress | null;
+  sourceBytes: number | null;
+  outputs: { fileName: string; path: string | null; sizeBytes: number; replaced: boolean }[];
+  warnings: PlanWarningCode[];
+  addedAt: number;
+  finishedAt: number | null;
+}
+export interface AgentTaskPage { status: 'ok'; total: number; tasks: AgentTask[] }
 
 export const mediaConverterRequestSchemas = {
   getSnapshot: z.strictObject({}),
@@ -853,6 +960,11 @@ export const mediaConverterRequestSchemas = {
   revealOutput: z.strictObject({ itemId: itemIdSchema, outputIndex: z.number().int().min(0).max(MAX_STREAMS).optional() }),
   setOptions: queueOptionsPatchSchema,
   redetectCapabilities: z.strictObject({}),
+  agentInspect: agentInspectRequestSchema,
+  agentPlan: agentPlanRequestSchema,
+  agentStart: agentStartRequestSchema,
+  agentTasks: agentTasksRequestSchema,
+  agentCancel: agentCancelRequestSchema,
 } as const;
 export type MediaConverterMethod = keyof typeof mediaConverterRequestSchemas;
 export type MediaConverterRequest<K extends MediaConverterMethod> = z.infer<(typeof mediaConverterRequestSchemas)[K]>;
@@ -912,6 +1024,11 @@ export interface MediaConverterValues {
   revealOutput: Record<string, never>;
   setOptions: QueueOptions;
   redetectCapabilities: Record<string, never>;
+  agentInspect: AgentInspection | AgentRefused;
+  agentPlan: AgentPlan | AgentRefused;
+  agentStart: AgentStarted | AgentRefused;
+  agentTasks: AgentTaskPage;
+  agentCancel: { status: 'ok' } | AgentRefused;
 }
 
 type MediaConverterInvokers = {

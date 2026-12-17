@@ -6,7 +6,7 @@
 | 日期 | 2026-10-28 |
 | 验证版本 | snapshot-sha256:c2d906fc4c29918290e68a0c2aa3d33d18fbc21831470145fb220aeba77f42a3（基线 a742ec76 + 未提交工作树）。批次 C 修正的独立评审与修复（2026-10-28）后取得：在最后一次代码修改（`engine/executor.ts`、`executor.test.ts`）与 engine design §11 的修改、全部检查的重跑与证据写入之后，更新 T-ENGINE-05、T-ENGINE-06、T-ENGINE-07、T-ENCODE-01 四份记录并写入 FIXUP-C-check-spec.txt 之前；这些文件的这次改动未计入。工作树中还有其他任务的文件，快照包含它们。此时的文件 sha256 前 12 位：`engine/executor.ts` 7dfb9f0b1a3b，`executor.test.ts` 411a7588fa6e，engine design.md 681c032ce2a4；其余批次 C 修正改过的源文件与下述批次 C 修正时相同（`contract.ts` f088a18910e4，`queue/queue.ts` c62fc626049d，`queue/types.ts` e2d75d204f5f，`ipc.ts` 1345ed1d1f70，`plan/stream-plan.ts` 8b491a782e0b，`plan/types.ts` d1ee7cfded4c）。评审之前的验证版本与说明：snapshot-sha256:2f201d53b059332cb0e6f9dc79dd3d6616d307b1086a3746b5ff9dd816aea715（基线 a742ec76 + 未提交工作树）。批次 C 修正（2026-10-28）后取得：在最后一次代码修改、受影响检查的重跑与证据文件写入之后，更新 T-ENGINE-05、T-ENGINE-06、T-ENGINE-07、T-ENCODE-01 四份记录并写入 FIXUP-C-check-spec.txt 之前；这些文件的这次改动未计入。工作树中还有其他任务的文件，快照包含它们。此时批次 C 修正改过的文件 sha256 前 12 位：`contract.ts` f088a18910e4，`queue/queue.ts` c62fc626049d，`queue/types.ts` e2d75d204f5f，`engine/executor.ts` 7bbc95cfd44d，`ipc.ts` 1345ed1d1f70，`plan/stream-plan.ts` 8b491a782e0b，`plan/types.ts` d1ee7cfded4c，`queue.test.ts` 3804c62b1a5a，`executor.test.ts` 0961d9822a8e，`ipc.test.ts` 96a24113d1c4，`plan/stream-plan.test.ts` cafa28d8d09e，engine design.md dca0ac38db09，encode design.md 3e39a493f5dd。批次 C 修正之前的验证版本与说明：snapshot-sha256:ad1de92a7b558cbc5aeceffb469afa3c646fb764d13f5cad38a2e5722a8d04ca（基线 a742ec76 + 未提交工作树）。在评审的最后一次代码修改、全部重新验证与证据文件写入之后取得；本记录文件的写入未计入。此时各文件 sha256 前 12 位：`media-converter/ipc.ts` 726b261beb5a，`media-converter/index.ts` 48481bb16983，`preload/media-converter-api.ts` 225420a887fe，`channels.ts` 072f373c39ec，`contract.ts` 66cd9c88b195，`ipc.test.ts` dece03d0d505，`composition.test.ts` ed9913252d4c；`electron/main/index.ts` 与 `electron/preload/index.ts` 的 blob 为 1f90db78… 与 a92ae621…（评审未改动）。工作树中还有其他任务的智能体正在修改的文件，快照包含它们。 |
 | 环境 | Windows 11 Pro 10.0.26200；Node v20.19.4；Vitest 2.1.9；TypeScript 经 `pnpm exec tsc`；Vite 5.4.21（`tsc`、`vite build --mode=test` 与 test/subtitle-studio-provenance 以 IDLE 优先级运行）。本任务的两份测试不运行 ffmpeg/ffprobe，也不校验随附运行时（随附 ffmpeg n8.1.2 LGPL 与 RTX 4070 Ti SUPER 只在下文「回归」中由已有的 capabilities.test.ts 用到，以及评审的变异 R4 中被触发，均为 BELOW_NORMAL 优先级）。没有启动 Electron。输入文件是测试运行时在 test-results/media-converter/ipc-* 与 composition-* 下生成的小文本文件（NTFS 卷 C:），测试结束后删除；拖放用例没有在 %TEMP% 中写任何文件。 |
-| 任务指纹 | 9df8531adf9071d1b062c918d259cc0827e0d93e7bc42b41a9f98930ea4e5130 |
+| 任务指纹 | f04a79c4bf9ee3b8ec5ca1c45448a297c63a91264d484aba0540da16a5faf3cd |
 
 ## 实际结果
 
@@ -226,3 +226,8 @@
 **评审后的说明（2026-10-28）**
 
 - 「转换」任务遇到 `no_encoder_available` 时也会给出 alternatives（规划器按目标容器对应的编码计算）。但转换设置中没有编码可选，界面只应对「压缩」显示「改用 X」。这由 workbench 处理。
+
+**I5 的说明（2026-12-16）**
+
+- I5 修改了 AC-ENGINE-07：增加 Agent 专用通道，其余通道的约束不变（见 changes/2026-12-16-agent-paths-and-overwrite.md）。本任务的指纹随之更新，原指纹为 9df8531adf9071d1b062c918d259cc0827e0d93e7bc42b41a9f98930ea4e5130。
+- 在 macOS 上重跑 ipc.test.ts 与 composition.test.ts，全部通过；两份测试都扩展到新通道，包括非信任来源与错误参数。Windows 上没有重跑。

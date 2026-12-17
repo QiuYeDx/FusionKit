@@ -480,5 +480,30 @@
     "start": "{{count}} 件を開始",
     "start_one": "{{count}} 件を開始",
     "start_none": "開始するファイルはありません"
+  },
+  "agent": {
+    "resolution": "最大 {{size}}p",
+    "location_source": "それぞれの元ファイルの横",
+    "location_directory": "「{{directory}}」",
+    "losses_title": "出力では次の点が変わります。元のファイルはそのまま残ります：",
+    "loss_line": "{{loss}}（{{count}} 件）",
+    "loss_line_one": "{{loss}}（{{count}} 件）",
+    "replace_warning": "既存のファイル {{count}} 件を置き換えます。古いファイルは先にごみ箱へ移します：",
+    "replace_warning_one": "既存のファイル {{count}} 件を置き換えます。古いファイルは先にごみ箱へ移します：",
+    "replace_warning_mac": "既存のファイル {{count}} 件を置き換えます。古いファイルは先にゴミ箱へ移します：",
+    "replace_warning_mac_one": "既存のファイル {{count}} 件を置き換えます。古いファイルは先にゴミ箱へ移します：",
+    "loss": {
+      "subtitle_dropped": "一部の字幕が破棄されます",
+      "attachment_dropped": "添付ファイル（フォントなど）が破棄されます",
+      "cover_dropped": "カバー画像が破棄されます",
+      "chapters_dropped": "チャプター情報が破棄されます",
+      "subtitle_styling_lost": "字幕のスタイルが失われます",
+      "hdr_tonemapped": "HDR が SDR に変換されます",
+      "dolby_vision_rpu_dropped": "ドルビービジョンの動的メタデータが破棄されます",
+      "downmixed_to_stereo": "マルチチャンネル音声がステレオになります",
+      "chroma_subsampled": "クロマサンプリングが 4:2:0 に下がります",
+      "lossy_to_lossless": "非可逆の音声をロスレス形式に変換します。サイズは増えますが音質は良くなりません"
+    },
+    "resolution_original": "元の解像度のまま"
   }
 }

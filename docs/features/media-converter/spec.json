@@ -3,7 +3,7 @@
   "feature": "media-converter",
   "tier": "L",
   "risk": "medium",
-  "current_increment": "I1",
+  "current_increment": "I5",
   "modules": [
     {
       "slug": "engine",
@@ -101,7 +101,25 @@
     },
     {
       "id": "I5",
-      "title": "Agent 接入（内置 + MCP）与 0.6.0 发布收尾",
+      "title": "Agent 接入（内置 + MCP）",
+      "status": "verifying",
+      "approval": {
+        "state": "approved",
+        "by": "用户（在发起会话“ASMR转写之外的其他工作”中答复，由该会话转达）",
+        "basis": "2026-12-16 发起会话用选择题询问用户：范围题选「批准」（内置与外部 Agent 可压缩、转换、提取音频并查询进度；外部 Agent 可取消 Agent 发起的任务；不开放 ffmpeg 参数；新增可提交和返回路径的 Agent 专用通道；发布收尾拆到 I6）；覆盖确认题选「完全开放不再询问」，即 Q-05 选 B。未授权提交或推送。",
+        "digest": "78be1a98dd31f3df61d11e199979fb8f23acc9284b50aab76b6282088ce41ef6"
+      },
+      "acceptance": {
+        "state": "pending",
+        "by": "",
+        "basis": "",
+        "digest": "",
+        "record": ""
+      }
+    },
+    {
+      "id": "I6",
+      "title": "0.6.0 发布收尾：许可声明、README、官网与帮助",
       "status": "planning",
       "approval": {
         "state": "pending",
@@ -201,7 +219,7 @@
     },
     {
       "id": "Q-04",
-      "increment": "I5",
+      "increment": "I6",
       "blocking": true,
       "state": "resolved",
       "text": "许可与编解码专利（发布前必须处理，I1–I4 开发不受影响）。转换工具首次把随附 ffmpeg 中的外部编码器（libopenh264、libkvazaar、原生 aac、libmp3lame、libopus、libsvtav1 等）直接交给用户使用。仓库中尚未关闭的 QA-005 包括：Windows 外部库的逐项许可声明、BtbN 提交 ce3c09c1 对应的源码提供、编解码专利审查。另外，Cisco 的 OpenH264 专利许可只覆盖 Cisco 自己分发的二进制，不覆盖 BtbN 从源码静态编译的版本；libkvazaar（HEVC）同样没有专利许可。需要决定：A（推荐）——发布前完成 QA-005 的许可声明与源码提供，保留 openh264/kvazaar 作为 CPU 兜底，并在第三方声明中如实说明；B——从默认降级链中移除 openh264/kvazaar（没有硬件编码器时提示改用 AV1）。本项不构成法律意见。",
@@ -222,6 +240,14 @@
       "state": "resolved",
       "text": "在 macOS 上（I4 之前），工具列表不显示该工具；直接访问路由时，在页内显示「暂不支持此平台」，不跳转。",
       "resolution": "评审 INT-9：工具页导航测试会遍历所有工具路由；在页内显示说明比跳转更清楚。"
+    },
+    {
+      "id": "Q-05",
+      "increment": "I5",
+      "blocking": true,
+      "state": "resolved",
+      "text": "「完全开放」档位下，外部 Agent 用媒体工具覆盖已有文件时是否仍要确认。A：始终确认；B：与其他外部工具一致，「完全开放」和「自定义 → 覆盖：允许」时不再询问，旧文件仍先移到回收站。",
+      "resolution": "2026-12-16 用户选择 B，同步修改 BR-08、R-AGENT-02 与 AC-AGENT-02-3。"
     }
   ],
   "parallel": {

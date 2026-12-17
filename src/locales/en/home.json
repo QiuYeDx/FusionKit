@@ -604,5 +604,30 @@
       "description": "FusionKit leaves recovery records when a subtitle translation stops. Scan a folder to continue from where they left off.",
       "fusionkit": "Scan `{{path}}` for subtitle translation recovery records and finish the translations that are not done yet."
     }
-  }
+  },
+  "capability_media": "Media conversion",
+  "capability_media_description": "Compress video, convert formats or extract audio, all on this computer. Type a file path to prepare it, then check its progress.",
+  "prepared_media_compress_summary": "{{count}} videos · {{quality}} · {{codec}} · {{resolution}} · saved {{location}}",
+  "prepared_media_compress_summary_one": "1 video · {{quality}} · {{codec}} · {{resolution}} · saved {{location}}",
+  "prepared_media_convert_summary": "{{count}} files → {{format}} · {{quality}} · saved {{location}}",
+  "prepared_media_convert_summary_one": "1 file → {{format}} · {{quality}} · saved {{location}}",
+  "prepared_media_extract_summary": "{{count}} files · {{format}} · saved {{location}}",
+  "prepared_media_extract_summary_one": "1 file · {{format}} · saved {{location}}",
+  "task_skipped": "Skipped",
+  "task_checking": "Checking",
+  "task_not_started": "Not started",
+  "task_input_changed": "File changed",
+  "action_error_media_overwrite": "Existing files are replaced only when your latest message asks for it.",
+  "action_error_media_none": "There is no audio or video file at that path.",
+  "action_error_media_nothing": "None of these files can be converted.",
+  "action_error_media_too_many": "At most 100 files at once; name fewer files or a smaller folder.",
+  "action_error_media_directory": "The output folder does not exist or cannot be used.",
+  "action_error_media_platform": "Media conversion works only on Windows and on Macs with Apple silicon.",
+  "action_error_media_already_target": "Already in the target format.",
+  "action_error_media_changed": "The file changed after it was checked and was not processed. Prepare it again.",
+  "action_error_media_queue_full": "The conversion queue is full; clear some tasks first.",
+  "tool_name_media_inspect": "Inspect media files",
+  "tool_name_media_prepare": "Prepare media conversion",
+  "tool_name_media_tasks": "Check conversion tasks",
+  "action_error_media_path": "Only paths you typed in this conversation (or files inside them) can be used. Please write the full path."
 }

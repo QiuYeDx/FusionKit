@@ -3,10 +3,14 @@
 
 由各模块 tasks.md 生成；它不是第二份任务状态来源。
 
-规模：L；风险：medium；当前批次：I1。
+规模：L；风险：medium；当前批次：I5。
 
 | 任务 | 模块 | 标题 | 状态 | 批次 | 需求 | 依赖 | 负责人 | 实施记录 | 集成版本 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T-AGENT-01 | AGENT | 主进程 Agent 入口与队列来源 | 已完成 | I5 | R-AGENT-03 | - | Agent | records/i5/T-AGENT-01.md | - |
+| T-AGENT-02 | AGENT | 外部 Agent 的四个媒体工具 | 已完成 | I5 | R-AGENT-02, R-AGENT-03 | T-AGENT-01 | Agent | records/i5/T-AGENT-02.md | - |
+| T-AGENT-03 | AGENT | 内置 Agent 的任务卡片与能力登记 | 已完成 | I5 | R-AGENT-01, R-AGENT-03 | T-AGENT-01, T-AGENT-02 | Agent | records/i5/T-AGENT-03.md | - |
+| T-AGENT-04 | AGENT | 文档、Skill 与回归 | 已完成 | I5 | R-AGENT-01, R-AGENT-02 | T-AGENT-02, T-AGENT-03 | Agent | records/i5/T-AGENT-04.md | - |
 | T-ENCODE-01 | ENCODE | 兼容矩阵、任务矩阵、流规划与参数骨架 | 已完成 | I1 | R-ENCODE-01, R-ENCODE-06 | T-ENGINE-01 | Agent（批次 A 实施 + 独立评审） | records/i1/T-ENCODE-01.md | - |
 | T-ENCODE-02 | ENCODE | 视频编码器选择链与参数表 | 已完成 | I1 | R-ENCODE-02, R-ENCODE-01 | T-ENCODE-01 | Agent（批次 B 实施 + 独立评审 + 2026-10-28 修正） | records/i1/T-ENCODE-02.md | - |
 | T-ENCODE-03 | ENCODE | 视频正确性：旋转、色彩、HDR、VFR、隔行 | 已完成 | I1 | R-ENCODE-03 | T-ENCODE-02 | Agent（批次 B 实施 + 独立评审 + 2026-10-28 修正） | records/i1/T-ENCODE-03.md | - |
@@ -33,4 +37,5 @@
 | I2 | 智能压缩：目标大小、VMAF 画质目标、压缩前预估、预览对比与画质报告 | planning | pending | pending |
 | I3 | 高阶设置：码控与编码器参数、滤镜与音频处理、自定义预设、GIF/WebP 与无损裁剪 | planning | pending | pending |
 | I4 | macOS 媒体引擎与平台支持 | planning | pending | pending |
-| I5 | Agent 接入（内置 + MCP）与 0.6.0 发布收尾 | planning | pending | pending |
+| I5 | Agent 接入（内置 + MCP） | verifying | approved | pending |
+| I6 | 0.6.0 发布收尾：许可声明、README、官网与帮助 | planning | pending | pending |

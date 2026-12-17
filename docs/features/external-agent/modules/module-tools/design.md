@@ -82,6 +82,7 @@ I1 部分见「宿主」至「工具实现」；I2 部分见「I2：信任与确
 
 | 放行组 | 工具 | 对话框中的类名 |
 | --- | --- | --- |
+| `media_files` | start_media_conversion、cancel_media_task（见 media-converter 的 module-agent） | 转换音视频 |
 | `studio_import` | import_studio_subtitles | 导入字幕 |
 | `studio_translation` | create_studio_translation_track、write_studio_translations | 编辑字幕译文 |
 | `studio_export` | export_studio_document（indexed） | 导出字幕 |
