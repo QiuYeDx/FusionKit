@@ -60,11 +60,14 @@ function manualClock() {
   return clock;
 }
 
+/** A Windows path, or the same path in this computer's form: the process accepts absolute paths of its own system only. */
+const host = (file: string) => process.platform === 'win32' ? file : `/${file.replace(':', '').replaceAll('\\', '/')}`;
+
 let scratch: string;
 const FAKE_FFMPEG = path.resolve(os.tmpdir(), 'fk-fake', 'ffmpeg.exe');
 const FAKE_INPUT = path.resolve(os.tmpdir(), 'fk-fake', 'in.mkv');
 const fakeRequest = (fields: Partial<EncodeProcessRequest> = {}): EncodeProcessRequest => ({
-  ffmpeg: FAKE_FFMPEG, args: [...ffmpegInput(FAKE_INPUT, 'matroska'), '-c', 'copy', '-f', 'matroska', '-y', 'file:C:\\out\\x.mkv'],
+  ffmpeg: FAKE_FFMPEG, args: [...ffmpegInput(FAKE_INPUT, 'matroska'), '-c', 'copy', '-f', 'matroska', '-y', `file:${host('C:\\out\\x.mkv')}`],
   workDirectory: path.join(scratch, 'work'), env: { PATH: 'C:\\x' }, expectedDurationUs: 10_000_000, capBytes: null, outputPath: null, lowUsage: false,
   redaction: { inputs: [FAKE_INPUT] }, ...fields,
 });
@@ -96,15 +99,15 @@ beforeAll(async () => { scratch = await realpath(await mkdtemp(path.join(os.tmpd
 afterAll(async () => { if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
 
 describe('the ffmpeg arguments', () => {
-  const input = 'D:\\Media\\a clip.mkv';
+  const input = host('D:\\Media\\a clip.mkv');
 
   it('pins each input to its probed demuxer, the file protocol and a file: path', () => {
-    expect(ffmpegInput(input, 'matroska')).toEqual(['-f', 'matroska', '-protocol_whitelist', 'file', '-i', 'file:D:\\Media\\a clip.mkv']);
+    expect(ffmpegInput(input, 'matroska')).toEqual(['-f', 'matroska', '-protocol_whitelist', 'file', '-i', `file:${host('D:\\Media\\a clip.mkv')}`]);
     expect(() => ffmpegInput('clip.mkv', 'matroska')).toThrow(TypeError);
     expect(() => ffmpegInput(input, 'lavfi' as never)).toThrow(TypeError);
     expect(() => ffmpegInput(input, 'hls' as never)).toThrow(TypeError);
     // Input options may come first; every -i must be guarded, and one at least must exist.
-    expect(() => assertGuardedInputs(['-re', '-ss', '3', ...ffmpegInput(input, 'mov'), ...ffmpegInput('E:\\b.mp4', 'mov'), 'file:E:\\o.mkv'])).not.toThrow();
+    expect(() => assertGuardedInputs(['-re', '-ss', '3', ...ffmpegInput(input, 'mov'), ...ffmpegInput(host('E:\\b.mp4'), 'mov'), `file:${host('E:\\o.mkv')}`])).not.toThrow();
     for (const unguarded of [
       ['-i', `file:${input}`],
       ['-f', 'matroska', '-i', `file:${input}`],
@@ -113,7 +116,7 @@ describe('the ffmpeg arguments', () => {
       ['-f', 'matroska', '-protocol_whitelist', 'file,http', '-i', `file:${input}`],
       ['-f', 'matroska', '-protocol_whitelist', 'file', '-i', input],
       ['-f', 'matroska', '-protocol_whitelist', 'file', '-i', 'file:relative.mkv'],
-      [...ffmpegInput(input, 'matroska'), '-f', 'mov', '-i', 'file:E:\\b.mp4'],
+      [...ffmpegInput(input, 'matroska'), '-f', 'mov', '-i', `file:${host('E:\\b.mp4')}`],
       ['-f', 'matroska', '-protocol_whitelist', 'file', '-i'],
       ['-c', 'copy', 'out.mkv'],
     ]) expect(() => assertGuardedInputs(unguarded)).toThrow(TypeError);
@@ -138,36 +141,36 @@ describe('the ffmpeg arguments', () => {
     await expect(runEncodeProcess(fakeRequest({ capBytes: 1000 }))).rejects.toThrow(/-fs/);
     await expect(runEncodeProcess(fakeRequest({ args: [...body.slice(0, -1), '-fs', '1000', body.at(-1)!] }))).rejects.toThrow(/-fs/);
     await expect(runEncodeProcess(fakeRequest({ capBytes: 999, args: [...body.slice(0, -1), '-fs', '1000', body.at(-1)!] }))).rejects.toThrow(/-fs/);
-    await expect(runEncodeProcess(fakeRequest({ args: ['-i', 'file:C:\\a.mkv', 'C:\\o.mkv'] }))).rejects.toThrow(/not pinned/);
+    await expect(runEncodeProcess(fakeRequest({ args: ['-i', `file:${host('C:\\a.mkv')}`, host('C:\\o.mkv')] }))).rejects.toThrow(/not pinned/);
     await expect(runEncodeProcess(fakeRequest({ workDirectory: 'work' }))).rejects.toThrow(TypeError);
     await expect(runEncodeProcess(fakeRequest({ expectedDurationUs: -1 }))).rejects.toThrow(TypeError);
     // The file measured for the cap is the one ffmpeg writes, named as a file: URL.
-    await expect(runEncodeProcess(fakeRequest({ outputPath: 'C:\\out\\other.mkv' }))).rejects.toThrow(/output path/);
-    await expect(runEncodeProcess(fakeRequest({ outputPath: 'C:\\out\\x.mkv', args: [...body.slice(0, -1), 'C:\\out\\x.mkv'] }))).rejects.toThrow(/output path/);
-    const measured = fakeRun({ outputPath: 'C:\\out\\x.mkv' });
+    await expect(runEncodeProcess(fakeRequest({ outputPath: host('C:\\out\\other.mkv') }))).rejects.toThrow(/output path/);
+    await expect(runEncodeProcess(fakeRequest({ outputPath: host('C:\\out\\x.mkv'), args: [...body.slice(0, -1), host('C:\\out\\x.mkv')] }))).rejects.toThrow(/output path/);
+    const measured = fakeRun({ outputPath: host('C:\\out\\x.mkv') });
     await measured.ready;
     measured.child.close();
     expect((await measured.result).status).toBe('closed');
   });
 
   it('moves a filter over 8 KB into a file of the working directory', () => {
-    const work = 'C:\\fk\\work\\a1';
+    const work = host('C:\\fk\\work\\a1');
     const long = `${'null,'.repeat(1700)}scale=160:90`;
     const short = 'scale=160:90';
     const { args, files } = externalizeLongFilters(['-filter:v:0', long, '-vf', long, '-af', short, '-filter:a:1', long, '-filter_complex', long], work);
-    expect(args).toEqual(['-/filter:v:0', `file:${work}\\filter-v0.txt`, '-/filter:v', `file:${work}\\filter-v.txt`, '-af', short,
-      '-/filter:a:1', `file:${work}\\filter-a1.txt`, '-filter_complex', long]);
+    expect(args).toEqual(['-/filter:v:0', `file:${work}${path.sep}filter-v0.txt`, '-/filter:v', `file:${work}${path.sep}filter-v.txt`, '-af', short,
+      '-/filter:a:1', `file:${work}${path.sep}filter-a1.txt`, '-filter_complex', long]);
     expect(files.map(file => [path.basename(file.path), file.content.length])).toEqual([['filter-v0.txt', long.length], ['filter-v.txt', long.length],
       ['filter-a1.txt', long.length]]);
     // The limit is 8 KB of UTF-8, and two filters for one stream do not overwrite each other's file.
     expect(externalizeLongFilters(['-vf', 'x'.repeat(ENCODE_PROCESS_POLICY.filterFileBytes)], work).files).toEqual([]);
     expect(externalizeLongFilters(['-vf', `${'x'.repeat(ENCODE_PROCESS_POLICY.filterFileBytes - 1)}é`], work).files).toHaveLength(1);
-    expect(externalizeLongFilters(['-vf', long, '-vf', long], work).args).toEqual(['-/filter:v', `file:${work}\\filter-v.txt`, '-/filter:v', `file:${work}\\filter-v-2.txt`]);
+    expect(externalizeLongFilters(['-vf', long, '-vf', long], work).args).toEqual(['-/filter:v', `file:${work}${path.sep}filter-v.txt`, '-/filter:v', `file:${work}${path.sep}filter-v-2.txt`]);
   });
 
   it('refuses a command line Windows cannot start', async () => {
     const huge = Array.from({ length: 40 }, (_, index) => ['-metadata', `k${index}=${'x'.repeat(900)}`]).flat();
-    await expect(runEncodeProcess(fakeRequest({ args: [...fakeRequest().args.slice(0, -1), ...huge, 'file:C:\\out\\x.mkv'] }))).rejects.toThrow(RangeError);
+    await expect(runEncodeProcess(fakeRequest({ args: [...fakeRequest().args.slice(0, -1), ...huge, `file:${host('C:\\out\\x.mkv')}`] }))).rejects.toThrow(RangeError);
   });
 });
 

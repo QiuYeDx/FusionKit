@@ -159,7 +159,9 @@
     "src/pages/TranslationKnowledge/capture.ts",
     "src/pages/TranslationKnowledge/CaptureDestinationFields.tsx",
     "electron/main/speech-resources/engine/asmr-vad-definition.ts",
-    "resources/speech-resources/manifests/speech-asmr-vad.v1.json"
+    "resources/speech-resources/manifests/speech-asmr-vad.v1.json",
+    "src/utils/toast.ts",
+    "src/store/useNoticeCenterStore.ts"
   ],
   "packages": [
     "yauzl",
@@ -222,24 +224,19 @@
       "reason": "Test-only isolated Electron application build replaces exactly the new transcription runtime module, retaining real renderer, preload, Studio IPC and document repository. No production import is permitted by this scoped entry."
     },
     {
-      "source": "src/pages/TranslationKnowledge/QuickTermDialog.tsx",
-      "package": "sonner",
-      "reason": "The shared explicit term-save dialog uses the existing application toast component for confirmed saves; no legacy tool service is imported."
-    },
-    {
       "source": "src/pages/TranslationKnowledge/labels.ts",
       "package": "i18next",
       "reason": "Type-only TFunction import for localized material language and diagnostic labels; runtime translation is supplied by the consuming view."
     },
     {
-      "source": "src/pages/TranslationKnowledge/KnowledgeCaptureDialog.tsx",
-      "package": "sonner",
-      "reason": "The shared multi-wording save dialog (opened after an applied AI revision) uses the existing application toast component for confirmed saves, like QuickTermDialog; no legacy tool service is imported."
-    },
-    {
       "source": "electron/main/subtitle-studio/transcription/native/japanese-asmr-onnx-vad.ts",
       "package": "onnxruntime-node",
       "reason": "CPU inference inside the isolated ASMR timing worker"
+    },
+    {
+      "source": "src/utils/toast.ts",
+      "package": "sonner",
+      "reason": "The application's one toast wrapper: shows a sonner toast and records it in the notification center. The translation knowledge dialogs use it instead of importing sonner; no legacy tool service is imported."
     }
   ],
   "dynamicAudits": [

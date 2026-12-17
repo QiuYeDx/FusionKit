@@ -79,8 +79,8 @@ export async function detectGpu(options: DetectGpuOptions = {}): Promise<GpuInfo
   const env = options.env ?? process.env;
   const run = options.run ?? runCommand;
   const windows = env.SystemRoot || env.windir || "C:\\Windows";
-  const smiCandidates = [path.join(windows, "System32", "nvidia-smi.exe"),
-    path.join(env.ProgramW6432 || env.ProgramFiles || "C:\\Program Files", "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")];
+  const smiCandidates = [path.win32.join(windows, "System32", "nvidia-smi.exe"),
+    path.win32.join(env.ProgramW6432 || env.ProgramFiles || "C:\\Program Files", "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")];
   for (const smi of smiCandidates) {
     try {
       const found = parseNvidiaSmi(await run(smi, ["--query-gpu=name,driver_version", "--format=csv,noheader"]));
@@ -88,7 +88,7 @@ export async function detectGpu(options: DetectGpuOptions = {}): Promise<GpuInfo
     } catch { /* No driver tool here, or it failed: ask Windows. */ }
   }
   try {
-    const powershell = path.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const powershell = path.win32.join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const output = await run(powershell, ["-NoProfile", "-NonInteractive", "-Command",
       "Get-CimInstance Win32_VideoController | ForEach-Object { \"$($_.Name)|$($_.DriverVersion)\" }"]);
     const found = parseVideoControllers(output);

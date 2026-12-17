@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, readFile, writeFile, rm, symlink, link } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, realpath, writeFile, rm, symlink, link } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,7 +10,7 @@ import { stageWindowsX64Runtime } from './stage-runtime-windows-x64.mjs';
 
 const cleanup = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
 async function fixture(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'studio-win-stage-test-'));
+  const root = await mkdtemp(path.join(await realpath(os.tmpdir()), 'studio-win-stage-test-'));
   t.after(() => rm(root, cleanup));
   return root;
 }

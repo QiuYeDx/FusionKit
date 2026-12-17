@@ -1079,14 +1079,26 @@
         "electron/main/local-subtitle/vad-manager.ts"
       ],
       "baseSourcePath": "electron/main/local-subtitle/vad-manager.ts",
-      "byteSize": 41047,
-      "sha256": "b05263c67ad7aa8f8754f247d2ad03ae4fe587835b851d4be8ebc461ac02fc42",
+      "byteSize": 42454,
+      "sha256": "1f30d56343bbf90c1a5c79093a96fe986071322b211fe6946010068f0af48ac6",
       "edits": [
         {
           "startByte": 0,
           "endByte": 0,
           "removedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "insertedText": "import { type SpeechResourceVadSmoke } from \"../../../../src/speech-resources/contracts\";\n"
+        },
+        {
+          "startByte": 363,
+          "endByte": 363,
+          "removedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "insertedText": "  LOCAL_SUBTITLE_OPERATION_STAGES,\n"
+        },
+        {
+          "startByte": 421,
+          "endByte": 421,
+          "removedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "insertedText": "  type LocalSubtitleOperationStage,\n"
         },
         {
           "startByte": 461,
@@ -1161,13 +1173,37 @@
           "insertedText": "      compatibleBackends: (this.#smokeStandalone ? [\"cpu\"] : [\"cpu\", \"cuda\", \"metal\"]) as Array<\n"
         },
         {
+          "startByte": 15751,
+          "endByte": 15804,
+          "removedSha256": "8db3b4ecb219e4c3f0c0821b38805ee275fe140161c417b9bf41416e6e590483",
+          "insertedText": "      // Standalone VADs (ASMR) are smoked by their own runtime and have no\n      // ASR model dependency, so only the Silero path needs the default model.\n      if (!this.#smokeStandalone) await this.#resolveSmokeModel(context.signal);\n"
+        },
+        {
           "startByte": 17521,
           "endByte": 18335,
           "removedSha256": "d39bb602bf3dff23ea83197d1984367ed8e08a8d04c0d671df68f07731046e27",
           "insertedText": "      if (this.#smokeStandalone) await this.#smokeStandalone(stagedVadPath, context.signal);\n      else {\n        const smokeModel = await this.#resolveSmokeModel(context.signal);\n        throwIfCancelled(context);\n        await this.#smokeVad({ owner, model: smokeModel, vad: {\n              storage: \"managed_staging\",\n              id: definition.resourceId,\n              absolutePath: stagedVadPath,\n              byteSize: definition.byteSize,\n              sha256: definition.sha256,\n            },\n          signal: context.signal,\n        });\n      }\n"
+        },
+        {
+          "startByte": 40305,
+          "endByte": 40305,
+          "removedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "insertedText": "  // Native hosts (e.g. the ASMR worker) throw ready-made error objects, not Error instances.\n  if (isLocalSubtitleErrorObject(error)) {\n    return createLocalSubtitleError(error.code, error.message, {\n      ...(isOperationStage(error.stage) ? { stage: error.stage } : {}),\n    });\n  }\n  // An unrecognized failure is not a file integrity problem. The real cause stays in the main-process log\n  // (it may contain paths, so it never reaches the renderer); the UI falls back to its generic wording.\n  console.error(\"The local subtitle VAD installation failed unexpectedly.\", error);\n"
+        },
+        {
+          "startByte": 40340,
+          "endByte": 40425,
+          "removedSha256": "a1ed037334cff337f5a12f8d135ba9f973a33663db47eefef9d78a5d4f56c4c0",
+          "insertedText": "    \"transcription_failed\",\n    \"The local subtitle VAD installation failed unexpectedly.\",\n"
+        },
+        {
+          "startByte": 40430,
+          "endByte": 40430,
+          "removedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "insertedText": "}\n\nfunction isLocalSubtitleErrorObject(\n  value: unknown,\n): value is { code: LocalSubtitleErrorCode; message: string; stage?: unknown } {\n  if (typeof value !== \"object\" || value === null) return false;\n  const candidate = value as { code?: unknown; message?: unknown };\n  return typeof candidate.message === \"string\" && isLocalSubtitleErrorCode(candidate.code);\n}\n\nfunction isOperationStage(value: unknown): value is LocalSubtitleOperationStage {\n  return typeof value === \"string\" &&\n    (LOCAL_SUBTITLE_OPERATION_STAGES as readonly string[]).includes(value);\n"
         }
       ],
-      "reason": "Reviewed neutral resource extraction: fixed catalog metadata, neutral imports, resource-only declarations and smoke callbacks; installation, verification and cleanup semantics retained ASMR timing VAD uses the existing independent payload transaction and an ONNX-only smoke callback."
+      "reason": "Reviewed neutral resource extraction: fixed catalog metadata, neutral imports, resource-only declarations and smoke callbacks; installation, verification and cleanup semantics retained ASMR timing VAD uses the existing independent payload transaction and an ONNX-only smoke callback. 2026-11-20 (78f22ea2): a standalone timing VAD installs without resolving an ASR model, ready-made error objects keep their code, and unexpected failures are logged and reported as a generic error instead of a signature failure."
     },
     {
       "path": "electron/main/speech-resources/catalog.ts",
@@ -1417,8 +1453,8 @@
         "test/local-subtitle/acceleratorManager.test.ts"
       ],
       "baseSourcePath": "test/local-subtitle/acceleratorManager.test.ts",
-      "byteSize": 25072,
-      "sha256": "ebbee2ea333b128fd599e99be530d64b11afa28b24b6be5bb342a3db5ffbd7b3",
+      "byteSize": 25112,
+      "sha256": "417bba6f051dacdc14db735d2f211637d6739709cee3e5413dbdbad5419b94eb",
       "edits": [
         {
           "startByte": 492,
@@ -1442,7 +1478,7 @@
           "startByte": 2155,
           "endByte": 2360,
           "removedSha256": "05e1e9cd050a9805007d644f7ebcacd59f4f7c97ab06c0e209add222adc3b7f7",
-          "insertedText": "      platform: process.platform, arch: process.arch,\n      smokeModel: vi.fn(async () => undefined), smokeVad: vi.fn(async () => undefined), vadManager: false,\n"
+          "insertedText": "      // Acceleration packs exist for Windows x64 only.\n      platform: \"win32\", arch: \"x64\",\n      smokeModel: vi.fn(async () => undefined), smokeVad: vi.fn(async () => undefined), vadManager: false,\n"
         },
         {
           "startByte": 21878,
@@ -1451,7 +1487,7 @@
           "insertedText": "    target: { platform: \"win32\", arch: \"x64\", backend: \"cuda\" } as const,\n    signatureKind: \"unsigned\" as const,\n"
         }
       ],
-      "reason": "Reviewed neutral resource extraction: controlled unit fixture imports and resource-only callback signatures"
+      "reason": "Reviewed neutral resource extraction: controlled unit fixture imports and resource-only callback signatures 2026-12-16: the routing test names Windows x64 explicitly, the only target of acceleration packs, so it also runs on macOS."
     },
     {
       "path": "test/speech-resources/engine/catalog.test.ts",
@@ -1793,14 +1829,14 @@
         "test/local-subtitle/vadManager.test.ts"
       ],
       "baseSourcePath": "test/local-subtitle/vadManager.test.ts",
-      "byteSize": 13190,
-      "sha256": "d690e3b8d0b85ff02247582f6676ddc06cbb902c4d42ce32d051eeb9a6cbef68",
+      "byteSize": 15675,
+      "sha256": "54154d5fc5db1d7654696c84654fc9904a12fe0a896c8a2a3f9c433d821c0553",
       "edits": [
         {
           "startByte": 289,
           "endByte": 482,
           "removedSha256": "8c6cca2828379f07121bfac15eea6d013675ed170eaeaa8d0e8515ea63178d45",
-          "insertedText": "import { SpeechResourceSmokeError } from \"../../../src/speech-resources/contracts\";\nimport { LOCAL_SUBTITLE_MODEL_MANIFEST } from \"../../../electron/main/speech-resources/engine/model-manifest\";\nimport { LocalSubtitleModelManager } from \"../../../electron/main/speech-resources/engine/model-manager\";\n"
+          "insertedText": "import { createLocalSubtitleError, SpeechResourceSmokeError } from \"../../../src/speech-resources/contracts\";\nimport { LOCAL_SUBTITLE_MODEL_MANIFEST } from \"../../../electron/main/speech-resources/engine/model-manifest\";\nimport { LocalSubtitleModelManager } from \"../../../electron/main/speech-resources/engine/model-manager\";\n"
         },
         {
           "startByte": 526,
@@ -1851,6 +1887,12 @@
           "insertedText": ""
         },
         {
+          "startByte": 5973,
+          "endByte": 5973,
+          "removedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "insertedText": "  });\n\n  it(\"installs a standalone VAD without resolving an ASR model\", async () => {\n    const resolveSmokeModel = vi.fn(() => { throw new Error(\"standalone VAD must not need a model\"); });\n    const smokeStandalone = vi.fn(async () => undefined);\n    const fixture = await createFixture({ resolveSmokeModel, smokeStandalone });\n\n    fixture.manager.startResourceInstall(OWNER_A, fixture.definition.resourceId);\n    await fixture.manager.waitForIdle();\n\n    expect(fixture.registry.getSnapshot(OWNER_A).resourceJobs[0]).toMatchObject({ status: \"completed\" });\n    expect(resolveSmokeModel).not.toHaveBeenCalled();\n    expect(fixture.smokeVadLoad).not.toHaveBeenCalled();\n    expect(smokeStandalone).toHaveBeenCalledOnce();\n    await expect(fixture.manager.listManagedResources()).resolves.toEqual([\n      expect.objectContaining({ status: \"ready\" }),\n    ]);\n  });\n\n  it(\"keeps the code of a ready-made error object thrown by a standalone smoke\", async () => {\n    const smokeStandalone = vi.fn(async () => {\n      throw createLocalSubtitleError(\"media_runtime_launch_failed\", \"The worker could not start.\", { stage: \"loading_model\" });\n    });\n    const fixture = await createFixture({ smokeStandalone });\n\n    fixture.manager.startResourceInstall(OWNER_A, fixture.definition.resourceId);\n    await fixture.manager.waitForIdle();\n\n    expect(fixture.registry.getSnapshot(OWNER_A).resourceJobs[0]).toMatchObject({\n      status: \"failed\",\n      error: { code: \"media_runtime_launch_failed\", stage: \"loading_model\" },\n    });\n    await expect(fixture.manager.resolveManagedVad(fixture.definition.resourceId)).rejects.toMatchObject({ localSubtitleCode: \"model_missing\" });\n  });\n\n  it(\"does not report an unexpected install failure as an integrity failure\", async () => {\n    const consoleError = vi.spyOn(console, \"error\").mockImplementation(() => undefined);\n    try {\n      const fixture = await createFixture({ resolveSmokeModel: () => { throw new Error(\"boom\"); } });\n\n      fixture.manager.startResourceInstall(OWNER_A, fixture.definition.resourceId);\n      await fixture.manager.waitForIdle();\n\n      const job = fixture.registry.getSnapshot(OWNER_A).resourceJobs[0];\n      expect(job).toMatchObject({ status: \"failed\" });\n      expect(job?.error?.code).not.toBe(\"resource_signature_invalid\");\n      expect(job?.error?.message).not.toContain(\"boom\");\n      expect(consoleError).toHaveBeenCalled();\n    } finally {\n      consoleError.mockRestore();\n    }\n"
+        },
+        {
           "startByte": 9127,
           "endByte": 9482,
           "removedSha256": "a824604c84994a271e3f4e095296a34070f1c7921492fd88e20602e8c6bc67eb",
@@ -1881,7 +1923,7 @@
           "insertedText": ""
         }
       ],
-      "reason": "Reviewed neutral resource extraction: controlled unit fixture imports and resource-only callback signatures"
+      "reason": "Reviewed neutral resource extraction: controlled unit fixture imports and resource-only callback signatures 2026-11-20 (78f22ea2): adds tests for a standalone VAD without an ASR model, the kept code of a ready-made error object, and an unexpected failure not reported as an integrity failure; existing tests are unchanged."
     },
     {
       "path": "electron/main/speech-resources/engine/asmr-vad-definition.ts",

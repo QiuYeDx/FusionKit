@@ -27,6 +27,7 @@ vi.mock('electron', () => ({
   shell: { showItemInFolder: adapter.reveal, openPath: adapter.openFolder },
   ipcMain: { on: (channel: string, handler: Function) => adapter.listeners.set(channel, handler), handle: (channel: string, handler: Function) => adapter.handlers.set(channel, handler), removeAllListeners: (channel: string) => adapter.listeners.delete(channel), removeHandler: (channel: string) => adapter.handlers.delete(channel) },
 }));
+import { verifyLocalSubtitleRuntimeBundle } from '../../electron/main/subtitle-studio/transcription/native/resource-path';
 import { registerSubtitleStudio } from '../../electron/main/subtitle-studio';
 
 let registration: ReturnType<typeof registerSubtitleStudio> | undefined;
@@ -407,9 +408,12 @@ describe('production Subtitle Studio IPC handler composition', () => {
     const page = await owner.invoke(STUDIO_CHANNELS.readDocumentPage, { documentId: doc.id, revision: doc.revision, offset: 0 });
     const read = { documentId: doc.id, target: { cueIds: [page.value.cues[0].id] }, padMs: 0 };
     const audio = await owner.invoke(STUDIO_CHANNELS.readCueAudio, read);
-    expect(audio.ok && audio.value).toMatchObject({ kind: 'clip', mimeType: 'audio/wav', startMs: 1000, endMs: 6000 });
-    // The tone ends at two seconds, so the decoded audio does too.
-    expect((audio.value.bytes.length - 44) / 96000).toBeCloseTo(1, 1);
+    // The clip is cut with the bundled ffmpeg; without a staged runtime the channel says so instead.
+    if (await verifyLocalSubtitleRuntimeBundle({ environment: { mode: 'development', appRoot: process.cwd() }, scope: 'media' }).then(() => true, () => false)) {
+      expect(audio.ok && audio.value).toMatchObject({ kind: 'clip', mimeType: 'audio/wav', startMs: 1000, endMs: 6000 });
+      // The tone ends at two seconds, so the decoded audio does too.
+      expect((audio.value.bytes.length - 44) / 96000).toBeCloseTo(1, 1);
+    } else expect(audio).toEqual({ ok: true, value: { kind: 'unavailable', reason: 'runtime_unavailable' } });
     const directory = await realpath(adapter.directory);
     expect(JSON.stringify({ ...audio.value, bytes: undefined })).not.toContain(path.basename(directory));
     expect(await attach().invoke(STUDIO_CHANNELS.readCueAudio, read)).toEqual({ ok: false, error: 'access_denied' });

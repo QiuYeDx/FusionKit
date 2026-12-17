@@ -78,6 +78,7 @@ export async function createTranscriptExecutorReplay() {
     permitted.add(path.join(root, plan.files[0].destinationPath));
     const derivedAdditions = new Set([
       path.join(root, 'electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation.ts'),
+      path.join(root, 'electron/main/subtitle-studio/transcription/native/japanese-asmr-recovery.ts'),
       path.join(root, 'src/subtitle-studio/transcription/japanese-asmr-contract.ts'),
     ]);
     for (const [name, derived] of [['t02', false], ['transcript', true]]) {

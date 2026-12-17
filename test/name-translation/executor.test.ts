@@ -1,5 +1,4 @@
 import { promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { NameRenameItem } from "../../src/name-translation/contract";
@@ -7,6 +6,7 @@ import { applyRenames, undoJournal } from "../../electron/main/name-translation/
 import { identityOf, readEntry, type PlatformContext } from "../../electron/main/name-translation/fs-listing";
 import { NameJournalStore, parseJournal } from "../../electron/main/name-translation/journal";
 import { planRename } from "../../electron/main/name-translation/planner";
+import { renameableRoot } from "../support/renameableRoot";
 
 const roots: string[] = [];
 
@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function workspace() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "fk-name-"));
+  const root = await renameableRoot("fk-name-");
   roots.push(root);
   const data = path.join(root, "data");
   await fs.mkdir(data);

@@ -41,6 +41,7 @@ const RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 20
 
 export class SessionStore {
   readonly #root: string;
+  #writes: Promise<void> = Promise.resolve();
 
   constructor(root: string) {
     this.#root = root;
@@ -56,7 +57,14 @@ export class SessionStore {
   }
 
   /** Written whole to a temporary name and renamed, so a crash leaves the old journal or the new one. */
-  async write(journal: Journal): Promise<void> {
+  /** Writes one after another: two at once would take each other's temporary file, and the recording would stop. */
+  write(journal: Journal): Promise<void> {
+    const written = this.#writes.then(() => this.#write(journal));
+    this.#writes = written.catch(() => undefined);
+    return written;
+  }
+
+  async #write(journal: Journal): Promise<void> {
     const target = this.journalPath(journal.id);
     const temporary = `${target}.tmp`;
     await writeFile(temporary, JSON.stringify(journal), 'utf8');

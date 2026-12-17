@@ -17,6 +17,8 @@ import { validateDocument, type AudioTrack } from '../../src/subtitle-studio/dom
 
 const run = promisify(execFile);
 const environment: LocalSubtitleResourceEnvironment = { mode: 'development', appRoot: process.cwd() };
+/** Everything here uses the bundled ffmpeg: skipped where the runtime has not been staged (build/subtitle-studio-resources/transcription). */
+const runtime = await verifyLocalSubtitleRuntimeBundle({ environment, scope: 'media' }).then(() => true, () => false);
 let root: string, media: string, ffmpeg: string;
 
 /** Runs the bundled ffmpeg to build fixtures; the code under test finds it on its own. */
@@ -63,6 +65,7 @@ async function imported(s: ReturnType<typeof services>, directory: string, name:
 }
 
 beforeAll(async () => {
+  if (!runtime) return;
   root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-cue-audio-')));
   ffmpeg = selectCueAudioFfmpeg(await verifyLocalSubtitleRuntimeBundle({ environment, scope: 'media' }));
   media = path.join(root, 'media'); await mkdir(media);
@@ -74,9 +77,9 @@ beforeAll(async () => {
     '-f', 'lavfi', '-i', 'sine=frequency=880:duration=20:sample_rate=48000', '-map', '0:a', '-map', '1:a', '-c:a', 'aac');
   await make(path.join(media, 'single.mkv'), '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20:sample_rate=48000', '-c:a', 'aac');
 }, 60_000);
-afterAll(async () => { await rm(root, { recursive: true, force: true }); });
+afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }); });
 
-describe('decoding the original audio of cues', () => {
+describe.runIf(runtime)('decoding the original audio of cues', () => {
   it.each(['tones.wav', 'tones.mkv', 'tones.mp3'])('cuts the exact stretch from %s', async name => {
     const s = services();
     const doc = await transcribed(s, path.join(media, name));
@@ -135,7 +138,7 @@ describe('decoding the original audio of cues', () => {
   }, 60_000);
 });
 
-describe('finding the media of a document', () => {
+describe.runIf(runtime)('finding the media of a document', () => {
   it('matches the same-named media beside an imported LRC and plays cues without an end until the next one', async () => {
     const s = services(), folder = path.join(root, 'lyrics');
     await mkdir(folder);
@@ -197,7 +200,7 @@ describe('finding the media of a document', () => {
   }, 30_000);
 });
 
-describe('failures and cancellation', () => {
+describe.runIf(runtime)('failures and cancellation', () => {
   it('tells apart media without audio, undecodable files and a missing runtime', async () => {
     const s = services(), folder = path.join(root, 'broken');
     await mkdir(folder);
@@ -280,7 +283,7 @@ describe('failures and cancellation', () => {
   }, 30_000);
 });
 
-describe('the audio track transcribed', () => {
+describe.runIf(runtime)('the audio track transcribed', () => {
   const tracks = { autoSelectedStreamId: 'b', audioTracks: [{ streamId: 'a', ordinal: 1, language: 'en' }, { streamId: 'b', ordinal: 2, language: 'ja', title: 'Interpretation' }] };
   it('is the chosen stream, else the one chosen automatically', () => {
     expect(audioTrackOfProbe(tracks, 'a')).toEqual({ ordinal: 1, language: 'en' });

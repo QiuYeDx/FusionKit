@@ -871,7 +871,8 @@ describe('confirmations and retry', () => {
     await mkdir(folder);
     const directory = await h.queue.rememberOutputDirectory(folder);
     expect(directory.displayName).toBe('chosen');
-    expect((await h.queue.rememberOutputDirectory(folder.toUpperCase())).id).toBe(directory.id);
+    // Only Windows compares paths without case.
+    expect((await h.queue.rememberOutputDirectory(process.platform === 'win32' ? folder.toUpperCase() : folder)).id).toBe(directory.id);
     expect(h.queue.snapshot().outputDirectories).toEqual([directory]);
     const [late] = (await h.queue.add([h.file('other.mp4')])).duplicates;
     expect(late).toBe(other);

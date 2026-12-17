@@ -111,7 +111,9 @@ describe("translation knowledge search", () => {
     const { value, otherCollection } = zzzLibrary();
     knowledge.read.mockResolvedValue({ ok: true, value });
     const result = await call("list_translation_knowledge_catalog", { limit: 1 });
-    expect(result.data.collections).toEqual([{ id: collectionId, name: "绝区零", description: "ZZZ · ゼンゼロ 角色名", languagePair: pair, entryCount: 3, enabledCount: 2 }]);
+    expect(result.data.collections).toHaveLength(1);
+    // Names sort by the system language, so the first one differs between computers.
+    expect((await call("list_translation_knowledge_catalog")).data.collections).toContainEqual({ id: collectionId, name: "绝区零", description: "ZZZ · ゼンゼロ 角色名", languagePair: pair, entryCount: 3, enabledCount: 2 });
     expect(result.data.pagination.collections).toEqual({ total: 3, hasMore: true, nextOffset: 1 });
     expect(result.data.presets).toEqual([{ id: "p-1", name: "绝区零全套", languagePair: pair, collectionIds: [collectionId, otherCollection], collections: ["绝区零", "原神"] }]);
   });

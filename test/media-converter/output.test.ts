@@ -301,7 +301,7 @@ describe('publishing without replacing anything', () => {
       return {
         identityOfPath: async file => {
           const identity = await identityOf(file);
-          return renamed && path.basename(file) === 'clip.mp4' && 'fileIdHex' in identity ? { ...identity, fileIdHex: 'f'.repeat(32) } : identity;
+          return renamed && path.basename(file) === 'clip.mp4' ? ('fileIdHex' in identity ? { ...identity, fileIdHex: 'f'.repeat(32) } : { ...identity, ino: 1 }) : identity;
         },
         fs: { link: async () => { throw errno('EISDIR'); }, rename: async (from, to) => { await rename(from, to); renamed = true; } },
       };
@@ -609,8 +609,9 @@ describe('space and volume limits', () => {
 });
 
 describe('startup cleanup', () => {
-  function freeDriveLetter() {
-    for (const letter of 'QRSTUVWXYZJKLMNOP') if (!existsSync(`${letter}:\\`)) return letter;
+  function unmountedVolume() {
+    if (process.platform !== 'win32') return '/Volumes/fusionkit-test-not-mounted';
+    for (const letter of 'QRSTUVWXYZJKLMNOP') if (!existsSync(`${letter}:\\`)) return `${letter}:\\`;
     throw new Error('no free drive letter');
   }
 
@@ -634,7 +635,9 @@ describe('startup cleanup', () => {
     const volume = records[0].volume as string;
     const record = (id: string, file: string, identity: unknown, recordVolume = volume) =>
       ({ id, path: file, expectedName: `.fusionkit-media-${id}.partial`, volume: recordVolume, identity, createdAt: 1 });
-    const unmounted = record('abcdef01', `${freeDriveLetter()}:\\media\\.fusionkit-media-abcdef01.partial`, matching.identity);
+    const unmounted = record('abcdef01', path.join(unmountedVolume(), 'media', '.fusionkit-media-abcdef01.partial'), matching.identity,
+      // Elsewhere the folder above a missing volume is on the system volume, so only the recorded volume tells.
+      process.platform === 'win32' ? volume : 'unmounted-volume');
     const swappedPath = path.join(out, '.fusionkit-media-0123abcd.partial');
     await writeFile(swappedPath, 'on another volume');
     const swapped = record('0123abcd', swappedPath, await identityOf(swappedPath), 'another-volume');

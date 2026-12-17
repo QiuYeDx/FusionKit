@@ -176,6 +176,7 @@ describe("local subtitle model manager IPC integration", () => {
         }),
     });
 
+    const startedAt = performance.now();
     const started = await fixture.service.handlePublic(
       LOCAL_SUBTITLE_PUBLIC_INVOKE_CHANNELS.startResourceInstall,
       fixture.event,
@@ -186,6 +187,7 @@ describe("local subtitle model manager IPC integration", () => {
       data: { resourceId: fixture.model.id, status: "queued" },
     });
     await fixture.manager.waitForIdle();
+    const elapsedMs = performance.now() - startedAt;
 
     expect(openResponse).toHaveBeenCalledTimes(2);
     await expect(
@@ -201,7 +203,8 @@ describe("local subtitle model manager IPC integration", () => {
     const resourceEvents = fixture.frame.send.mock.calls.filter(
       ([channel]) => channel === LOCAL_SUBTITLE_EVENT_CHANNELS.resourceEvent,
     );
-    expect(resourceEvents.length).toBeLessThan(12);
+    // Progress is sent at most every 100 ms, so a busy computer gets a few more events.
+    expect(resourceEvents.length).toBeLessThan(12 + elapsedMs / 100);
   });
 
   it("cancels a stalled download through the fixed public IPC without body cooperation", async () => {

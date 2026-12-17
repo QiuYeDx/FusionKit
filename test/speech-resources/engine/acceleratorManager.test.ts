@@ -57,7 +57,8 @@ describe("speech resource engine accelerator manager", () => {
     const registry = new LocalSubtitleSessionRegistry();
     const manager = new LocalSubtitleModelManager({
       managedResourceRoot: path.join(root, "managed"),
-      platform: process.platform, arch: process.arch,
+      // Acceleration packs exist for Windows x64 only.
+      platform: "win32", arch: "x64",
       smokeModel: vi.fn(async () => undefined), smokeVad: vi.fn(async () => undefined), vadManager: false,
       sessionRegistry: registry,
       modelCatalog: [LOCAL_SUBTITLE_MODEL_MANIFEST.models[0]!],

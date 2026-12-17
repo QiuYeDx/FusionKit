@@ -16,7 +16,7 @@ import { LOCAL_SUBTITLE_PRODUCTION_CONTRACT } from '../../src/subtitle-studio/tr
 import type { SpeechResourceService } from '../../electron/main/speech-resources/service';
 import { pcm16WavHeader } from '../../src/subtitle-studio/cue-audio';
 import { cueRecognizeRequestSchemas } from '../../src/subtitle-studio/cue-recognize-contract';
-import type { LocalSubtitleResourceEnvironment } from '../../electron/main/subtitle-studio/transcription/native/resource-path';
+import { verifyLocalSubtitleRuntimeBundle, type LocalSubtitleResourceEnvironment } from '../../electron/main/subtitle-studio/transcription/native/resource-path';
 import { runtimeFixture } from './helpers/transcription-runtime';
 import { createTranscriptionRuntime, type RecognizeClipRequest } from '../../electron/main/subtitle-studio/transcription/runtime';
 import { execFile } from 'node:child_process';
@@ -24,6 +24,8 @@ import { promisify } from 'node:util';
 
 const OWNER = { webContentsId: 61, ownerSessionId: 'recognize-owner' };
 const environment: LocalSubtitleResourceEnvironment = { mode: 'development', appRoot: process.cwd() };
+/** Clips are cut with the bundled ffmpeg: skipped where the runtime has not been staged (build/subtitle-studio-resources/transcription). */
+const runtime = await verifyLocalSubtitleRuntimeBundle({ environment, scope: 'media' }).then(() => true, () => false);
 let root: string;
 
 /** A WAV of `seconds` at `rate`: a tone at about -24 dBFS, or `amplitude` for a quieter one. */
@@ -61,7 +63,7 @@ beforeAll(async () => { root = await realpath(await mkdtemp(path.join(os.tmpdir(
 afterAll(async () => { await rm(root, { recursive: true, force: true }); });
 
 describe('recognizing a cue again', () => {
-  it('hands the model a 16 kHz clip of the cue with a second of context on each side, then removes it', async () => {
+  it.runIf(runtime)('hands the model a 16 kHz clip of the cue with a second of context on each side, then removes it', async () => {
     const s = services();
     const doc = await transcribed(s, await tone(path.join(root, 'media', 'talk.wav'), 12), 12000, [[500, 1500], [9500, 10500], [11500, 12000]]);
     await mkdir(s.workingDirectory, { recursive: true });
@@ -97,7 +99,7 @@ describe('recognizing a cue again', () => {
     expect(cueRecognizePadBounds({ startMs: 2000, endMs: 3000 }, [])).toEqual({});
   }, 30_000);
 
-  it('keeps only the segments over the cue: the context around it, or a neighbour heard with it, does not become its text', async () => {
+  it.runIf(runtime)('keeps only the segments over the cue: the context around it, or a neighbour heard with it, does not become its text', async () => {
     const s = services();
     const doc = await transcribed(s, await tone(path.join(root, 'context', 'talk.wav'), 8), 8000, [[1000, 2400], [2500, 3500], [3600, 6000]],
       ['まだ朝なのに。', 'ん?なんですか?', '君は白鸽だから?']);
@@ -139,7 +141,7 @@ describe('recognizing a cue again', () => {
     expect((await recognizeCue({ ...s, recognize: english }, 2, { documentId: doc.id, cueId: doc.cues[1].id, modelId: 'large-v3', language: 'en' })).text).toBe('Good morning.');
   }, 30_000);
 
-  it('follows the model profile: a text-only model hears the cue alone, in its language and without a prompt', async () => {
+  it.runIf(runtime)('follows the model profile: a text-only model hears the cue alone, in its language and without a prompt', async () => {
     const s = services();
     const doc = await transcribed(s, await tone(path.join(root, 'anime', 'talk.wav'), 12), 12000, [[1000, 2000], [9500, 10500]]);
     const requests: { request: RecognizeClipRequest; size: number }[] = [];
@@ -163,7 +165,7 @@ describe('recognizing a cue again', () => {
     expect(requests[2].request).not.toHaveProperty('noTimestamps');
   }, 30_000);
 
-  it('keeps a text-only model\'s padding off the cues around the cue, so their words do not join its text', async () => {
+  it.runIf(runtime)('keeps a text-only model\'s padding off the cues around the cue, so their words do not join its text', async () => {
     const s = services();
     const doc = await transcribed(s, await tone(path.join(root, 'abutting', 'talk.wav'), 6), 6000, [[1000, 2000], [2000, 3000], [3100, 4000]]);
     const sizes: number[] = [];
@@ -176,7 +178,7 @@ describe('recognizing a cue again', () => {
     expect((sizes[0] - 44) / 32000).toBeCloseTo(1.1, 2);
   }, 30_000);
 
-  it('gains a quiet clip and sends it with voice padding, as a gained transcription window', async () => {
+  it.runIf(runtime)('gains a quiet clip and sends it with voice padding, as a gained transcription window', async () => {
     const s = services();
     // About -44 dBFS: in the quiet range transcription gains by 12 dB.
     const doc = await transcribed(s, await tone(path.join(root, 'quiet', 'talk.wav'), 6, 48000, 300), 6000, [[2000, 3500]]);
@@ -199,7 +201,7 @@ describe('recognizing a cue again', () => {
     expect(seen[2].request).not.toHaveProperty('vadSpeechPadMs');
   }, 30_000);
 
-  it('rates the result as the transcript is rated and names the review rules it trips', async () => {
+  it.runIf(runtime)('rates the result as the transcript is rated and names the review rules it trips', async () => {
     const s = services();
     const doc = await transcribed(s, await tone(path.join(root, 'rated', 'talk.wav'), 12), 12000, [[1000, 2000], [3000, 6000], [6500, 8000]],
       ['先輩、おはようございます。', 'まだ朝なのに。', 'って、もう眠そうじゃないですか。']);
@@ -223,7 +225,7 @@ describe('recognizing a cue again', () => {
     expect(loop.reasons).toEqual(['low_confidence', 'repetition_loop']);
   }, 30_000);
 
-  it('refuses long cues and missing media, and removes the clip when the model fails or is stopped', async () => {
+  it.runIf(runtime)('refuses long cues and missing media, and removes the clip when the model fails or is stopped', async () => {
     const s = services();
     const doc = await transcribed(s, await tone(path.join(root, 'long', 'long.wav'), 3), 40000, [[0, 1000], [2000, 37000]]);
     const recognize = vi.fn(async () => ({ text: 'x', language: 'en' }));

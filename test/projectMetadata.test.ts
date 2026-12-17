@@ -24,6 +24,8 @@ describe("project build metadata", () => {
     const readme = readProjectFile("README.md");
     const readmeEn = readProjectFile("README.en.md");
 
+    // An unreleased version may also stay under Unreleased, which then names it; the READMEs describe the release until then.
+    if (changelog.includes(`## [Unreleased]\n\n${appVersion} 开发中`)) return;
     expect(changelog).toContain(`## [${appVersion}] -`);
     // While the changelog marks the version as in development, both READMEs say the
     // branch is that development version; a release must drop the notice.

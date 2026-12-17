@@ -25,6 +25,7 @@ import {
 } from "../../electron/main/name-translation/translator";
 import { ModelRuntimeClientError } from "../../electron/main/ai/model-runtime-errors";
 import { setupNameTranslationIPC } from "../../electron/main/name-translation/ipc";
+import { renameableRoot } from "../support/renameableRoot";
 import { ModelRuntimeClientError } from "../../electron/main/ai/model-runtime-errors";
 
 const roots: string[] = [];
@@ -33,7 +34,7 @@ afterEach(async () => {
 });
 
 async function workspace() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "fk-name-svc-"));
+  const root = await renameableRoot("fk-name-svc-");
   roots.push(root);
   const context: PlatformContext = {
     platform: process.platform,
