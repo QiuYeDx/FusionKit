@@ -29,6 +29,7 @@ import {
 } from "@/utils/tokenEstimate";
 import {
   createScanResultPayload,
+  isScannedFile,
   resolveQueueFileSelection,
   type QueueFileSelection,
 } from "./queue-batch";
@@ -54,7 +55,7 @@ import { createSubtitleTaskExecutionBinding } from "./task-model-config";
 import { createSubtitleTranslatorTask } from "@/services/subtitle/subtitleTranslatorTaskFactory";
 import { releaseSubtitleTranslationTaskAuthority } from "@/services/subtitle/translatorExecutionService";
 import i18n from "@/i18n";
-import { latestUserMessage, latestUserMessageText, userMentionedDirectory, userMentionedPath, userRequestedOverwrite } from "./user-intent-authority";
+import { isPathWithin, latestUserMessage, latestUserMessageText, userMentionedDirectory, userMentionedPath, userNamedContainingFolder, userRequestedOverwrite } from "./user-intent-authority";
 import { onSessionRemoved, sessionOfSignal } from "./turn-context";
 
 // ---------------------------------------------------------------------------
@@ -121,6 +122,22 @@ function sessionMessages(sessionId: string) {
   return useAgentStore.getState().slots[sessionId]?.session.messages ?? [];
 }
 
+/**
+ * Main reads whatever path these tools pass on, so each path the model gives must be the user's own choice:
+ * typed in this session (dropped files and template folders arrive as typed text), inside the output folder
+ * chosen on the converter or extractor page, or a file one of this session's scans found.
+ */
+function isUserChosenPath(sessionId: string, target: string): boolean {
+  return userMentionedPath(sessionMessages(sessionId), target)
+    || [converterPageSettings().outputDir, extractorPageSettings().outputDir].some((folder) => !!folder && isPathWithin(folder, target))
+    || isScannedFile(sessionId, target);
+}
+
+/** Names may also be read in the folder of a typed file, when the user asked for that folder in words. */
+function isUserChosenNamePath(sessionId: string, target: string): boolean {
+  return isUserChosenPath(sessionId, target) || userNamedContainingFolder(sessionMessages(sessionId), target);
+}
+
 // ---------------------------------------------------------------------------
 // scan_subtitle_files
 // ---------------------------------------------------------------------------
@@ -131,6 +148,7 @@ export async function executeScan(
 ): Promise<ToolExecutionResult> {
   const check = executionFence(signal);
   check();
+  if (!args.directories.every((dir) => isUserChosenPath(check.sessionId, dir))) return { success: false, error: "scan_path_not_typed" };
   const allFiles: Array<{
     absolutePath: string;
     fileName: string;
@@ -174,7 +192,7 @@ export async function executeScan(
 
   return {
     success: true,
-    data: createScanResultPayload(deduped, args.directories),
+    data: createScanResultPayload(deduped, args.directories, check.sessionId),
   };
 }
 
@@ -188,6 +206,7 @@ export async function executeInspectRenamePaths(
 ): Promise<ToolExecutionResult> {
   const check = executionFence(signal);
   check();
+  if (!args.paths.every((path) => isUserChosenNamePath(check.sessionId, path))) return { success: false, error: "rename_path_not_typed" };
   try {
     const result = await unwrapNameTranslation(
       getNameTranslationApi().inspectPaths({ paths: args.paths, source: "agent" }),
@@ -227,6 +246,7 @@ export async function executeCreateNameTranslationPlan(
 ): Promise<ToolExecutionResult> {
   const check = executionFence(signal);
   check();
+  if (!args.roots.every((root) => isUserChosenNamePath(check.sessionId, root))) return { success: false, error: "rename_path_not_typed" };
   try {
     const page = nameTranslatorPageSettings();
     const settings = new SettingsResolver();
@@ -451,8 +471,11 @@ export async function executeQueueConvert(
   const check = executionFence(signal);
   check();
   const store = useSubtitleConverterStore.getState();
-  const selection = resolveQueueFileSelection(args);
+  const selection = resolveQueueFileSelection(args, check.sessionId);
   if (!selection.ok) return { success: false, error: selection.error };
+  if (selection.source === "filePaths" && !selection.filePaths.every((path) => isUserChosenPath(check.sessionId, path))) {
+    return { success: false, error: "convert_path_not_typed" };
+  }
   const page = converterPageSettings();
   const settings = new SettingsResolver();
   const to = settings.pick("to", args.to, page.to, "SRT") as SubtitleConvertFormat;
@@ -503,8 +526,11 @@ export async function executeQueueExtract(
   const check = executionFence(signal);
   check();
   const store = useSubtitleExtractorStore.getState();
-  const selection = resolveQueueFileSelection(args);
+  const selection = resolveQueueFileSelection(args, check.sessionId);
   if (!selection.ok) return { success: false, error: selection.error };
+  if (selection.source === "filePaths" && !selection.filePaths.every((path) => isUserChosenPath(check.sessionId, path))) {
+    return { success: false, error: "extract_path_not_typed" };
+  }
   const page = extractorPageSettings();
   const settings = new SettingsResolver();
   const keep = settings.pick("keep", args.keep, page.keep, "ZH") as TranslationLanguage;

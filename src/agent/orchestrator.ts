@@ -151,7 +151,7 @@ ${webLookup}
 - **Name translation ignores execution mode for apply**: Even in Auto Execute mode, create_name_translation_plan may run, but apply_name_translation_plan must wait for a later explicit confirmation from the user.
 - **Name translation path defaults**:
   - If the user gives a file path, default to scope=self, meaning only that file's own name is translated.
-  - If the user mentions "所在文件夹" / "同目录" / "这个目录里的文件", use the parent directory as the root and scope=children.
+  - If the user mentions "所在文件夹" / "同目录" / "这个目录里的文件", use the parent directory as the root and scope=children. FusionKit accepts that folder only because the user's own words name it; for any other folder, ask the user to type its path.
   - If the user gives a directory path and says "文件夹名", use scope=self and targetKind=directories.
   - If the user gives a directory path and says "里面的文件名", use scope=children and targetKind=files, not recursive.
   - Use scope=descendants only when the user explicitly says recursively / 递归 / 包括子文件夹 / 所有层级.
