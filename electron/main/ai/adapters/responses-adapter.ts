@@ -52,6 +52,8 @@ async function sendOnce(
   request: ModelRuntimeTextRequest,
   attempt: number,
 ): Promise<ModelRuntimeTextResult> {
+  const keyError = apiKeyHeaderError(request.model.apiKey, attempt);
+  if (keyError) throw keyError;
   const response = await axios.post(
     normalizeModelEndpoint(request.model.endpoint).responsesUrl,
     buildResponsesBody(request),
@@ -340,8 +342,6 @@ function toRuntimeError(
   attempt: number,
 ): ModelRuntimeClientError {
   if (error instanceof ModelRuntimeClientError) return error;
-  const keyError = apiKeyHeaderError(error, attempt);
-  if (keyError) return keyError;
 
   if (isAxiosError(error)) {
     if (error.code === "ERR_CANCELED") {

@@ -88,13 +88,11 @@ export function modelErrorCategory(error: unknown): ModelErrorCategory {
 }
 
 /**
- * Node refuses a header value outside Latin-1 before connecting. The only such value we send is
- * the key, so this is a key pasted together with Chinese or full-width text, not a network problem.
+ * A key pasted together with Chinese or full-width text, or with control characters. Node refuses
+ * such a header value, but axios removes the characters first and would send a different key.
  */
-export function apiKeyHeaderError(error: unknown, attempt: number): ModelRuntimeClientError | undefined {
-  const record = error && typeof error === "object" ? error as { code?: unknown; message?: unknown } : undefined;
-  const message = typeof record?.message === "string" ? record.message : "";
-  if (record?.code !== "ERR_INVALID_CHAR" && !/invalid character in header content/i.test(message)) return undefined;
+export function apiKeyHeaderError(apiKey: string, attempt: number): ModelRuntimeClientError | undefined {
+  if (/^[\t\x20-\x7e\x80-\xff]*$/.test(apiKey.trim())) return undefined;
   return new ModelRuntimeClientError(
     "http_unauthorized",
     "Invalid API key: it contains characters that cannot be sent in a request header (for example Chinese or full-width characters).",
