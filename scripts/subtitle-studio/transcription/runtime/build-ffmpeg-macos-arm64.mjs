@@ -64,9 +64,10 @@ export const FFMPEG_CONFIGURE_FLAGS = Object.freeze([
   "--enable-ffmpeg",
   "--enable-ffprobe",
   "--enable-protocol=file,pipe",
-  "--enable-demuxer=aac,ac3,aiff,eac3,flac,matroska,mov,mp3,ogg,wav",
-  "--enable-decoder=aac,aac_fixed,aac_latm,ac3,ac3_fixed,eac3,alac,flac,mp3,mp3float,opus,vorbis,pcm_alaw,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le,pcm_s32be,pcm_s32le,pcm_s8,pcm_u16be,pcm_u16le,pcm_u24be,pcm_u24le,pcm_u32be,pcm_u32le,pcm_u8",
-  "--enable-parser=aac,aac_latm,ac3,flac,mpegaudio,opus,vorbis",
+  // h264, hevc, m4v and mpegvideo only identify video in MPEG streams, which is otherwise taken for audio.
+  "--enable-demuxer=aac,ac3,aiff,amr,asf,avi,caf,dts,eac3,flac,flv,h264,hevc,m4v,matroska,mov,mp3,mpegps,mpegts,mpegvideo,ogg,tta,w64,wav,wv",
+  "--enable-decoder=aac,aac_fixed,aac_latm,ac3,ac3_fixed,adpcm_ima_qt,adpcm_ima_wav,adpcm_ms,alac,amrnb,amrwb,dca,eac3,flac,mlp,mp2,mp2float,mp3,mp3float,nellymoser,opus,pcm_alaw,pcm_bluray,pcm_dvd,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,pcm_s16be,pcm_s16le,pcm_s24be,pcm_s24le,pcm_s32be,pcm_s32le,pcm_s8,pcm_u16be,pcm_u16le,pcm_u24be,pcm_u24le,pcm_u32be,pcm_u32le,pcm_u8,speex,truehd,tta,vorbis,wavpack,wmalossless,wmapro,wmav1,wmav2,wmavoice",
+  "--enable-parser=aac,aac_latm,ac3,amr,dca,flac,mlp,mpegaudio,opus,vorbis",
   "--enable-filter=aformat,aresample,anull",
   "--enable-encoder=pcm_s16le",
   "--enable-muxer=wav,null",

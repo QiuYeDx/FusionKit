@@ -1,8 +1,9 @@
+import { CUE_MEDIA_EXTENSIONS } from '../../../src/subtitle-studio/cue-audio';
 import { collectTypedPaths } from '../fs/typed-paths';
 import type { NativeInputSelection } from './drop-input-service';
 
-/** The audio and video the transcription picker offers. */
-export const TRANSCRIPTION_MEDIA_EXTENSIONS = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'mp4', 'mkv', 'mov', 'webm', 'avi'] as const;
+/** The audio and video the transcription picker offers: the same as for listening to a cue. */
+export const TRANSCRIPTION_MEDIA_EXTENSIONS = CUE_MEDIA_EXTENSIONS;
 /** A directory walk stops here; the caller pages through what it found. */
 export const TRANSCRIPTION_PATH_SCAN_LIMIT = 2000;
 

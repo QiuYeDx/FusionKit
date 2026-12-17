@@ -1,11 +1,18 @@
 import { z } from 'zod';
 import { idSchema, StudioError, type AudioTrack, type SubtitleDocument } from './domain';
 
-/** Extensions offered when the user picks a media file, and matched next to an imported subtitle. */
-export const CUE_MEDIA_EXTENSIONS = [
-  'mp4', 'm4v', 'mkv', 'mov', 'avi', 'wmv', 'flv', 'webm', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', '3gp',
-  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'ac3', 'eac3', 'dts', 'amr', 'aiff', 'aif', 'caf',
+/**
+ * Media the bundled ffmpeg reads on every system. The macOS build contains only the demuxers and
+ * decoders listed in build-ffmpeg-macos-arm64.mjs: add a format there before adding it here.
+ */
+export const CUE_VIDEO_EXTENSIONS = [
+  'mp4', 'm4v', 'mkv', 'mov', 'avi', 'wmv', 'asf', 'flv', 'f4v', 'webm', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'vob', '3gp', '3g2',
 ] as const;
+export const CUE_AUDIO_EXTENSIONS = [
+  'mp3', 'm4a', 'm4b', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'ac3', 'eac3', 'dts', 'amr', 'aiff', 'aif', 'caf', 'mka', 'mp2', 'wv', 'tta', 'w64',
+] as const;
+/** Extensions offered when the user picks media to transcribe or listen to, and matched next to an imported subtitle. */
+export const CUE_MEDIA_EXTENSIONS = [...CUE_VIDEO_EXTENSIONS, ...CUE_AUDIO_EXTENSIONS] as const;
 const mediaExtensions = new Set<string>(CUE_MEDIA_EXTENSIONS);
 export const CUE_AUDIO_LIMITS = {
   /** Longest stretch of one clip, before padding. */

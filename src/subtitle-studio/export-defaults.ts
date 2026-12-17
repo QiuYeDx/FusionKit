@@ -1,9 +1,10 @@
+import { CUE_AUDIO_EXTENSIONS } from './cue-audio';
 import type { SUBTITLE_TEXT_FORMATS } from './domain';
 
 type SubtitleTextFormat = typeof SUBTITLE_TEXT_FORMATS[number];
 
 /** Extensions of audio-only media; lyrics-style LRC suits them, timed SRT suits video. */
-const AUDIO_EXTENSIONS = new Set(['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wma']);
+const AUDIO_EXTENSIONS = new Set<string>(CUE_AUDIO_EXTENSIONS);
 
 export function isAudioMediaName(displayName: string): boolean {
   const match = /\.([A-Za-z0-9]+)$/.exec(displayName.trim());

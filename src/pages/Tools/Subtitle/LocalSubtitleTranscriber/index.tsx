@@ -111,19 +111,14 @@ import {
 import { LocalSubtitleTranslationConfirmDialog } from "./LocalSubtitleTranslationConfirmDialog";
 import { Tour, type TourStep } from "@/components/qiuye-ui/tour";
 
+// What the bundled ffmpeg reads; "audio/*" and "video/*" miss some of these on Windows.
 const MEDIA_ACCEPT = [
-  "audio/*",
-  "video/*",
-  ".aac",
-  ".flac",
-  ".m4a",
-  ".mkv",
-  ".mov",
-  ".mp3",
-  ".mp4",
-  ".ogg",
-  ".wav",
-  ".webm",
+  "audio/*", "video/*",
+  ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".wmv", ".asf", ".flv",
+  ".f4v", ".webm", ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", ".vob",
+  ".3gp", ".3g2", ".mp3", ".m4a", ".m4b", ".aac", ".wav", ".flac",
+  ".ogg", ".oga", ".opus", ".wma", ".ac3", ".eac3", ".dts", ".amr",
+  ".aiff", ".aif", ".caf", ".mka", ".mp2", ".wv", ".tta", ".w64",
 ].join(",");
 const BRIDGE_RELOAD_STORAGE_KEY =
   "fusionkit-local-subtitle-bridge-reload-version";
