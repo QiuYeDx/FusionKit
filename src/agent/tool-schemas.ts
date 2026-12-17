@@ -11,7 +11,7 @@ export const scanSubtitleFilesSchema = z.object({
   directories: z
     .array(z.string())
     .min(1)
-    .describe("Absolute directory paths to scan"),
+    .describe("Directories to scan, exactly as the user typed them (or folders inside those). The output folder chosen on the converter or extractor page also works. Any other path is refused."),
   extensions: z
     .array(z.string())
     .default(["LRC", "SRT", "VTT", "ASS", "SSA", "SBV"])
@@ -90,7 +90,7 @@ export const queueConvertSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Absolute paths of subtitle files to convert. Use this only for small explicit file lists; for scan results, prefer scanId + batchStart + batchSize."
+      "Subtitle files to convert: paths the user typed, files inside a folder they typed, or files returned by scan_subtitle_files. Any other path is refused. Use this only for small explicit file lists; for scan results, prefer scanId + batchStart + batchSize."
     ),
   scanId: z
     .string()
@@ -136,7 +136,7 @@ export const queueExtractSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Absolute paths of subtitle files to extract from. Use this only for small explicit file lists; for scan results, prefer scanId + batchStart + batchSize."
+      "Subtitle files to extract from: paths the user typed, files inside a folder they typed, or files returned by scan_subtitle_files. Any other path is refused. Use this only for small explicit file lists; for scan results, prefer scanId + batchStart + batchSize."
     ),
   scanId: z
     .string()
@@ -180,7 +180,7 @@ export const inspectRenamePathsSchema = z.object({
   paths: z
     .array(z.string())
     .min(1)
-    .describe("Absolute file or directory paths to inspect for name translation / rename."),
+    .describe("Files or directories to inspect for name translation / rename: paths the user typed, what is inside them, or the folder of a typed file when the user asked for its folder. Any other path is refused."),
 });
 
 /** create_name_translation_plan — 创建名称翻译预览计划（不改动磁盘） */
@@ -188,7 +188,7 @@ export const createNameTranslationPlanSchema = z.object({
   roots: z
     .array(z.string())
     .min(1)
-    .describe("Absolute file or directory paths provided by the user."),
+    .describe("Files or directories exactly as the user typed them, what is inside them, or the folder of a typed file when the user asked for its folder (所在文件夹 / 同目录 / same folder). Any other path is refused."),
   scope: z
     .enum(["self", "children", "descendants"])
     .default("self")

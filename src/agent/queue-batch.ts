@@ -1,3 +1,5 @@
+import { normalizePathText } from "./user-intent-authority";
+
 export const DEFAULT_QUEUE_BATCH_SIZE = 15;
 export const MAX_QUEUE_BATCH_SIZE = 25;
 export const SCAN_RESULT_PREVIEW_LIMIT = 30;
@@ -13,7 +15,10 @@ export type DiscoveredSubtitleFile = {
 
 type StoredScanResult = {
   scanId: string;
+  /** The session that scanned; its results are of no use to another one. */
+  sessionId?: string;
   files: DiscoveredSubtitleFile[];
+  paths: ReadonlySet<string>;
   createdAt: number;
 };
 
@@ -58,17 +63,25 @@ export type QueueFileSelection =
 
 const scanResults = new Map<string, StoredScanResult>();
 
-export function rememberScanResult(files: DiscoveredSubtitleFile[]): string {
+export function rememberScanResult(files: DiscoveredSubtitleFile[], sessionId?: string): string {
   const scanId = `scan_${Date.now().toString(36)}_${Math.random()
     .toString(36)
     .slice(2, 8)}`;
   scanResults.set(scanId, {
     scanId,
+    sessionId,
     files,
+    paths: new Set(files.map((file) => normalizePathText(file.absolutePath))),
     createdAt: Date.now(),
   });
   pruneScanResults();
   return scanId;
+}
+
+/** True when a scan this session still keeps found exactly this file. */
+export function isScannedFile(sessionId: string, filePath: string): boolean {
+  const path = normalizePathText(filePath);
+  return [...scanResults.values()].some((result) => result.sessionId === sessionId && result.paths.has(path));
 }
 
 export function clearStoredScanResults(): void {
@@ -78,8 +91,9 @@ export function clearStoredScanResults(): void {
 export function createScanResultPayload(
   files: DiscoveredSubtitleFile[],
   scannedDirectories: string[],
+  sessionId?: string,
 ) {
-  const scanId = rememberScanResult(files);
+  const scanId = rememberScanResult(files, sessionId);
   const filesPreview = files.slice(0, SCAN_RESULT_PREVIEW_LIMIT);
 
   return {
@@ -101,6 +115,7 @@ export function createScanResultPayload(
 
 export function resolveQueueFileSelection(
   args: QueueFileReferenceArgs,
+  sessionId?: string,
 ): QueueFileSelection {
   const explicitPaths = args.filePaths
     ?.map((path) => (typeof path === "string" ? path.trim() : ""))
@@ -123,7 +138,7 @@ export function resolveQueueFileSelection(
   }
 
   const scanResult = scanResults.get(args.scanId);
-  if (!scanResult) {
+  if (!scanResult || scanResult.sessionId !== sessionId) {
     return {
       ok: false,
       error: `Scan result "${args.scanId}" is no longer available. Please scan the directory again before queueing.`,

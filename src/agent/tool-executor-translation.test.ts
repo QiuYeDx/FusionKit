@@ -21,7 +21,9 @@ it("passes cancellation into name planning and leaves no pending preview after c
     controller.abort();
     throw new DOMException("Aborted", "AbortError");
   });
+  useAgentStore.getState().addMessage({ id: "names", role: "user", content: "翻译 C:/names 里的文件名", timestamp: 2 });
   const result = await executeCreateNameTranslationPlan({ roots: ["C:/names"], scope: "children", targetKind: "files" } as never, controller.signal);
+  expect(planner).toHaveBeenCalledTimes(1);
   expect(result.success).toBe(false);
   expect(useAgentStore.getState().pendingNameTranslationPlan).toBeNull();
   planner.mockRestore();
@@ -236,6 +238,9 @@ describe("paths the user typed", () => {
     typed(`把 ${folder} 里的字幕翻译成中文`);
     expect(await executeQueueTranslate({ ...base, paths: ["D:/私人"] })).toMatchObject({ success: false, error: "translation_path_not_typed" });
     expect(await executeQueueTranslate({ ...base, paths: [folder], outputDirectory: "C:/Windows" })).toMatchObject({ success: false, error: "translation_path_not_typed" });
+    expect(await executeQueueTranslate({ ...base, paths: [`${folder}/../../私人`] })).toMatchObject({ success: false, error: "translation_path_not_typed" });
+    expect(await executeQueueTranslate({ ...base, paths: [folder], outputDirectory: `${folder}\\..\\输出` })).toMatchObject({ success: false, error: "translation_path_not_typed" });
+    expect(api.authorizeOutputDirectoryPath).not.toHaveBeenCalled();
     expect(api.authorizeAgentInputPaths).not.toHaveBeenCalled();
     api.authorizeAgentInputPaths.mockResolvedValueOnce({ ok: true, data: { cancelled: true, matched: 0 } });
     expect(await executeQueueTranslate({ ...base, paths: [folder] })).toMatchObject({ success: false, error: "translation_no_subtitles_found" });
@@ -250,6 +255,8 @@ describe("paths the user typed", () => {
     expect(api.selectRecoveryDirectory).not.toHaveBeenCalled();
     expect(JSON.stringify(result)).toContain("recovery-scan-typed");
     expect(await executeScanSubtitleRecoveryTasks({ path: "E:/别处", selectionMode: "directory", includeCompleted: false })).toMatchObject({ success: false, error: "recovery_path_not_typed" });
+    expect(await executeScanSubtitleRecoveryTasks({ path: `${folder}/../别处`, selectionMode: "directory", includeCompleted: false })).toMatchObject({ success: false, error: "recovery_path_not_typed" });
+    expect(api.scanRecoveryPath).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -555,6 +562,7 @@ describe("settings the request leaves out follow the tool pages", () => {
       bilingualOrder: "original_first", bilingualStyle: "bracket", includeHidden: true, instructions: "保留人名" } as never });
     const planner = vi.spyOn(agentNamePlan, "createAgentNamePlan").mockResolvedValue({ planId: "p", totalTargets: 0, previewLimit: 20, itemsPreview: [],
       readyCount: 0, blockedCount: 0, skippedCount: 0, unchangedCount: 0, warnings: [], applyable: false } as never);
+    useAgentStore.getState().addMessage({ id: "names", role: "user", content: "翻译 C:/names 里的文件名", timestamp: 2 });
     const result = await executeCreateNameTranslationPlan({ roots: ["C:/names"], scope: "children", targetKind: "files" } as never);
     expect(planner.mock.calls[0][0]).toMatchObject({ targetLang: "EN", includeHidden: true, instructions: "保留人名",
       format: { nameMode: "bilingual", bilingualOrder: "original_first", bilingualStyle: "bracket" } });

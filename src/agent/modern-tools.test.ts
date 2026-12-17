@@ -66,6 +66,11 @@ describe("modern tools fixed API boundaries", () => {
   it("imports subtitles from a folder the user typed, and from no other", async () => {
     useAgentStore.getState().addMessage({ id: "typed", role: "user", content: "把 D:/字幕/第一季 里的字幕导入工作台", timestamp: 1 });
     expect(await call("import_studio_subtitles", { paths: ["D:/私人"] })).toMatchObject({ success: false, error: "studio_import_path_not_typed" });
+    // A typed folder does not open what lies outside it, whatever the spelling.
+    for (const path of ["D:/字幕/第一季/../../私人/a.srt", "D:\\字幕\\第一季\\..\\第二季"]) {
+      expect(await call("import_studio_subtitles", { paths: ["D:/字幕/第一季", path] })).toMatchObject({ success: false, error: "studio_import_path_not_typed" });
+    }
+    expect(api.importSubtitlePaths).not.toHaveBeenCalled();
     api.importSubtitlePaths.mockResolvedValueOnce({ ok: true, value: { items: [{ fileName: "01.srt", ok: true, document: doc }] } });
     expect(await call("import_studio_subtitles", { paths: ["D:/字幕/第一季"] })).toMatchObject({ success: true, data: { importedCount: 1, total: 1 } });
     expect(api.importSubtitlePaths).toHaveBeenCalledWith({ encoding: "utf-8", paths: ["D:/字幕/第一季"] });
@@ -235,6 +240,7 @@ describe("transcription preparation ownership", () => {
     // Neither an untyped folder nor one named only by a FusionKit interface event counts.
     useAgentStore.getState().addMessage({ id: "event", role: "user", content: "D:\\Private", timestamp: 2, event: { kind: "action_completed" } });
     expect(await call("prepare_studio_transcription", { paths: ["D:\\Private"] })).toMatchObject({ success: false, error: "studio_transcription_path_not_typed" });
+    expect(await call("prepare_studio_transcription", { paths: [`${folder}\\..\\..\\Private`] })).toMatchObject({ success: false, error: "studio_transcription_path_not_typed" });
     expect(mocks.controller.selectMediaFromPaths).not.toHaveBeenCalled();
     // A folder inside the typed one is the user's choice too.
     const result = await call("prepare_studio_transcription", { paths: [`${folder}\\Disc 2`], recursive: true });

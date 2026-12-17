@@ -41,6 +41,7 @@ export const agentTools = {
     description:
       "Scan one or more directories for subtitle conversion or language extraction inputs (LRC/SRT/VTT/ASS/SSA/SBV). " +
       "Returns a list of discovered file paths with metadata. " +
+      "Only folders the user typed (or folders inside them) are accepted; without one, ask the user for the path. " +
       "Do not use this scan result to authorize subtitle translation; queue_subtitle_translate opens a fixed native picker.",
     inputSchema: scanSubtitleFilesSchema,
     execute: async (args, options) => executeScan(args, options.abortSignal),
@@ -62,7 +63,8 @@ export const agentTools = {
     description:
       "Add subtitle files to the FORMAT CONVERSION queue. " +
       "Converts between any two subtitle formats among LRC, SRT, VTT, ASS, SSA and SBV. " +
-      "Use filePaths for small explicit lists, or use scanId + batchStart + batchSize from a previous scan result for large batch queueing.",
+      "Use filePaths for small explicit lists, or use scanId + batchStart + batchSize from a previous scan result for large batch queueing. " +
+      "filePaths accepts only paths the user typed (or files inside them) and files a scan returned.",
     inputSchema: queueConvertSchema,
     execute: async (args, options) => executeQueueConvert(args, options.abortSignal),
   }),
@@ -71,7 +73,8 @@ export const agentTools = {
     description:
       "Add subtitle files to the LANGUAGE EXTRACTION queue. " +
       "Extracts one language (Chinese or Japanese) from bilingual LRC/SRT/VTT/ASS/SSA/SBV subtitles, keeping the input format. " +
-      "Use filePaths for small explicit lists, or use scanId + batchStart + batchSize from a previous scan result for large batch queueing.",
+      "Use filePaths for small explicit lists, or use scanId + batchStart + batchSize from a previous scan result for large batch queueing. " +
+      "filePaths accepts only paths the user typed (or files inside them) and files a scan returned.",
     inputSchema: queueExtractSchema,
     execute: async (args, options) => executeQueueExtract(args, options.abortSignal),
   }),
@@ -80,6 +83,7 @@ export const agentTools = {
     description:
       "Inspect file or directory paths before file/folder name translation or batch rename. " +
       "Use this when the user's rename scope is ambiguous or you need to know whether a path is a file or directory. " +
+      "Only paths the user typed (or what is inside them) are accepted, and the folder of a typed file when the user asked for its folder. " +
       "This tool never changes the filesystem.",
     inputSchema: inspectRenamePathsSchema,
     execute: async (args, options) => executeInspectRenamePaths(args, options.abortSignal),
@@ -89,6 +93,7 @@ export const agentTools = {
     description:
       "Create a dry-run plan for translating file or folder names without changing file contents or the filesystem. " +
       "Use this for 文件名/文件夹名/重命名/改名/name translation requests. " +
+      "Only paths the user typed (or what is inside them) are accepted as roots, and the folder of a typed file when the user asked for its folder; otherwise ask the user for the path. " +
       "Always call this before any rename apply. It returns a planId, the proposed names, counts and warnings; items with problems are skipped, not blocking.",
     inputSchema: createNameTranslationPlanSchema,
     execute: async (args, options) => executeCreateNameTranslationPlan(args, options.abortSignal),
