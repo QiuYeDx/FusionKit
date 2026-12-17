@@ -1,6 +1,6 @@
-import { LOCAL_SUBTITLE_TRANSCRIBER_ROUTE } from "@/constants/router";
+import { LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 
-export type AgentCapabilityKey = "subtitleStudio" | "translationKnowledge" | "translator" | "converter" | "extractor" | "localSubtitleTranscriber" | "nameTranslator";
+export type AgentCapabilityKey = "subtitleStudio" | "translationKnowledge" | "translator" | "converter" | "extractor" | "localSubtitleTranscriber" | "nameTranslator" | "mediaConverter";
 export interface AgentCapability {
   readonly toolKey: AgentCapabilityKey;
   readonly titleKey: string;
@@ -9,7 +9,7 @@ export interface AgentCapability {
   readonly operations: readonly string[];
 }
 
-/** Product scope follows the catalog's featured/classic sections, not page readiness. */
+/** Product scope follows the catalog's featured/classic sections and the media tools an agent can run, not page readiness. */
 export const AGENT_CAPABILITIES = [
   { toolKey: "subtitleStudio", titleKey: "studio:title", descriptionKey: "tools:field_desc.subtitle_studio", route: "/tools/subtitle/studio",
     operations: ["list_studio_documents", "import_studio_subtitles", "prepare_studio_translation", "prepare_studio_transcription", "get_studio_tasks"] },
@@ -19,4 +19,5 @@ export const AGENT_CAPABILITIES = [
   { toolKey: "extractor", titleKey: "tools:fields.subtitle_language_extractor", descriptionKey: "tools:field_desc.subtitle_language_extractor", route: "/tools/subtitle/extractor", operations: ["scan_subtitle_files", "queue_subtitle_extract", "get_classic_subtitle_tasks"] },
   { toolKey: "localSubtitleTranscriber", titleKey: "tools:fields.local_subtitle_transcriber", descriptionKey: "tools:field_desc.local_subtitle_transcriber", route: LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, operations: ["get_local_transcription_status", "configure_local_transcription"] },
   { toolKey: "nameTranslator", titleKey: "tools:fields.name_translator", descriptionKey: "tools:field_desc.name_translator", route: "/tools/rename/name-translator", operations: ["inspect_rename_paths", "create_name_translation_plan", "apply_name_translation_plan"] },
+  { toolKey: "mediaConverter", titleKey: "tools:fields.media_converter", descriptionKey: "tools:field_desc.media_converter", route: MEDIA_CONVERTER_ROUTE, operations: ["inspect_media_files", "prepare_media_conversion", "get_media_tasks"] },
 ] as const satisfies readonly AgentCapability[];

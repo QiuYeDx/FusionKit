@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mediaCancelSchema, mediaConversionSchema, mediaInspectSchema, mediaTasksSchema } from "@/media-converter/agent-contract";
 import { PROPOSAL_LIMITS } from "@/translation-knowledge/proposal";
 
 // ---------------------------------------------------------------------------
@@ -10,7 +11,7 @@ import { PROPOSAL_LIMITS } from "@/translation-knowledge/proposal";
 /** read: changes nothing; write: changes FusionKit data or starts work, undoable or cancellable; destructive: replaces files. */
 export type ExternalToolAccess = "read" | "write" | "destructive";
 /** Writes of one kind a user may allow for the rest of a connection. */
-export type ExternalApprovalGroup = "studio_import" | "studio_translation" | "studio_structure" | "studio_export" | "studio_transcription" | "classic_files";
+export type ExternalApprovalGroup = "studio_import" | "studio_translation" | "studio_structure" | "studio_export" | "studio_transcription" | "classic_files" | "media_files";
 
 export interface ExternalToolDefinition {
   title: string;
@@ -342,12 +343,49 @@ export const EXTERNAL_TOOLS = {
     access: "write",
     confirm: "always",
   },
+  inspect_media_files: {
+    title: "Inspect audio and video files",
+    description: "Describe audio and video files before converting them: container, duration, size, bit rate, video codec, resolution (as shown, after rotation), frame rate and HDR, "
+      + "audio tracks (codec, channels, language), and how many subtitles and chapters. paths are absolute files or folders; at most 50 files are described. "
+      + "Files that cannot be used come back in rejected with a reason. Queues nothing. Read only.",
+    inputSchema: mediaInspectSchema,
+    access: "read",
+  },
+  start_media_conversion: {
+    title: "Compress, convert or extract audio",
+    description: "Convert audio and video files on this computer with FusionKit's media converter (no upload, no API key): task compress makes videos smaller, convert changes the format, "
+      + "extract_audio saves the sound. paths are absolute files or folders, at most 100 files per call. FusionKit checks every file first and chooses the encoder itself; ffmpeg options cannot be given. "
+      + "Originals are never changed. Returns task ids: conversions take time, so poll get_media_tasks with them every 10 to 30 seconds; queued or running is not finished. "
+      + "The result lists losses (such as dropped subtitles or HDR turned into SDR), files skipped because they already are in the format, and rejected files with a reason. "
+      + "A compression that does not get smaller is skipped (not_smaller) and keeps only the original. conflict overwrite is confirmed by the user unless their permissions allow it. "
+      + "May ask the user in FusionKit first (they can allow conversions for the rest of this connection).",
+    inputSchema: mediaConversionSchema,
+    access: "write",
+    group: "media_files",
+    mayDestroy: true,
+  },
+  get_media_tasks: {
+    title: "Media conversion progress",
+    description: "Read media conversion tasks: status (checking, not_started, queued, running, succeeded, skipped, failed, cancelled, interrupted, input_changed), progress, speed, remaining seconds, "
+      + "sizes, warnings, and the output paths when done. Pass the taskIds from start_media_conversion, or leave them out to list all, the latest first. "
+      + "Tasks the user started in FusionKit have startedBy=user and only a file name. Read only.",
+    inputSchema: mediaTasksSchema,
+    access: "read",
+  },
+  cancel_media_task: {
+    title: "Cancel a media conversion",
+    description: "Cancel a waiting or running media conversion that an agent started; unfinished output is removed and the original stays. The user's own tasks cannot be cancelled here. "
+      + "May ask the user in FusionKit first.",
+    inputSchema: mediaCancelSchema,
+    access: "write",
+    group: "media_files",
+  },
   open_fusionkit_page: {
     title: "Show a FusionKit page",
     description: "Switch FusionKit's window to a page so the user can see your work: home, subtitle_studio (studioView documents or transcription), "
-      + "translation_knowledge, settings, or a classic tool page (subtitle_translator, subtitle_converter, subtitle_extractor, name_translator, local_subtitle_transcriber, text_translator). Changes no data.",
+      + "translation_knowledge, settings, or a classic tool page (subtitle_translator, subtitle_converter, subtitle_extractor, name_translator, local_subtitle_transcriber, text_translator), or media_converter. Changes no data.",
     inputSchema: z.object({
-      page: z.enum(["home", "subtitle_studio", "translation_knowledge", "settings", "subtitle_translator", "subtitle_converter", "subtitle_extractor", "name_translator", "local_subtitle_transcriber", "text_translator"]),
+      page: z.enum(["home", "subtitle_studio", "translation_knowledge", "settings", "subtitle_translator", "subtitle_converter", "subtitle_extractor", "name_translator", "local_subtitle_transcriber", "text_translator", "media_converter"]),
       studioView: z.enum(["documents", "transcription"]).optional(),
     }).strict(),
     access: "read",

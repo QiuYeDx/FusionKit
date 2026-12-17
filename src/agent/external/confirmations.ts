@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { MediaLossCount } from "@/services/media-converter/agent-labels";
 import { externalToolDefinition, type ExternalApprovalGroup, type ExternalToolName } from "./catalog";
 import type { ExternalToolOutcome } from "./contract";
 import { approvalNeed } from "./approval";
@@ -38,6 +39,8 @@ export interface ConfirmationDisplay {
   /** Objects of the action: document names, paths, entries. */
   items: ConfirmationItem[];
   warning?: "overwrite";
+  /** A media conversion: what it loses, and the files it moves to the recycle bin or Trash before replacing them. */
+  media?: { losses: MediaLossCount[]; replaces: string[] };
 }
 
 export type ConfirmationStatus = "pending" | "running" | "completed" | "failed" | "declined" | "expired";

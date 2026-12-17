@@ -604,5 +604,30 @@
       "description": "字幕翻译中断时 FusionKit 会留下恢复记录。扫描文件夹后，可以从中断的位置继续翻译。",
       "fusionkit": "扫描 `{{path}}` 里的字幕翻译恢复记录，把还没完成的翻译任务继续做完。"
     }
-  }
+  },
+  "capability_media": "音视频转换",
+  "capability_media_description": "压缩视频、转换格式或提取音频，全程在本机处理；输入文件路径即可准备，并可查看进度。",
+  "prepared_media_compress_summary": "{{count}} 个视频 · {{quality}} · {{codec}} · {{resolution}} · {{location}}",
+  "prepared_media_compress_summary_one": "{{count}} 个视频 · {{quality}} · {{codec}} · {{resolution}} · {{location}}",
+  "prepared_media_convert_summary": "{{count}} 个文件 → {{format}} · {{quality}} · {{location}}",
+  "prepared_media_convert_summary_one": "{{count}} 个文件 → {{format}} · {{quality}} · {{location}}",
+  "prepared_media_extract_summary": "{{count}} 个文件 · {{format}} · {{location}}",
+  "prepared_media_extract_summary_one": "{{count}} 个文件 · {{format}} · {{location}}",
+  "task_skipped": "已跳过",
+  "task_checking": "正在检查",
+  "task_not_started": "未开始",
+  "task_input_changed": "原文件已变化",
+  "action_error_media_overwrite": "只有你在最新的消息中明确要求覆盖时，才会替换已有文件。",
+  "action_error_media_none": "该路径下没有音频或视频文件。",
+  "action_error_media_nothing": "没有可以转换的文件。",
+  "action_error_media_too_many": "一次最多处理 100 个文件，请减少文件或选择更小的文件夹。",
+  "action_error_media_directory": "输出文件夹不存在或不可用。",
+  "action_error_media_platform": "音视频转换只支持 Windows 和搭载 Apple 芯片的 Mac。",
+  "action_error_media_already_target": "已经是目标格式，无需转换。",
+  "action_error_media_changed": "文件在检查后被修改，未处理。请重新准备。",
+  "action_error_media_queue_full": "转换队列已满，请先清理已有任务。",
+  "tool_name_media_inspect": "查看媒体信息",
+  "tool_name_media_prepare": "准备音视频转换",
+  "tool_name_media_tasks": "查看转换任务",
+  "action_error_media_path": "只能使用你在对话中输入的路径（或其中的文件），请直接写出完整路径。"
 }

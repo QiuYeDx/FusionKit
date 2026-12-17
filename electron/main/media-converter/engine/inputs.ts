@@ -153,6 +153,16 @@ export class InputRegistry {
     return { ok: true, input, duplicate: false };
   }
 
+  /** An input of its own for a file an agent's plan checked, also when the file is in the queue already (module-agent design). */
+  addPlanned(filePath: string, state: InputFileState): RegisteredInput {
+    if (!fullyQualifiedPath(filePath)) throw new TypeError('A planned media input must be a full path.');
+    let id = this.#createId();
+    while (this.#items.has(id)) id = this.#createId();
+    const input = this.#entry({ id, path: path.normalize(filePath), state });
+    this.#items.set(id, input);
+    return input;
+  }
+
   /** Puts back an input the queue persisted, with the state it had when it was added; `verify` then tells whether it changed since. */
   restore(entry: InputEntry): RegisteredInput {
     const state = persistedState(entry.state);

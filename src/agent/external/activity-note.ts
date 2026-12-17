@@ -92,6 +92,17 @@ export function deriveNote(tool: string, value: unknown): Pick<ActivityNote, "re
       const result = numbers({ files: data.written, skipped, failed });
       return { ...(result ? { result } : {}), ...(outputs.length ? { outputs } : {}) };
     }
+    case "start_media_conversion": {
+      const length = (value: unknown) => Array.isArray(value) ? value.length : 0;
+      const result = numbers({ conversions: length(data.tasks), skipped: length(data.skipped), failed: length(data.rejected), replaced: length(data.replaced) });
+      return result ? { result } : {};
+    }
+    case "get_media_tasks": {
+      // Finished files of the agent's own tasks, so the activity page can show them.
+      const outputs = (Array.isArray(data.items) ? data.items.map(record) : []).flatMap(item => Array.isArray(item?.outputs) ? item.outputs.map(record) : [])
+        .flatMap(output => typeof output?.path === "string" && output.path ? [output.path.slice(0, 1000)] : []).slice(0, ACTIVITY_ITEMS_KEPT);
+      return outputs.length ? { outputs } : {};
+    }
     case "rename_paths": {
       const result = numbers({ renamed: data.renamed });
       const journalId = typeof data.journalId === "string" ? data.journalId.slice(0, 200) : undefined;

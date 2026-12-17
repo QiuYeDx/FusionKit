@@ -4,6 +4,7 @@ import { usePageContextStore } from "@/agent/page-context";
 import type { ModelProfile } from "@/type/model";
 import { useExternalAgentStore } from "../store";
 import { checkActive, type ExternalToolContext } from "../errors";
+import { mediaConverterStatus } from "@/services/media-converter/agent-media";
 import { studioApi, unwrapStudio } from "./studio";
 
 const ACTIVE_TRANSCRIPTION = new Set(["queued", "preparing_media", "loading_model", "transcribing", "post_processing"]);
@@ -47,5 +48,6 @@ export async function getFusionkitStatus(_input: Record<string, never>, ctx: Ext
     ...(status?.trust === "custom" ? { permissions: status.permissions } : {}),
     fusionkitModels: { agent: modelState(models.getAgentProfile()), taskExecution: modelState(models.getTaskProfile()) },
     subtitleStudio: await studioState(ctx),
+    mediaConverter: await mediaConverterStatus(),
   };
 }

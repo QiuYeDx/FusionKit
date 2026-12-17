@@ -13,6 +13,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { mediaLossText, mediaSummaryValues, replaceWarningKey } from "@/services/media-converter/agent-labels";
 import { CONFIRMATION_ITEMS_SHOWN, useExternalConfirmationsStore } from "@/agent/external/confirmations";
 
 /**
@@ -34,7 +35,8 @@ export default function ExternalAgentConfirmDialog() {
   const decline = () => { if (request && !running) decide(request.id, false); };
   const shown = request?.items.slice(0, CONFIRMATION_ITEMS_SHOWN) ?? [];
   const hidden = request ? request.items.length - shown.length : 0;
-  const values = request ? { ...request.values, content: request.content ? t(`external_agent.confirm.content.${request.content}`) : "" } : {};
+  const media = request?.media;
+  const values = request ? { ...(request.action === "media" ? mediaSummaryValues(t as never, request.values) : request.values), content: request.content ? t(`external_agent.confirm.content.${request.content}`) : "" } : {};
 
   return (
     <ScrollableDialog
@@ -59,6 +61,24 @@ export default function ExternalAgentConfirmDialog() {
               <Alert variant="destructive">
                 <AlertTriangle />
                 <AlertDescription>{t("external_agent.confirm.overwrite_warning")}</AlertDescription>
+              </Alert>
+            )}
+            {!!media?.replaces.length && (
+              <Alert variant="destructive" data-testid="external-agent-confirm-replaces">
+                <AlertTriangle />
+                <AlertDescription>
+                  <div>{t(replaceWarningKey(), { count: media.replaces.length })}</div>
+                  <div className="mt-0.5 break-all">{media.replaces.slice(0, CONFIRMATION_ITEMS_SHOWN).join(", ")}{media.replaces.length > CONFIRMATION_ITEMS_SHOWN ? ` ${t("external_agent.confirm.more", { count: media.replaces.length - CONFIRMATION_ITEMS_SHOWN })}` : ""}</div>
+                </AlertDescription>
+              </Alert>
+            )}
+            {!!media?.losses.length && (
+              <Alert data-testid="external-agent-confirm-losses">
+                <AlertTriangle />
+                <AlertDescription>
+                  <div>{t("media:agent.losses_title")}</div>
+                  <ul className="mt-0.5 list-disc pl-4">{media.losses.map(loss => <li key={loss.code}>{mediaLossText(t as never, loss)}</li>)}</ul>
+                </AlertDescription>
               </Alert>
             )}
             {shown.length > 0 && (

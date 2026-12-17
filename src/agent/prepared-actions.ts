@@ -2,6 +2,7 @@ import { create } from "zustand";
 import useAgentStore from "@/store/agent/useAgentStore";
 import { onSessionRemoved } from "./turn-context";
 import type { AgentCapabilityKey } from "./capability-catalog";
+import type { MediaLossCount } from "@/services/media-converter/agent-labels";
 import type { ProposalCounts, ProposalItem } from "@/translation-knowledge/proposal";
 
 export interface PreparedActionResult { success: boolean; data?: unknown; error?: string }
@@ -17,7 +18,7 @@ export interface PreparedAction {
   sessionId: string;
   title: string;
   summary: string;
-  summaryKey?: "home:prepared_translation_summary" | "home:prepared_transcription_summary" | "home:prepared_knowledge_summary";
+  summaryKey?: "home:prepared_translation_summary" | "home:prepared_transcription_summary" | "home:prepared_knowledge_summary" | "home:prepared_media_compress_summary" | "home:prepared_media_convert_summary" | "home:prepared_media_extract_summary";
   summaryValues?: Record<string, string | number>;
   preparationReceipt?: PreparedActionReceipt;
   toolKey: AgentCapabilityKey;
@@ -25,6 +26,8 @@ export interface PreparedAction {
   requiresConfirmation?: boolean;
   /** A translation materials change: what the card lists. Confirming saves it, enabled at once. */
   knowledge?: PreparedKnowledgeChanges;
+  /** A media conversion: what it loses, and the files it replaces (moved to the recycle bin or Trash first). */
+  media?: { losses: MediaLossCount[]; replaces: string[] };
   status: "ready" | "running" | "completed" | "failed" | "dismissed";
   updatedAt?: number;
   error?: string;
@@ -87,7 +90,7 @@ export const usePreparedActionsStore = create<PreparedActionsState>((set, get) =
   },
 }));
 
-export function registerPreparedAction(input: Pick<PreparedAction, "sessionId" | "title" | "summary" | "toolKey" | "summaryKey" | "summaryValues" | "preparationReceipt" | "requiresConfirmation" | "knowledge"> & ActionCallbacks): PreparedAction {
+export function registerPreparedAction(input: Pick<PreparedAction, "sessionId" | "title" | "summary" | "toolKey" | "summaryKey" | "summaryValues" | "preparationReceipt" | "requiresConfirmation" | "knowledge" | "media"> & ActionCallbacks): PreparedAction {
   if (!useAgentStore.getState().hasSession(input.sessionId)) throw new Error("agent_session_changed");
   const current = usePreparedActionsStore.getState().actions;
   if (current.filter(item => item.status === "ready" || item.status === "running").length >= MAX_READY_ACTIONS) throw new Error("prepared_action_limit");
@@ -95,7 +98,7 @@ export function registerPreparedAction(input: Pick<PreparedAction, "sessionId" |
     title: input.title.slice(0, 200), summary: input.summary.slice(0, 2000), toolKey: input.toolKey, status: "ready", updatedAt: Date.now(),
     ...(input.summaryKey ? { summaryKey: input.summaryKey, summaryValues: input.summaryValues } : {}),
     ...(input.preparationReceipt ? { preparationReceipt: input.preparationReceipt } : {}),
-    ...(input.requiresConfirmation ? { requiresConfirmation: true } : {}), ...(input.knowledge ? { knowledge: input.knowledge } : {}) };
+    ...(input.requiresConfirmation ? { requiresConfirmation: true } : {}), ...(input.knowledge ? { knowledge: input.knowledge } : {}), ...(input.media ? { media: input.media } : {}) };
   callbacks.set(action.id, { execute: input.execute, cleanup: input.cleanup });
   const active = current.filter(item => item.status === "ready" || item.status === "running");
   const terminal = current.filter(item => item.status !== "ready" && item.status !== "running").slice(-(MAX_ACTION_HISTORY - active.length - 1));

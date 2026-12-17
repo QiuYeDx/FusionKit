@@ -13,6 +13,7 @@ import { listStudioTranscriptionReview } from "./review";
 import { startStudioTranscription } from "./transcription";
 import { createStudioTranslationTrack, writeStudioTranslations } from "./translation";
 import { insertStudioCue, splitStudioCue } from "./structure";
+import { cancelMediaConversion, getMediaTasks, inspectMediaFiles, startMediaConversion } from "./media";
 import { convertSubtitleFiles, extractSubtitleLanguage, getClassicTasks, inspectNamePaths, renamePaths, undoNameChanges } from "./classic";
 
 export type ExternalToolImplementations = {
@@ -34,6 +35,10 @@ export const EXTERNAL_TOOL_IMPLEMENTATIONS: ExternalToolImplementations = {
   inspect_name_paths: inspectNamePaths,
   rename_paths: renamePaths,
   undo_name_changes: undoNameChanges,
+  inspect_media_files: inspectMediaFiles,
+  start_media_conversion: startMediaConversion,
+  get_media_tasks: getMediaTasks,
+  cancel_media_task: cancelMediaConversion,
   export_studio_document: exportStudioDocument,
   start_studio_transcription: startStudioTranscription,
   list_studio_transcription_review: listStudioTranscriptionReview,

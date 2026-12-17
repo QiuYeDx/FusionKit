@@ -604,5 +604,30 @@
       "description": "字幕翻訳が中断すると FusionKit は復元記録を残します。フォルダーを調べて、中断した位置から翻訳を続けられます。",
       "fusionkit": "`{{path}}` の字幕翻訳の復元記録を探して、まだ終わっていない翻訳を最後まで続けてください。"
     }
-  }
+  },
+  "capability_media": "音声・動画の変換",
+  "capability_media_description": "動画の圧縮、形式の変換、音声の抽出をすべてこのコンピューターで行います。ファイルのパスを入力すると準備し、進捗も確認できます。",
+  "prepared_media_compress_summary": "動画 {{count}} 件 · {{quality}} · {{codec}} · {{resolution}} · 保存先：{{location}}",
+  "prepared_media_compress_summary_one": "動画 {{count}} 件 · {{quality}} · {{codec}} · {{resolution}} · 保存先：{{location}}",
+  "prepared_media_convert_summary": "ファイル {{count}} 件 → {{format}} · {{quality}} · 保存先：{{location}}",
+  "prepared_media_convert_summary_one": "ファイル {{count}} 件 → {{format}} · {{quality}} · 保存先：{{location}}",
+  "prepared_media_extract_summary": "ファイル {{count}} 件 · {{format}} · 保存先：{{location}}",
+  "prepared_media_extract_summary_one": "ファイル {{count}} 件 · {{format}} · 保存先：{{location}}",
+  "task_skipped": "スキップ済み",
+  "task_checking": "確認中",
+  "task_not_started": "未開始",
+  "task_input_changed": "元ファイルが変更されました",
+  "action_error_media_overwrite": "既存のファイルは、最新のメッセージで上書きを明確に指示した場合にだけ置き換えます。",
+  "action_error_media_none": "このパスに音声・動画ファイルがありません。",
+  "action_error_media_nothing": "変換できるファイルがありません。",
+  "action_error_media_too_many": "一度に処理できるのは 100 件までです。ファイルを減らすか、小さいフォルダーを指定してください。",
+  "action_error_media_directory": "出力フォルダーが存在しないか、使用できません。",
+  "action_error_media_platform": "音声・動画の変換は Windows と Apple シリコン搭載の Mac でのみ利用できます。",
+  "action_error_media_already_target": "すでに目的の形式です。",
+  "action_error_media_changed": "確認後にファイルが変更されたため、処理しませんでした。もう一度準備してください。",
+  "action_error_media_queue_full": "変換キューがいっぱいです。先に既存のタスクを整理してください。",
+  "tool_name_media_inspect": "メディア情報を確認",
+  "tool_name_media_prepare": "メディア変換を準備",
+  "tool_name_media_tasks": "変換タスクを確認",
+  "action_error_media_path": "この会話で入力したパス（またはその中のファイル）だけを使えます。完全なパスを入力してください。"
 }

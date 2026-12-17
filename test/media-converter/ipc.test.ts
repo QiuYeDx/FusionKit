@@ -11,6 +11,7 @@ import {
 import { MediaCapabilities } from '../../electron/main/media-converter/engine/capabilities';
 import { InputRegistry, type DropResolveOptions } from '../../electron/main/media-converter/engine/inputs';
 import type { ProbeOutcome } from '../../electron/main/media-converter/engine/probe';
+import { MediaAgentService } from '../../electron/main/media-converter/agent/service';
 import type { MediaTools } from '../../electron/main/media-converter/engine/runtime';
 import {
   MEDIA_CONVERTER_METHODS, MediaConverterRequestError, createMediaConverterHandlers, mainWindowTrust, mediaConverterEventSender, mediaConverterRevealer,
@@ -131,7 +132,8 @@ async function harness(name: string, files: string[] = [], options: HarnessOptio
   });
   const dialog = { showOpenDialog: vi.fn(async (..._args: unknown[]) => ({ canceled: true, filePaths: [] as string[] })) };
   const reveal = vi.fn();
-  const real = createMediaConverterHandlers({ queue, capabilities, dialog: dialog as never, getWindow, reveal, drop: options.drop, log: () => {} });
+  const agent = new MediaAgentService({ queue, prober, capabilities, wouldReplace: async () => null });
+  const real = createMediaConverterHandlers({ queue, agent, capabilities, dialog: dialog as never, getWindow, reveal, drop: options.drop, log: () => {} });
   /** The real handlers, each wrapped in a spy. */
   const handlers: Record<string, Mock> = Object.fromEntries(Object.entries(real).map(([method, handler]) => [method, vi.fn(handler)]));
   const ipcHandlers = new Map<string, Handler>();
@@ -235,6 +237,8 @@ describe('media converter IPC: who and what is served', () => {
       expect(await h.call(C.addDroppedFiles, add, event), name).toEqual(INVALID);
       expect(await h.call(C.getSnapshot, {}, event), name).toEqual(INVALID);
       expect(await h.call(C.setOptions, { lowUsage: true }, event), name).toEqual(INVALID);
+      expect(await h.call(C.agentInspect, { paths: [h.file('a.mp4')], recursive: false }, event), name).toEqual(INVALID);
+      expect(await h.call(C.agentTasks, { status: 'all', offset: 0, limit: 1 }, event), name).toEqual(INVALID);
     };
     for (const [name, event] of untrusted) await refuse(name, event);
     // The application window's main frame showing another page, or a file page that is not the app's own.
@@ -277,6 +281,10 @@ describe('media converter IPC: who and what is served', () => {
       [C.revealOutput, { itemId: a, outputIndex: -1 }], [C.revealOutput, { itemId: a, outputIndex: 0.5 }], [C.revealOutput, {}],
       [C.setOptions, { concurrency: 3 }], [C.setOptions, { lowUsage: 'yes' }], [C.setOptions, { priority: 'high' }],
       [C.redetectCapabilities, { force: true }],
+      [C.agentInspect, { paths: [], recursive: false }], [C.agentInspect, { paths: [h.file('a.mp4')] }],
+      [C.agentPlan, { paths: [h.file('a.mp4')], recursive: false, settings: { ...TO_MKV, args: ['-y'] }, output: { mode: 'source' }, conflict: 'number' }],
+      [C.agentStart, { planId: 'x' }], [C.agentStart, { planId: '../x', accepted: { replaceExisting: true, losses: true } }],
+      [C.agentTasks, { status: 'all', offset: 0, limit: 51 }], [C.agentCancel, { taskId: '../a' }],
     ];
     for (const [channel, input] of malformed) expect(await h.call(channel, input), `${channel} ${JSON.stringify(input)}`).toEqual(INVALID);
     for (const handler of Object.values(h.handlers)) expect(handler).not.toHaveBeenCalled();

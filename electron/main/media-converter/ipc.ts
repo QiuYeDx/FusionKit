@@ -9,6 +9,7 @@ import {
   type MediaConverterValues, type PickFileFilter, type QueueEvent,
 } from '../../../src/media-converter/contract';
 import { isTrustedAppSender } from '../fs/trusted-sender';
+import type { MediaAgentService } from './agent/service';
 import type { MediaCapabilities } from './engine/capabilities';
 import { resolveDroppedMediaPaths, type DropResolveOptions } from './engine/inputs';
 import { MediaRuntimeError } from './engine/runtime';
@@ -27,7 +28,9 @@ import type { MediaRevealOverride } from './test-hooks';
  * Paths stay in the main process: a drop's paths come from the preload, which read them from the
  * dropped `File`s, and go through the converter's drop wrapper (`resolveDroppedMediaPaths`); the
  * dialogs run here; "show in folder" takes an item id and opens only an output this tool published.
- * The renderer gets ids, display names, folder names, media summaries and redacted logs.
+ * The renderer gets ids, display names, folder names, media summaries and redacted logs. The
+ * `agent-*` channels are the exception (module-agent design): agents name files by path, and get the
+ * paths of the tasks they started back.
  */
 
 export type MediaConverterHandlers = { [K in MediaConverterMethod]: (request: MediaConverterRequest<K>) => Promise<MediaConverterValues[K]> };
@@ -168,6 +171,8 @@ type HandlerQueue = Pick<MediaQueue, 'snapshot' | 'add' | 'rememberOutputDirecto
 
 export interface MediaConverterHandlerDependencies {
   queue: HandlerQueue;
+  /** Serves the `agent-*` channels, the only ones that take or answer paths (AC-AGENT-03-8). */
+  agent: Pick<MediaAgentService, 'inspect' | 'plan' | 'start' | 'tasks' | 'cancel'>;
   capabilities: Pick<MediaCapabilities, 'ensure' | 'redetect' | 'resolvedEncoders' | 'defaults'>;
   dialog: Pick<Dialog, 'showOpenDialog'>;
   /** The dialogs' parent. */
@@ -183,7 +188,7 @@ const nothingAdded = (): AddFilesResult => ({ added: [], duplicates: [], rejecte
 
 /** What serves each channel: the queue, the capability table and the dialogs. */
 export function createMediaConverterHandlers(dependencies: MediaConverterHandlerDependencies): MediaConverterHandlers {
-  const { queue, capabilities, dialog, getWindow, reveal } = dependencies;
+  const { queue, agent, capabilities, dialog, getWindow, reveal } = dependencies;
   const log = dependencies.log ?? defaultLog;
   // The first visit to the tool page or the first added file starts the encoder detection, never the app start (AC-ENGINE-01-1).
   const detect = () => { capabilities.ensure().catch(error => log('The encoder detection could not start.', error)); };
@@ -248,5 +253,10 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
       if (!answer.ok) throw new MediaConverterRequestError(answer.code, 'The encoders cannot be detected again while a hardware encode runs.');
       return {};
     },
+    agentInspect: request => agent.inspect(request),
+    agentPlan: request => agent.plan(request),
+    agentStart: request => agent.start(request),
+    agentTasks: request => agent.tasks(request),
+    agentCancel: request => agent.cancel(request),
   };
 }

@@ -480,5 +480,30 @@
     "start": "Start {{count}} files",
     "start_one": "Start 1 file",
     "start_none": "Nothing to start"
+  },
+  "agent": {
+    "resolution": "up to {{size}}p",
+    "location_source": "next to its original",
+    "location_directory": "in “{{directory}}”",
+    "losses_title": "These things change in the output; the originals stay as they are:",
+    "loss_line": "{{loss}} ({{count}} files)",
+    "loss_line_one": "{{loss}} (1 file)",
+    "replace_warning": "{{count}} existing files will be replaced; the old ones go to the Recycle Bin first:",
+    "replace_warning_one": "1 existing file will be replaced; the old one goes to the Recycle Bin first:",
+    "replace_warning_mac": "{{count}} existing files will be replaced; the old ones go to the Trash first:",
+    "replace_warning_mac_one": "1 existing file will be replaced; the old one goes to the Trash first:",
+    "loss": {
+      "subtitle_dropped": "Some subtitles are dropped",
+      "attachment_dropped": "Attachments such as fonts are dropped",
+      "cover_dropped": "Cover art is dropped",
+      "chapters_dropped": "Chapters are dropped",
+      "subtitle_styling_lost": "Subtitle styling is lost",
+      "hdr_tonemapped": "HDR becomes SDR",
+      "dolby_vision_rpu_dropped": "Dolby Vision dynamic metadata is dropped",
+      "downmixed_to_stereo": "Multichannel audio becomes stereo",
+      "chroma_subsampled": "Chroma is reduced to 4:2:0",
+      "lossy_to_lossless": "Lossy audio goes to a lossless format: larger, but no better"
+    },
+    "resolution_original": "original resolution"
   }
 }

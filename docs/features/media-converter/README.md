@@ -15,7 +15,7 @@
 | [modules/module-engine](modules/module-engine/) | 主进程：ffmpeg 校验、探测、真实参数能力探测、进程、执行器、队列、安全输出、IPC |
 | [modules/module-encode](modules/module-encode/) | 编码策略：兼容矩阵与任务矩阵、流规划、参数表、像素格式、HDR 与色彩、音频；I2/I3 算法草案 |
 | [modules/module-workbench](modules/module-workbench/) | 界面：入口、设置、损失提示与确认、队列与结果、设计基准 |
-| [modules/module-agent](modules/module-agent/) | Agent 接入（I5） |
+| [modules/module-agent](modules/module-agent/) | Agent 接入（I5）：内置 Agent 的任务卡片、外部 Agent 的 MCP 工具 |
 | [records/spec-review-2026-10-26.md](records/spec-review-2026-10-26.md) | 文档评审：91 条发现及处理方式 |
 | [spec.json](spec.json) | 批次、批准状态与决策 |
 
@@ -59,7 +59,8 @@
 | I2 | 智能压缩：目标大小、VMAF、预估、预览对比 | 草案 |
 | I3 | 高阶设置与预设 | 草案 |
 | I4 | macOS 媒体引擎（Q-02） | 2026-12-14 用户同意提前实施；已实现，待验收（engine 设计 §12） |
-| I5 | Agent 接入与发布收尾（Q-04 许可） | 草案 |
+| I5 | Agent 接入 | 2026-12-16 已批准并实现，待验收（[acceptance-I5.md](acceptance-I5.md)） |
+| I6 | 0.6.0 发布收尾（Q-04 许可） | 草案 |
 
 ## 决策（2026-10-26 用户确认）
 

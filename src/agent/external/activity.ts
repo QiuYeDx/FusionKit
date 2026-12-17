@@ -18,11 +18,11 @@ export const ACTIVITY_ITEMS_KEPT = 20;
 export const ACTIVITY_TEXT_LIMIT = 300;
 export const ACTIVITY_PAGE_LIMIT = 200;
 
-export const ACTIVITY_ACTIONS = ["import", "translation", "structure", "export", "transcription", "knowledge", "files", "rename"] as const;
+export const ACTIVITY_ACTIONS = ["import", "translation", "structure", "export", "transcription", "knowledge", "files", "rename", "media"] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 export const ACTIVITY_SUMMARY_KEYS = ["import", "create_track", "write_translations", "split_cue", "insert_cue_before", "insert_cue_after",
   "convert_source", "convert_directory", "extract_source", "extract_directory", "rename_paths", "undo_rename", "export_source", "export_choose",
-  "transcription", "knowledge"] as const;
+  "transcription", "knowledge", "media_compress", "media_convert", "media_extract", "cancel_media"] as const;
 export type ActivitySummaryKey = (typeof ACTIVITY_SUMMARY_KEYS)[number];
 /** Confirmation rows whose text is cue text; only their values are remembered. */
 export const ACTIVITY_TEXT_ACTIONS: ReadonlySet<ActivityAction> = new Set(["structure", "translation"]);

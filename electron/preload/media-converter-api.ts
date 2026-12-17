@@ -38,8 +38,8 @@ function withLocalOutcome(result: MediaConverterResult<AddFilesResult>, rejected
 
 /**
  * `window.mediaConverter` (module-engine design §8): one method per request channel, `supported`, `platform`
- * and the change event subscription; events that fail the schema are dropped. No method takes a
- * path from the renderer: a drop hands over its `File`s, whose paths are read here synchronously,
+ * and the change event subscription; events that fail the schema are dropped. Only the `agent*`
+ * methods take a path from the renderer: a drop hands over its `File`s, whose paths are read here synchronously,
  * before anything awaits (the drop owns them, FK-PIT-0098), and only the first 100 are sent; the
  * dialogs run in the main process.
  */
@@ -75,6 +75,11 @@ export function createMediaConverterApi(ipc: MediaConverterIpcRenderer, files: M
     revealOutput: request => ipc.invoke(C.revealOutput, request),
     setOptions: request => ipc.invoke(C.setOptions, request),
     redetectCapabilities: () => ipc.invoke(C.redetectCapabilities, {}),
+    agentInspect: request => ipc.invoke(C.agentInspect, request),
+    agentPlan: request => ipc.invoke(C.agentPlan, request),
+    agentStart: request => ipc.invoke(C.agentStart, request),
+    agentTasks: request => ipc.invoke(C.agentTasks, request),
+    agentCancel: request => ipc.invoke(C.agentCancel, request),
     onChanged: listener => {
       const handler: ChangeListener = (_event, payload) => {
         const parsed = mediaConverterEventSchema.safeParse(payload);

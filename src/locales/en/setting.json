@@ -450,7 +450,8 @@
         "knowledge": "change translation materials",
         "structure": "change the subtitle structure",
         "files": "convert subtitle files",
-        "rename": "rename files"
+        "rename": "rename files",
+        "media": "convert media"
       },
       "summary": {
         "import": "Import the subtitles in {{count}} paths into Subtitle Studio.",
@@ -468,7 +469,14 @@
         "extract_source": "Keep only {{language}} from {{count}} bilingual subtitle files; the new files go next to the originals, and existing names get a number.",
         "extract_directory": "Keep only {{language}} from {{count}} bilingual subtitle files and save the new files in “{{directory}}”; existing names get a number.",
         "rename_paths": "Rename the {{count}} files or folders below to the names the external agent gave. Runs deepest first and restores everything if a step fails; can be undone afterwards.",
-        "undo_rename": "Undo an earlier rename by the external agent and give the files and folders their old names back."
+        "undo_rename": "Undo an earlier rename by the external agent and give the files and folders their old names back.",
+        "media_compress": "Compress {{count}} videos: {{quality}}, {{codec}}, {{resolution}}. Each output is saved {{location}}.",
+        "media_convert": "Convert {{count}} files to {{format}}, using “{{quality}}” where re-encoding is needed. Each output is saved {{location}}.",
+        "media_extract": "Extract the audio of {{count}} files as {{format}}. Each output is saved {{location}}.",
+        "media_compress_one": "Compress 1 video: {{quality}}, {{codec}}, {{resolution}}. The output is saved {{location}}.",
+        "media_convert_one": "Convert 1 file to {{format}}, using “{{quality}}” if re-encoding is needed. The output is saved {{location}}.",
+        "media_extract_one": "Extract the audio of 1 file as {{format}}. The output is saved {{location}}.",
+        "cancel_media": "Cancel the conversion of “{{name}}”. Its unfinished output is removed; the original file stays as it is."
       },
       "content": {
         "source": "source",
@@ -562,7 +570,11 @@
         "restored": "{{count}} names restored",
         "queued_one": "1 transcription task queued",
         "files_one": "1 file written",
-        "restored_one": "1 name restored"
+        "restored_one": "1 name restored",
+        "replaced": "{{count}} existing files replaced",
+        "replaced_one": "1 existing file replaced",
+        "conversions": "{{count}} conversions queued",
+        "conversions_one": "1 conversion queued"
       },
       "error": {
         "read_only": "Access is read only, so changes are refused.",
@@ -642,7 +654,11 @@
         "inspect_name_paths": "Inspected names to change",
         "rename_paths": "Renamed files",
         "undo_name_changes": "Undid a rename",
-        "open_fusionkit_page": "Opened a page"
+        "open_fusionkit_page": "Opened a page",
+        "inspect_media_files": "Inspect media files",
+        "start_media_conversion": "Convert media",
+        "get_media_tasks": "Check conversion tasks",
+        "cancel_media_task": "Cancel a conversion"
       },
       "done": {
         "import": "Imported subtitles from {{count}} paths into Subtitle Studio",
@@ -669,7 +685,14 @@
         "convert_directory_one": "Converted 1 subtitle file to {{format}} in “{{directory}}”",
         "extract_source_one": "Kept only {{language}} from 1 bilingual subtitle file, next to the original",
         "extract_directory_one": "Kept only {{language}} from 1 bilingual subtitle file, in “{{directory}}”",
-        "rename_paths_one": "Renamed 1 file or folder to the name the external agent gave"
+        "rename_paths_one": "Renamed 1 file or folder to the name the external agent gave",
+        "media_compress": "Compress {{count}} videos ({{quality}}, {{codec}}, {{resolution}}), saved {{location}}",
+        "media_compress_one": "Compress 1 video ({{quality}}, {{codec}}, {{resolution}}), saved {{location}}",
+        "media_convert": "Convert {{count}} files to {{format}}, saved {{location}}",
+        "media_convert_one": "Convert 1 file to {{format}}, saved {{location}}",
+        "media_extract": "Extract the audio of {{count}} files ({{format}}), saved {{location}}",
+        "media_extract_one": "Extract the audio of 1 file ({{format}}), saved {{location}}",
+        "cancel_media": "Cancel the conversion of “{{name}}”"
       },
       "changes_count_one": "1 change",
       "undone_toast_one": "1 name restored"
@@ -691,7 +714,8 @@
         "studio": "Subtitle Studio",
         "knowledge": "Translation materials",
         "files": "File tools",
-        "safety": "Extra limit"
+        "safety": "Extra limit",
+        "media": "Audio and video"
       },
       "overwrite_files": "Replace existing files",
       "codes": {
@@ -708,7 +732,9 @@
         "extract_subtitle_language": "Keep one language of bilingual subtitles and write new files.",
         "rename_paths": "Rename files and folders to names the agent gives.",
         "undo_name_changes": "Undo a rename and put the old names back.",
-        "overwrite_files": "Any call that replaces existing files (export, convert or extract with overwrite) must also pass this; the stricter of the two applies."
+        "overwrite_files": "Any call that replaces existing files (export, convert or extract with overwrite) must also pass this; the stricter of the two applies.",
+        "start_media_conversion": "Compress video, convert formats or extract audio, writing new files.",
+        "cancel_media_task": "Cancel conversions an agent started; your own are never affected."
       }
     },
     "templates": {

@@ -450,7 +450,8 @@
         "knowledge": "修改翻译资料",
         "structure": "修改字幕结构",
         "files": "转换字幕文件",
-        "rename": "重命名文件"
+        "rename": "重命名文件",
+        "media": "转换音视频"
       },
       "summary": {
         "import": "把 {{count}} 个路径中的字幕导入字幕工作台。",
@@ -468,7 +469,14 @@
         "extract_source": "从 {{count}} 个双语字幕文件中只保留 {{language}}，新文件保存在各自原文件旁，重名时自动编号。",
         "extract_directory": "从 {{count}} 个双语字幕文件中只保留 {{language}}，新文件保存到「{{directory}}」，重名时自动编号。",
         "rename_paths": "把下面 {{count}} 个文件或文件夹改为外部 Agent 给出的名称。按由深到浅执行，失败时自动还原；完成后可以撤销。",
-        "undo_rename": "撤销外部 Agent 之前的一次重命名，把文件和文件夹改回原来的名称。"
+        "undo_rename": "撤销外部 Agent 之前的一次重命名，把文件和文件夹改回原来的名称。",
+        "media_compress": "压缩 {{count}} 个视频：{{quality}}，{{codec}}，{{resolution}}。输出{{location}}。",
+        "media_convert": "把 {{count}} 个文件转换为 {{format}}，需要重新编码时用「{{quality}}」。输出{{location}}。",
+        "media_extract": "从 {{count}} 个文件中提取音频，格式：{{format}}。输出{{location}}。",
+        "media_compress_one": "压缩 {{count}} 个视频：{{quality}}，{{codec}}，{{resolution}}。输出{{location}}。",
+        "media_convert_one": "把 {{count}} 个文件转换为 {{format}}，需要重新编码时用「{{quality}}」。输出{{location}}。",
+        "media_extract_one": "从 {{count}} 个文件中提取音频，格式：{{format}}。输出{{location}}。",
+        "cancel_media": "取消转换任务「{{name}}」。未完成的输出会被清理，原文件不受影响。"
       },
       "content": {
         "source": "原文",
@@ -562,7 +570,11 @@
         "restored": "恢复 {{count}} 项原名",
         "queued_one": "{{count}} 个转写任务已排队",
         "files_one": "写出 {{count}} 个文件",
-        "restored_one": "恢复 {{count}} 项原名"
+        "restored_one": "恢复 {{count}} 项原名",
+        "replaced": "替换 {{count}} 个已有文件",
+        "replaced_one": "替换 {{count}} 个已有文件",
+        "conversions": "{{count}} 个转换任务已入队",
+        "conversions_one": "{{count}} 个转换任务已入队"
       },
       "error": {
         "read_only": "当前为只读权限，修改被拒绝。",
@@ -642,7 +654,11 @@
         "inspect_name_paths": "检查要改名的条目",
         "rename_paths": "重命名文件",
         "undo_name_changes": "撤销重命名",
-        "open_fusionkit_page": "打开页面"
+        "open_fusionkit_page": "打开页面",
+        "inspect_media_files": "查看媒体信息",
+        "start_media_conversion": "转换音视频",
+        "get_media_tasks": "查看转换任务",
+        "cancel_media_task": "取消转换任务"
       },
       "done": {
         "import": "从 {{count}} 个路径导入字幕到字幕工作台",
@@ -669,7 +685,14 @@
         "convert_directory_one": "把 {{count}} 个字幕文件转换为 {{format}}，保存到“{{directory}}”",
         "extract_source_one": "从 {{count}} 个双语字幕文件中提取 {{language}}，保存在原文件旁",
         "extract_directory_one": "从 {{count}} 个双语字幕文件中提取 {{language}}，保存到“{{directory}}”",
-        "rename_paths_one": "把 {{count}} 个文件或文件夹改为外部 Agent 给出的名称"
+        "rename_paths_one": "把 {{count}} 个文件或文件夹改为外部 Agent 给出的名称",
+        "media_compress": "压缩 {{count}} 个视频（{{quality}}，{{codec}}，{{resolution}}），输出{{location}}",
+        "media_compress_one": "压缩 {{count}} 个视频（{{quality}}，{{codec}}，{{resolution}}），输出{{location}}",
+        "media_convert": "把 {{count}} 个文件转换为 {{format}}，输出{{location}}",
+        "media_convert_one": "把 {{count}} 个文件转换为 {{format}}，输出{{location}}",
+        "media_extract": "从 {{count}} 个文件中提取音频（{{format}}），输出{{location}}",
+        "media_extract_one": "从 {{count}} 个文件中提取音频（{{format}}），输出{{location}}",
+        "cancel_media": "取消转换任务「{{name}}」"
       },
       "changes_count_one": "{{count}} 项改动",
       "undone_toast_one": "已恢复 {{count}} 项原名"
@@ -691,7 +714,8 @@
         "studio": "字幕工作台",
         "knowledge": "翻译资料",
         "files": "文件工具",
-        "safety": "附加限制"
+        "safety": "附加限制",
+        "media": "音视频"
       },
       "overwrite_files": "覆盖已有文件",
       "codes": {
@@ -708,7 +732,9 @@
         "extract_subtitle_language": "从双语字幕中提取一种语言并写出新文件。",
         "rename_paths": "按外部 Agent 给出的名称重命名文件和文件夹。",
         "undo_name_changes": "撤销一次重命名，恢复原来的名称。",
-        "overwrite_files": "任何会替换已有文件的操作（导出、转换、提取时选择覆盖）还需要满足这一项，取两者中更严格的一个。"
+        "overwrite_files": "任何会替换已有文件的操作（导出、转换、提取时选择覆盖）还需要满足这一项，取两者中更严格的一个。",
+        "start_media_conversion": "压缩视频、转换格式或提取音频，并写出新文件。",
+        "cancel_media_task": "取消由 Agent 发起的转换任务；你自己发起的任务不受影响。"
       }
     },
     "templates": {

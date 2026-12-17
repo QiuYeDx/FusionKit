@@ -6,7 +6,7 @@ export const taskStatusKeys = {
   preparing_media: "home:task_preparing_media", loading_model: "home:task_loading_model", transcribing: "home:task_transcribing",
   post_processing: "home:task_post_processing", exporting: "home:task_exporting", cancelling: "home:task_cancelling",
   interrupted: "home:task_interrupted", needs_configuration: "home:task_needs_configuration", no_content: "home:task_no_content",
-  completed: "home:action_completed", failed: "home:action_failed", cancelled: "home:action_dismissed",
+  completed: "home:action_completed", succeeded: "home:action_completed", skipped: "home:task_skipped", checking: "home:task_checking", not_started: "home:task_not_started", input_changed: "home:task_input_changed", failed: "home:action_failed", cancelled: "home:action_dismissed",
 } as const;
 const progressing = new Set(["running", "preparing_media", "loading_model", "transcribing", "post_processing", "exporting"]);
 export function objectValue(value: unknown): Record<string, unknown> {
@@ -52,7 +52,7 @@ export function taskRows(data: Record<string, unknown>) {
     const name = [value.name, value.fileName, value.title].find(text => typeof text === "string");
     if (typeof name !== "string") return [];
     const status = typeof value.status === "string" && Object.prototype.hasOwnProperty.call(taskStatusKeys, value.status) ? value.status as keyof typeof taskStatusKeys : undefined;
-    const rawProgress = typeof value.progress === "number" ? value.progress : objectValue(value.progress).overallProgress;
+    const rawProgress = typeof value.progress === "number" ? value.progress : typeof value.progressPercent === "number" ? value.progressPercent : objectValue(value.progress).overallProgress;
     const progress = status && progressing.has(status) && typeof rawProgress === "number" && Number.isFinite(rawProgress)
       ? Math.round(Math.max(0, Math.min(100, rawProgress))) : undefined;
     const error = typeof value.error === "string" ? value.error : typeof objectValue(value.error).code === "string" ? objectValue(value.error).code as string : undefined;

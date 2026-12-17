@@ -10,7 +10,7 @@ import {
   type ItemResult, type ItemState, type ItemSummary, type MediaInfo, type OutputConflict, type OutputDirectory, type PlanSkipCode, type PlanSummary,
   type PlanWarningCode, type QueueEvent, type QueueNotice, type QueueOptions, type QueueSnapshot, type StartResult,
 } from '../../../../src/media-converter/contract';
-import { fullyQualifiedPath, type InputFileState, type InputRegistry, type RegisteredInput } from '../engine/inputs';
+import { fullyQualifiedPath, readInputState, sameInputState, type InputFileState, type InputRegistry, type RegisteredInput } from '../engine/inputs';
 import { createLogRedactor, redactedLogTail, utf8Tail } from '../engine/progress';
 import { outputFileName } from '../plan/naming';
 import { buildPlan } from '../plan/stream-plan';
@@ -48,7 +48,7 @@ export const QUEUE_POLICY = Object.freeze({
   redactionWindowBytes: 256 * 1024,
 });
 
-type Registry = Pick<InputRegistry, 'add' | 'restore' | 'get' | 'verify' | 'refresh' | 'remove' | 'paths'>;
+type Registry = Pick<InputRegistry, 'add' | 'addPlanned' | 'restore' | 'get' | 'verify' | 'refresh' | 'remove' | 'paths'>;
 
 export interface MediaQueueOptions {
   /** `userData/media-converter`: holds `state.json`. */
@@ -105,6 +105,8 @@ interface Item {
   log: string | null;
   addedAt: number;
   finishedAt: number | null;
+  /** An agent started it (`enqueuePlanned`); undefined for the user's own items. */
+  readonly origin?: 'agent';
   /** Bumped when a probe or retry of the item in flight no longer applies. */
   generation: number;
 }
@@ -150,6 +152,44 @@ function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
   seen.add(value);
   for (const key of Reflect.ownKeys(value)) deepFreeze((value as Record<PropertyKey, unknown>)[key], seen);
   return Object.freeze(value);
+}
+
+/** One file an agent's plan checked: what was shown to the user is what runs. */
+export interface PlannedFile {
+  readonly path: string;
+  /** The file when it was planned; another or an edited one is `input_changed` and never runs. */
+  readonly state: InputFileState;
+  readonly media: MediaInfo;
+  readonly settings: ConversionSettings;
+  readonly plan: ConversionPlan;
+  readonly targets: readonly OutputTargetName[];
+  readonly output: { readonly directory: string; readonly beside: boolean; readonly conflict: OutputConflict; readonly confirmedReplace: readonly string[] };
+}
+
+/** An item with its paths, for the agent view only (`agent/service.ts`). */
+export interface QueueTaskView {
+  readonly id: string;
+  readonly origin: 'agent' | 'user';
+  readonly path: string | null;
+  readonly summary: ItemSummary;
+  /** The published outputs' paths, in the order of `summary.result.outputs`. */
+  readonly outputPaths: readonly string[];
+}
+
+const samePathOn = (platform: NodeJS.Platform | string, a: string, b: string) =>
+  platform === 'win32' ? path.win32.resolve(a).toLowerCase() === path.win32.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
+
+/** Encode's output names in `directory` (`-converted` beside the source when the extension stays), or `output_path_too_long`. */
+export function outputTargets(plan: ConversionPlan, sourcePath: string, directory: string, platform: NodeJS.Platform | string = process.platform): OutputTargetName[] | 'output_path_too_long' {
+  const besideSource = samePathOn(platform, directory, path.dirname(sourcePath));
+  const targets: OutputTargetName[] = [];
+  for (const output of plan.outputs) {
+    const { baseName, extension } = output.container;
+    const named = outputFileName({ directory, sourceFileName: path.basename(sourcePath), baseName, extension, besideSource });
+    if (!named.ok) return named.code;
+    targets.push(Object.freeze({ directory, baseName: named.fileName.slice(0, -(extension.length + 1)), extension }));
+  }
+  return targets;
 }
 
 const nameOf = (filePath: string) => path.basename(String(filePath)).slice(0, 1024) || '—';
@@ -295,7 +335,7 @@ export class MediaQueue {
     const job = persisted.job;
     return {
       id: persisted.id, media: persisted.media, state: persisted.state, progress: null, result: persisted.result, log: persisted.log,
-      addedAt: persisted.addedAt, finishedAt: persisted.finishedAt, generation: 0,
+      addedAt: persisted.addedAt, finishedAt: persisted.finishedAt, generation: 0, ...(persisted.origin ? { origin: persisted.origin } : {}),
       job: job && {
         settings: deepFreeze(job.settings), plan: null, summary: job.summary, output: { ...job.output, confirmedReplace: [...job.output.confirmedReplace] },
         targets: [], confirmedLossyToLossless: job.confirmedLossyToLossless, acceptAlreadyTarget: job.acceptAlreadyTarget, order: 0,
@@ -538,6 +578,65 @@ export class MediaQueue {
     this.#changed(changed);
     this.#reconcile();
     return result;
+  }
+
+  /**
+   * Queues files an agent's plan already checked (module-agent design). Each is an item of its own
+   * even when the user has added the same file, so no item of the user is started, changed or
+   * removed; it is never `idle`, so the page's start cannot take it with other settings. One result
+   * per file, in order: its item id, `input_changed` or `input_missing` when the file is no longer
+   * the planned one, or `queue_full`.
+   */
+  async enqueuePlanned(files: readonly PlannedFile[]): Promise<({ ok: true; id: string } | { ok: false; code: 'input_missing' | 'input_changed' | 'queue_full' })[]> {
+    await this.#whenRestored();
+    this.#assertOpen();
+    const current = await Promise.all(files.map(file => readInputState(file.path)));
+    this.#assertOpen();
+    const added: Item[] = [];
+    const removed: string[] = [];
+    const results = files.map((file, index): { ok: true; id: string } | { ok: false; code: 'input_missing' | 'input_changed' | 'queue_full' } => {
+      const state = current[index];
+      if (state === 'file_unavailable') return { ok: false, code: 'input_missing' };
+      if (typeof state === 'string' || !sameInputState(file.state, state)) return { ok: false, code: 'input_changed' };
+      removed.push(...this.#makeRoom(1));
+      if (this.#items.size >= QUEUE_LIMITS.items) return { ok: false, code: 'queue_full' };
+      const input = this.#inputs.addPlanned(file.path, file.state);
+      const plan = deepFreeze(file.plan);
+      const item: Item = {
+        id: input.id, media: file.media, state: { status: 'queued' }, progress: null, result: null, log: null,
+        addedAt: this.#clock.now(), finishedAt: null, generation: 0, origin: 'agent',
+        job: {
+          settings: deepFreeze(file.settings), plan, summary: plan.summary,
+          output: {
+            mode: file.output.beside ? 'source' : 'directory', directoryId: null, directory: file.output.directory, conflict: file.output.conflict,
+            confirmedReplace: Object.freeze([...file.output.confirmedReplace]),
+          },
+          targets: Object.freeze([...file.targets]), confirmedLossyToLossless: true, acceptAlreadyTarget: false, order: ++this.#order,
+        },
+      };
+      this.#items.set(item.id, item);
+      added.push(item);
+      return { ok: true, id: item.id };
+    });
+    if (added.length) this.#beginBatch();
+    this.#changed(added, removed);
+    this.#reconcile();
+    return results;
+  }
+
+  /** Every item with its paths, the latest added first. Only the agent service reads it and decides what leaves the main process. */
+  async taskViews(): Promise<QueueTaskView[]> {
+    await this.#whenRestored();
+    return [...this.#items.values()].reverse().map(item => ({
+      id: item.id, origin: item.origin ?? 'user', path: this.#inputs.get(item.id)?.path ?? null, summary: this.#summary(item),
+      outputPaths: item.result?.outputs.map(output => output.path) ?? [],
+    }));
+  }
+
+  /** A folder the dialog returned earlier, by its id. */
+  async outputDirectoryPath(directoryId: string): Promise<string | null> {
+    await this.#whenRestored();
+    return this.#directories.find(entry => entry.id === directoryId)?.path ?? null;
   }
 
   /** Cancels queued items at once and running ones through their executor (the state follows once it has cleaned up). */
@@ -1078,21 +1177,12 @@ export class MediaQueue {
     }
   }
 
-  /** Encode's output names in `directory` (`-converted` beside the source when the extension stays), or `output_path_too_long`. */
-  #targets(plan: ConversionPlan, input: RegisteredInput, directory: string): OutputTargetName[] | 'output_path_too_long' {
-    const besideSource = this.#samePath(directory, path.dirname(input.path));
-    const targets: OutputTargetName[] = [];
-    for (const output of plan.outputs) {
-      const { baseName, extension } = output.container;
-      const named = outputFileName({ directory, sourceFileName: input.displayName, baseName, extension, besideSource });
-      if (!named.ok) return named.code;
-      targets.push(Object.freeze({ directory, baseName: named.fileName.slice(0, -(extension.length + 1)), extension }));
-    }
-    return targets;
+  #targets(plan: ConversionPlan, input: RegisteredInput, directory: string) {
+    return outputTargets(plan, input.path, directory, this.#platform);
   }
 
   #samePath(a: string, b: string) {
-    return this.#platform === 'win32' ? path.win32.resolve(a).toLowerCase() === path.win32.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
+    return samePathOn(this.#platform, a, b);
   }
 
   #current(item: Item, generation: number) {
@@ -1185,6 +1275,7 @@ export class MediaQueue {
         log: item.log,
         addedAt: item.addedAt,
         finishedAt: item.finishedAt,
+        ...(item.origin ? { origin: item.origin } : {}),
       });
     }
     return { version: 1, options: { ...this.#options }, outputDirectories: this.#directories.map(entry => ({ ...entry })), items };

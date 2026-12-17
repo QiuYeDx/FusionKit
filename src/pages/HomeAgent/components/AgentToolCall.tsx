@@ -47,6 +47,9 @@ const toolNameKeys = {
   studio_check_consistency: "home:tool_name_check_consistency",
   web_search: "home:tool_name_web_search",
   web_read: "home:tool_name_web_read",
+  inspect_media_files: "home:tool_name_media_inspect",
+  prepare_media_conversion: "home:tool_name_media_prepare",
+  get_media_tasks: "home:tool_name_media_tasks",
 } as const;
 
 /**

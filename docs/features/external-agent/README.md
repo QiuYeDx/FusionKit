@@ -1,6 +1,6 @@
 # 外部 Agent 接入（MCP）
 
-让 Claude Code、Codex、Cursor 等外部 AI Agent 通过 MCP 连接正在运行的 FusionKit，读取状态并操作字幕工作台。翻译由外部 Agent 自己完成并写回，用户无需在 FusionKit 中配置 API Key。
+让 Claude Code、Codex、Cursor 等外部 AI Agent 通过 MCP 连接正在运行的 FusionKit，读取状态、操作字幕工作台，并转换音视频文件。翻译由外部 Agent 自己完成并写回，用户无需在 FusionKit 中配置 API Key。
 
 - 业务范围与路线图：[brd.md](brd.md)
 - 主进程桥接（端点、鉴权、会话、转发、端点文件、stdio 桥）：[modules/module-bridge](modules/module-bridge/)
@@ -48,7 +48,13 @@
 | convert_subtitle_files / extract_subtitle_language | 写入（overwrite 为破坏性） | 按路径转换字幕格式、提取双语字幕中的一种语言（I4） |
 | get_classic_tasks | 读取 | 经典工具页中的任务进度（I4） |
 | inspect_name_paths | 读取 | 列出要改名的文件 / 文件夹及身份标识（I4） |
+| inspect_media_files | 读取 | 读取音视频文件的媒体信息，不加入队列 |
+| start_media_conversion | 写入（overwrite 为破坏性） | 压缩视频、转换格式、提取音频，返回任务 id |
+| get_media_tasks | 读取 | 转换任务的进度、结果与输出路径 |
+| cancel_media_task | 写入 | 取消由 Agent 发起的转换任务 |
 | rename_paths / undo_name_changes | 总是确认 | 按外部 Agent 给出的名称重命名（先核对，由深到浅、失败回滚）与撤销（I4） |
+
+媒体转换的四个工具由 [media-converter 的 agent 模块](../media-converter/modules/module-agent/requirements.md) 定义和维护（R-AGENT-02、R-AGENT-03），确认组为 `media_files`，支持 Windows 和搭载 Apple 芯片的 Mac。
 
 ## 安全边界
 
