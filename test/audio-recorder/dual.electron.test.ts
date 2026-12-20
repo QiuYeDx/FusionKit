@@ -1,4 +1,6 @@
-import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { SessionStore } from '../../electron/main/audio-recorder/store';
+import { wavHeader } from '../../electron/main/audio-recorder/wav';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
@@ -15,6 +17,55 @@ function frequency(bytes: Buffer) {
 }
 
 describe.runIf(enabled)('dual audio capture and linked editing in Electron', () => {
+  it('opens a recovered half-length mic in the mixer and exports each original with a virtual silent tail', async () => {
+    const run = await createTestRun(path.resolve('test-results/dual'), 'short-');
+    const output = path.join(run, 'out');
+    await mkdir(output);
+    const store = new SessionStore(path.join(run, 'profile', 'audio-recorder', 'sessions'));
+    const key = 'interrupted-pair';
+    await store.ensure(key);
+    const header = wavHeader({ sampleRate: 48000, channels: 2 }, 192000);
+    const full = Buffer.concat([header, Buffer.alloc(192000, 10)]);
+    const short = Buffer.concat([header, Buffer.alloc(96000, 6)]);
+    await writeFile(path.join(store.directory(key), 'system.wav'), full);
+    await writeFile(path.join(store.directory(key), 'input.wav'), short);
+    await store.savePolicy(key, { system: 100, input: 100, keepTracks: true });
+    const media = await launchMediaApp({ run, fakeAudioInput: true, size: { width: 1080, height: 860 } });
+    const { app, page } = media;
+    const id = (name: string) => page.getByTestId(name);
+    page.setDefaultTimeout(12000);
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await stubDialogs(app, { directory: output });
+      await page.waitForSelector('[data-testid=audio-recorder][data-load=ready]');
+      await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
+      await page.waitForFunction(() => (document.querySelector('[data-slot=tool-config-panel] input') as HTMLInputElement)?.value === 'out');
+      await id('recorder-item-recover').click();
+      await id('recorder-item-edit').click();
+      expect(await id('stem-short-input').innerText()).toContain('00:00.500');
+      const mix = (await readdir(output)).find(file => file.endsWith('.wav'))!;
+      const micPath = path.join(output, mix + '.tracks', 'input.wav');
+      expect((await readFile(micPath)).length).toBe(96044);
+      await id('stem-short-input').scrollIntoViewIfNeeded();
+      await settle(page);
+      await page.screenshot({ path: path.join(run, 'short.png'), scale: 'css' });
+      await id('stem-solo-system').click();
+      await id('editor-export').click();
+      await id('editor-output').waitFor();
+      const base = path.join(output, path.parse(mix).name + '-剪辑');
+      expect((await readFile(base + '.wav')).equals(full)).toBe(true);
+      await id('stem-solo-input').click();
+      await id('editor-export').click();
+      await expect.poll(() => id('editor-output').allTextContents()).toEqual([expect.stringContaining('(1).wav')]);
+      const solo = await readFile(base + ' (1).wav');
+      expect(solo.length).toBe(full.length);
+      expect(solo.subarray(44, 96044).equals(short.subarray(44))).toBe(true);
+      expect(solo.subarray(96044).every(byte => byte === 0)).toBe(true);
+      expect((await readFile(micPath)).length).toBe(96044);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 60000);
+
   it('records two distinct tones, verifies dry tracks and the mix, edits, then keeps only a mix', async () => {
     const run = await createTestRun(path.resolve('test-results/dual'), 'capture-');
     const output = path.join(run, 'out');

@@ -38,6 +38,7 @@ export interface FinalizeJob {
   baseName: string;
   signal?: AbortSignal;
   verifyMix?: boolean;
+  publish?: (partial: string) => Promise<string>;
 }
 
 export interface FinalizeResult {
@@ -145,7 +146,7 @@ export class RecordingFinalizer {
         }
         if (job.signal?.aborted) throw new FinalizeError('busy', 'The save was cancelled.');
       }
-      const target = await publishWithoutOverwrite(partial, job.outputDirectory, job.baseName, recordingExtension(job.format));
+      const target = job.publish ? await job.publish(partial) : await publishWithoutOverwrite(partial, job.outputDirectory, job.baseName, recordingExtension(job.format));
       const published = await stat(target);
       return { filePath: target, sizeBytes: published.size, identity: await recordingIdentity(target).catch(() => undefined) };
     } catch (error) {

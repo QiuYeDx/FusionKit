@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { cut, initialEdit, RATE, type Span } from '../../src/audio-editor/timeline';
 import { fromText, mapCaptions, mappedFiles, planCuts, snap, sourceAt } from '../../src/media-editing/timeline';
-import { parseCaptions } from '../../electron/main/media-editing/captions';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { publishGroup } from '../../electron/main/media-editing/publish';
+import { exportText, parseCaptions } from '../../electron/main/media-editing/captions';
 import { assertLegacyEditorChannelAllowed } from '../../electron/preload/audio-editor-api';
 
 const s = (start: number, end: number) => ({ start: start * RATE, end: end * RATE });
@@ -46,6 +50,32 @@ describe('source intervals → edited timeline', () => {
   it.each([['srt','1\n00:00:01,000 --> 00:00:02,000\n你好\n'], ['vtt', 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n你好\n'],
     ['lrc', '[00:01.00]你好\n[00:02.00]再见']])('imports studio %s times', (ext, text) => {
     expect(parseCaptions(Buffer.from(text), 'test.' + ext, 4 * RATE).cues[0]).toEqual({ ...s(1, 2), text: '你好' });
+  });
+  it('groups duplicate LRC tags and languages, offsets timestamps and reports empty or untimed rows', () => {
+    const result = parseCaptions(Buffer.from('[offset:+250]\n[00:01.00][00:01.00]甲\n[00:01.00]乙\n[00:04.00]丙\n[00:04.00]丁\nuntimed'), 'song.lrc', 6 * RATE);
+    expect(result.cues).toEqual(['甲','甲','乙','丙','丁'].map((text, i) => ({ text, ...(i < 3 ? s(1.25, 4.25) : s(4.25, 6)) })));
+    expect(result.skipped).toBe(1);
+    const negative = parseCaptions(Buffer.from('[offset:-500]\n[00:00.25]A\n[00:01.50]\n[00:02.50]B'), 'song.lrc', 10 * RATE);
+    expect(negative.cues).toEqual([{ ...s(0, 1), text: 'A' }, { ...s(2, 7), text: 'B' }]);
+    expect(negative.skipped).toBe(1);
+  });
+  it('publishes one numbered group even in a race, rolls back partial groups and allows map-only output', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'fk-map-'));
+    try {
+      const captions = { name: 'test', cues };
+      const save = () => exportText(dir, 'a.wav', captions, edit.parts);
+      const groups = await Promise.all([save(), save()]);
+      expect(groups).toContainEqual(['a-字幕.srt', 'a-字幕.map.json']);
+      expect(groups).toContainEqual(['a-字幕 (1).srt', 'a-字幕 (1).map.json']);
+      const only = await exportText(dir, 'a.wav', captions, [s(16, 20)]);
+      expect(only).toEqual(['a-字幕 (2).map.json']);
+      expect(JSON.parse(await readFile(path.join(dir, only[0]), 'utf8')).cues.every((cue: { output: unknown }) => !cue.output)).toBe(true);
+      const staged = path.join(dir, 'source');
+      await writeFile(staged, 'ok');
+      await expect(publishGroup(dir, 'rollback', [{ file: staged, suffix: '.srt' }, { file: staged + '-missing', suffix: '.map.json' }])).rejects.toThrow();
+      expect(await readdir(dir)).toHaveLength(6);
+      expect(await readFile(staged, 'utf8')).toBe('ok');
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
   it('isolates the trimmer from the legacy preload', () => {
     expect(() => assertLegacyEditorChannelAllowed('video-trimmer:drop')).toThrow();

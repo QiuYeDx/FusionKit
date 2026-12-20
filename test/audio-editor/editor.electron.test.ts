@@ -8,6 +8,37 @@ import { parseWavHeader } from '../../electron/main/audio-recorder/wav';
 const route = '/tools/media/editor';
 const enabled = process.platform === 'win32' && process.env.FUSIONKIT_EDITOR_E2E === '1';
 describe.runIf(enabled)('audio editor in Electron', () => {
+  it('returns continuous MP3 samples through the preview bridge and the exported WAV', async () => {
+    const run = await createTestRun(path.resolve('test-results/audio-editor'), 'seams-');
+    const file = await makeMedia(run, 'tone.mp3', [...lavfi.tone({ seconds: 35, sampleRate: 44100, frequency: 913 }), '-c:a', 'libmp3lame']);
+    const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
+    const { app, page } = media;
+    page.setDefaultTimeout(18000);
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await stubDialogs(app, { files: [file] });
+      await page.getByTestId('editor-picker').getByRole('button').click();
+      await page.getByTestId('editor-export').click();
+      await page.getByTestId('editor-output').waitFor();
+      const wav = await readFile(path.join(path.dirname(file), 'tone-剪辑.wav'));
+      for (const second of [5, 30]) {
+        const preview = await page.evaluate(async start => {
+          const api = window.audioEditor!;
+          const p = await api.resume();
+          if (!p || p === 'missing') throw new Error('No source');
+          const data = await api.preview({ id: p.id, track: p.track!, edit: p.edit!, start, end: start + 4800 });
+          if (typeof data === 'string') throw new Error(data);
+          return Array.from(data);
+        }, second * 48000);
+        expect(preview.length).toBe(9600);
+        const offset = 44 + second * 96000;
+        expect(wav.subarray(offset, offset + 9600).equals(Buffer.from(preview))).toBe(true);
+        expect(wav.subarray(offset, offset + 96).some(byte => byte !== 0)).toBe(true);
+      }
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 60000);
+
   it('edits a 24 s source, auditions a seam, checks the resulting audio and hands off the copy', async () => {
     const run = await createTestRun(path.resolve('test-results/audio-editor'), 'edit-');
     const file = await makeMedia(run, '旁白.wav', [...lavfi.tone({ seconds: 24, frequency: 417 }), '-af', 'volume=3,tremolo=f=1.2:d=0.97,tremolo=f=6:d=0.75', '-c:a', 'pcm_s16le']);

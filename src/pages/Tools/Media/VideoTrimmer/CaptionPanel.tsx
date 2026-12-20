@@ -65,6 +65,7 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
         <span className="text-muted-foreground" data-testid="caption-summary">
           {t("trim.review")} {mapped.filter(m => m.review).length} · {t("trim.removed")} {mapped.filter(m => !m.output).length}
         </span>
+        {captions.skipped && <span role="status" className="text-amber-700 dark:text-amber-400">{t("trim.skippedLines", { amount: captions.skipped })}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2 p-3">
         <Input className="h-8 min-w-36 flex-1 text-xs" type="search" data-testid="caption-search" placeholder={t("trim.search")} aria-label={t("trim.search")}

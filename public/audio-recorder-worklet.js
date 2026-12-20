@@ -47,7 +47,7 @@ class RecorderCapture extends AudioWorkletProcessor {
           this.port.postMessage({ epoch: this.epoch, system, input, sequence: this.sequence++, missing: this.blockMask }, [system, input]);
           this.blockMask = 0;
           this.input = new Float32Array(this.blockFrames * 2);
-        } else this.port.postMessage({ epoch: this.epoch, system: this.buffer.buffer }, [this.buffer.buffer]);
+        } else this.port.postMessage({ epoch: this.epoch, sequence: this.sequence++, system: this.buffer.buffer }, [this.buffer.buffer]);
         this.buffer = new Float32Array(this.blockFrames * 2);
         this.filled = 0;
       }

@@ -16,7 +16,7 @@ import { MediaProber } from '../media-converter/engine/probe';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import { mainWindowTrust } from '../media-converter/ipc';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
-import { exportAudio, peaks, render } from './render';
+import { exportAudio, peaks, render, type DecodeCache } from './render';
 
 const filePath = z.string().min(1).max(32767).refine(value => path.isAbsolute(value) && !value.includes('\0'));
 const trackIndex = z.number().int().min(0).max(65535);
@@ -24,15 +24,15 @@ const source = z.object({ id: z.string().uuid(), track: trackIndex }).strict();
 const draft = source.extend({ edit: editSchema });
 const saved = z.object({ captions: captionsSchema.optional(), mix: mixSchema.optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   track: trackIndex, edit: editSchema, rate: z.literal(RATE) });
-type Linked = { files: Record<'system' | 'input', string>; stamps: string[]; frames: number; mix: Mix; key: string };
-type Session = { linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
+type Linked = { files: Record<'system' | 'input', string>; stamps: string[]; stemFrames: Record<'system' | 'input', number>; frames: number; mix: Mix; key: string };
+type Session = { cache: DecodeCache; linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
 
 async function linkedTracks(file: string, mix: Mix, base: string): Promise<Linked> {
   if (!(await lstat(assetDirectory(file))).isDirectory()) throw new Error('Missing track folder');
   const files = { system: assetPath(file, 'system'), input: assetPath(file, 'input') };
   const stamps = [];
   const hash = createHash('sha256').update(base);
-  let frames = 0;
+  const stemFrames = { system: 0, input: 0 };
   for (const role of roles) {
     const name = files[role];
     stamps.push(await stamp(name));
@@ -43,11 +43,18 @@ async function linkedTracks(file: string, mix: Mix, base: string): Promise<Linke
       await handle.read(header, 0, header.length, 0);
       const parsed = parseWavHeader(header);
       if (!parsed || parsed.channels !== 2 || parsed.sampleRate !== RATE || parsed.dataBytesInHeader + 44 !== (await handle.stat()).size ||
-        (frames && frames !== parsed.dataBytesInHeader / 4)) throw new Error('Incomplete or mismatched tracks');
-      frames = parsed.dataBytesInHeader / 4;
+        !parsed.dataBytesInHeader || parsed.dataBytesInHeader % 4) throw new Error('Incomplete tracks');
+      stemFrames[role] = parsed.dataBytesInHeader / 4;
     } finally { await handle.close(); }
   }
-  return { files, stamps, frames, mix, key: hash.digest('hex') };
+  if (stemFrames.system !== stemFrames.input) {
+    const manifest = path.join(assetDirectory(file), 'tracks.json');
+    const info = await lstat(manifest);
+    if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error('Missing track metadata');
+    const data = JSON.parse(await readFile(manifest, 'utf8'));
+    if (data.version !== 1 || roles.some(role => data.frames?.[role] !== stemFrames[role])) throw new Error('Track changed');
+  }
+  return { files, stamps, stemFrames, frames: Math.max(stemFrames.system, stemFrames.input), mix, key: hash.digest('hex') };
 }
 
 export function registerAudioEditor(options: {
@@ -139,11 +146,12 @@ export function registerAudioEditor(options: {
       const resume = previous?.fingerprint === key ? previous : null;
       const track = resume ? tracks.find(t => t.index === resume.track) : !video && tracks.length === 1 ? tracks[0] : null;
       if (resume && (!track || !!resume.edit.stems !== !!linked || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
-      const project: Project = { captions: resume?.captions, id: randomUUID(), name: path.basename(file), mix: linked?.mix, tracks, video, track: track?.index ?? null,
+      const project: Project = { stemFrames: linked?.stemFrames, unlinked: !!config?.keepTracks && !linked,
+        captions: resume?.captions, id: randomUUID(), name: path.basename(file), mix: linked?.mix, tracks, video, track: track?.index ?? null,
         edit: resume?.edit ?? (track ? initialEdit(track.frames, linked?.mix) : null) };
       preview?.abort();
       current?.stop.abort();
-      current = { linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
+      current = { cache: {}, linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
       output = undefined;
       job = null;
       return project;
@@ -162,7 +170,7 @@ export function registerAudioEditor(options: {
       }
       if (session !== current || session.stamp !== await stamp(session.path)) throw new Error('Source changed');
     };
-    return { session, verify, input: { runtime, track, stems: session.linked?.files, path: session.path, demuxer: session.demuxer, signal: session.stop.signal } };
+    return { session, verify, input: { runtime, track, cache: session.cache, stemFrames: session.linked?.stemFrames, stems: session.linked?.files, path: session.path, demuxer: session.demuxer, signal: session.stop.signal } };
   }
   async function resume(): Promise<Project | 'missing' | null> {
     try {

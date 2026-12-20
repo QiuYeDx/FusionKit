@@ -1,7 +1,8 @@
 import { lstat, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { recordingIdentity } from './ownership';
-import { Stems, mixBlock, assetPath, repairPair, recoverMix, publishTracks, clearSpools, type Pair } from './dual';
+import { deliver, resumeDelivery } from './delivery';
+import { Stems, mixBlock, assetPath, repairPair, recoverMix, clearSpools, type Pair } from './dual';
 import { INPUT_TEST_MS, type Role, type InputDevice } from '../../../src/audio-recorder/contract';
 import {
   CAPTURE_BIT_DEPTH, DEFAULT_BITRATE_KBPS, RECORDER_LIMITS, type AutoStopReason, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
@@ -81,6 +82,8 @@ interface ActiveRecording {
   journal: Journal;
   spool: Spool;
   stems?: Stems;
+  sequence?: number;
+  sequenced?: boolean;
   timeline: Timeline;
   request: StartRequest;
   /** What is written down: the session's rate, in the channels the request asked for. */
@@ -183,6 +186,7 @@ export class RecorderService {
               needsMixChoice: !policy, mix: policy ?? { system: 50, input: 50, keepTracks: false } };
           }
         }
+        if (journal?.delivery && await this.#resumeDelivery(journal)) continue;
         if (journal?.mix) {
           const next = await repairPair(store, journal);
           next.state = journal.state === 'failed' ? 'failed' : 'interrupted';
@@ -517,19 +521,17 @@ export class RecorderService {
       ? block.samples : convertBlock(block, SESSION_FORMAT);
     let pair: Pair | undefined, dual: LevelEvent['dual'];
     const stems = active.stems;
-    if (stems && active.request.mix) {
-      if (!block.input || block.input.length !== samples.length || block.sequence === undefined) return;
-      if (stems.sequence !== undefined && block.sequence <= stems.sequence) return;
-      if (stems.sequence !== undefined && block.sequence > stems.sequence + 1 && !active.preRoll) {
-        const dropped = Math.min((block.sequence - stems.sequence - 1) * samples.length / 2, active.frameLimit - active.timeline.frames,
-          Math.max(0, active.timeline.elapsedFrames(this.#deps.now()) - active.timeline.frames));
-        if (dropped > 0) {
-          const pad = active.timeline.accept(dropped, this.#deps.now() - samples.length * 500 / SESSION_FORMAT.sampleRate);
-          this.#writeSilence(active, dropped + pad);
-          active.warning ??= 'source_ended';
-        }
+    if (stems && (!block.input || block.input.length !== samples.length || block.sequence === undefined)) return;
+    if (block.sequence !== undefined) {
+      if (active.sequence !== undefined && block.sequence <= active.sequence) return;
+      active.sequenced = true;
+      if (active.sequence !== undefined && block.sequence > active.sequence + 1 && !active.preRoll) {
+        this.#gap(active, (block.sequence - active.sequence - 1) * samples.length / SESSION_FORMAT.channels);
+        active.warning ??= 'source_ended';
       }
-      stems.sequence = block.sequence;
+      active.sequence = block.sequence;
+    }
+    if (stems && active.request.mix && block.input) {
       stems.missing = block.missing ?? 0;
       pair = { system: samples, input: block.input, missing: stems.missing };
       const mixed = mixBlock(pair, active.request.mix);
@@ -540,7 +542,7 @@ export class RecorderService {
     const frames = Math.floor(samples.length / SESSION_FORMAT.channels);
     if (frames === 0) return;
     const now = this.#deps.now();
-    if (!active.preRoll && active.timeline.elapsedFrames(now) - frames >= active.frameLimit) {
+    if (!active.sequenced && !active.preRoll && active.timeline.elapsedFrames(now) - frames >= active.frameLimit) {
       this.#endWhenDue(active);
       return;
     }
@@ -549,7 +551,8 @@ export class RecorderService {
     const audible = (dual ? Math.max(dual.system, dual.input) : Math.max(peak[0], peak[1])) >= AUDIBLE_PEAK;
     if (active.preRoll && !audible) {
       active.preRoll.push({ samples, at: now, pair });
-      while (active.preRoll.length > 0 && now - active.preRoll[0].at >= SERVICE_POLICY.preRollMs) active.preRoll.shift();
+      while (active.preRoll.length > 0 && (now - active.preRoll[0].at >= SERVICE_POLICY.preRollMs ||
+        (active.sequenced && active.preRoll.length * frames > SERVICE_POLICY.preRollMs * SESSION_FORMAT.sampleRate / 1000))) active.preRoll.shift();
     } else {
       if (active.preRoll) {
         const before = active.preRoll;
@@ -588,7 +591,7 @@ export class RecorderService {
   #write(active: ActiveRecording, samples: Float32Array, at: number, pair?: Pair) {
     const remaining = active.frameLimit - active.timeline.frames;
     if (remaining <= 0) return;
-    const missing = active.timeline.accept(Math.floor(samples.length / SESSION_FORMAT.channels), at);
+    const missing = active.timeline.accept(Math.floor(samples.length / SESSION_FORMAT.channels), at, active.sequenced);
     if (missing > 0) this.#writeSilence(active, Math.min(missing, remaining));
     if (missing >= remaining) return;
     samples = samples.subarray(0, (remaining - missing) * SESSION_FORMAT.channels);
@@ -599,16 +602,26 @@ export class RecorderService {
   }
 
   /** Ends a recording whose settings say it is over: long enough, or quiet for long enough after something was heard. */
-  #endWhenDue(active: ActiveRecording) {
+  #endWhenDue(active: ActiveRecording, heartbeat = false) {
     if (this.#active !== active || this.#phase !== 'recording' || this.#stopping) return;
     const { silenceStopSec, maxDurationMin } = active.request;
-    const limitReached = active.timeline.elapsedFrames(this.#deps.now()) >= active.frameLimit;
+    const elapsed = active.sequenced && !heartbeat ? active.timeline.frames : active.timeline.elapsedFrames(this.#deps.now());
+    const limitReached = elapsed >= active.frameLimit;
     if (limitReached && !maxDurationMin) { void this.#autoStop(active, 'size_limit'); return; }
     const due: AutoStopReason | null = limitReached ? 'duration'
       : silenceStopSec && !active.stems?.missing && !active.restarting && active.heard && this.#deps.now() - active.lastAudibleAt >= silenceStopSec * 1000 ? 'silence' : null;
     if (!due) return;
     active.autoStop = due;
     void this.#stopRecording(active, null).catch(error => this.#deps.log('The recording could not be stopped.', error));
+  }
+
+  // Only a skipped capture sequence or a measured host outage warrants padding.
+  #gap(active: ActiveRecording, frames: number) {
+    if (frames <= 0 || frames > SERVICE_POLICY.heartbeatMs * SESSION_FORMAT.sampleRate / 1000) return;
+    const count = Math.min(frames, active.frameLimit - active.timeline.frames);
+    if (count <= 0) return;
+    active.timeline.accept(count, this.#deps.now(), true);
+    this.#writeSilence(active, count);
   }
 
   #writeSilence(active: ActiveRecording, frames: number) {
@@ -639,7 +652,7 @@ export class RecorderService {
     }
     if (this.#active !== active || this.#stopping || this.#disposed) return;
     // A source that delivers nothing while it is quiet still ends on time.
-    this.#endWhenDue(active);
+    this.#endWhenDue(active, true);
     if (free === null) return;
     const low = free < RECORDER_LIMITS.lowDiskBytes;
     if (low !== this.#lowDisk) { this.#lowDisk = low; this.#publish(); }
@@ -664,7 +677,7 @@ export class RecorderService {
     if (!active || this.#phase !== 'paused') throw new RecorderError('not_recording', 'The recording is not paused.');
     this.#deps.source.setPaused?.(false);
     active.timeline.resume(this.#deps.now());
-    if (active.stems) active.stems.sequence = undefined;
+    active.sequence = undefined;
     active.lastAudibleAt = this.#deps.now();
     this.#phase = 'recording';
     this.#publish();
@@ -712,7 +725,8 @@ export class RecorderService {
   /** Never turn a stalled capture into minutes or hours of silence at stop or shutdown. */
   #finishTimeline(active: ActiveRecording, now: number): number {
     const before = active.timeline.frames;
-    const tail = active.timeline.tail(now);
+    // Worklets send clocked silence. Never pad their backlog at stop.
+    const tail = active.sequenced ? 0 : active.timeline.tail(now);
     if (tail > SERVICE_POLICY.heartbeatMs * active.format.sampleRate / 1000 || !before) {
       if (tail) active.warning ??= 'source_ended';
       return Math.min(before, active.frameLimit);
@@ -760,6 +774,15 @@ export class RecorderService {
     this.#saving = this.#saving.then(() => this.#save(journal.id, repair)).catch(error => this.#deps.log('A recording could not be saved.', error));
   }
 
+  async #resumeDelivery(journal: Journal) {
+    const done = await resumeDelivery(journal, this.#deps.epoch());
+    if (!done) return false;
+    await this.#deps.store.write(done);
+    this.#journals.set(done.id, await this.#finishCleanup(done));
+    this.#fileAvailable.set(done.id, true);
+    return true;
+  }
+
   async #save(id: string, repair: boolean): Promise<void> {
     const journal = this.#journals.get(id);
     if (!journal || this.#disposed) return;
@@ -767,6 +790,11 @@ export class RecorderService {
     this.#journals.set(id, working);
     this.#publish();
     try {
+      if (working.delivery && await this.#resumeDelivery(working)) {
+        await this.#trimHistory();
+        this.#publish();
+        return;
+      }
       let spoolPath = this.#deps.store.audioPath(id);
       if (working.mix) {
         working = await repairPair(this.#deps.store, working);
@@ -788,13 +816,14 @@ export class RecorderService {
           throw new FinalizeError('disk_space_low', 'Insufficient space for the mix and tracks.');
         }
       }
+      const tracks = working.mix?.keepTracks ? working.tracks ?? [] : working.mix ? [] : undefined;
       const result = await this.#deps.finalizer.run({
+        publish: tracks?.length ? partial => deliver(this.#deps.store, working, partial, this.#saveAbort.signal) : undefined,
         id, spoolPath, verifyMix: !!working.mix, format: working.format, bitrateKbps: working.bitrateKbps, durationMs: working.durationMs, channels: working.channels,
         outputDirectory: working.outputDirectory, baseName: working.baseName, signal: this.#saveAbort.signal,
       });
-      const identities: NonNullable<Journal['identities']> = { mix: result.identity };
-      const tracks = working.mix ? await publishTracks(this.#deps.store, working, result.filePath, identities) : undefined;
-      const done: Journal = { ...working, tracks, identities, cleanupPending: !!working.mix, state: 'published',
+      const identities = { mix: result.identity, system: working.delivery?.system, input: working.delivery?.input };
+      const done: Journal = { ...working, delivery: undefined, tracks, identities, cleanupPending: !!working.mix, state: 'published',
         savedAt: this.#deps.epoch(), publishedPath: result.filePath, sizeBytes: result.sizeBytes, failure: null };
       await this.#deps.store.write(done);
       if (working.mix) this.#journals.set(id, await this.#finishCleanup(done));
@@ -931,6 +960,7 @@ export class RecorderService {
     const active = this.#active;
     if (!active || active.restarting || this.#stopping || this.#disposed || this.#phase === 'starting' || reason === 'closed') return;
     active.restarting = true;
+    const outageStart = active.timeline.wallFrames(this.#deps.now());
     try {
       if (active.inputId === 'default' || active.inputId === 'communications') {
         await this.#autoStop(active, 'source_ended');
@@ -942,7 +972,8 @@ export class RecorderService {
         try {
           const started = await this.#deps.source.start({ paused: this.#phase === 'paused', excludeOwnAudio: active.request.excludeOwnAudio, inputId: active.inputId, ...(active.stems ? { dual: true } : {}) });
           if (this.#active === active && !this.#stopping && !this.#disposed) {
-            if (active.stems) active.stems.sequence = undefined;
+            active.sequence = undefined;
+            if (active.sequenced && !active.preRoll) this.#gap(active, active.timeline.wallFrames(this.#deps.now()) - outageStart);
             this.#noteOrigin(active, started);
             this.#publish();
           }

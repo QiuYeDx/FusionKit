@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, open, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { LIMITS, SUBTITLE_TEXT_FORMATS } from '../../../src/subtitle-studio/domain';
 import { importSubtitleText } from '../../../src/subtitle-studio/formats/import';
 import { RATE, MAX_PARTS, spanSchema, type Span } from '../../../src/audio-editor/timeline';
 import { captionsSchema, mappedFiles, type Captions } from '../../../src/media-editing/timeline';
-import { publishWithoutOverwrite } from '../audio-recorder/finalize';
+import { publishGroup } from './publish';
+import { numberedName } from '../media-converter/engine/output';
 
 export const captionRequest = z.object({ id: z.string().uuid(), stream: z.number().int().nonnegative().optional(), clear: z.boolean().optional() }).strict();
 export const textRequest = z.object({ id: z.string().uuid(), parts: z.array(spanSchema).min(1).max(MAX_PARTS) }).strict();
@@ -17,12 +18,23 @@ export function parseCaptions(bytes: Buffer, name: string, total: number): Capti
   const doc = importSubtitleText(text, { format, displayName: name, encoding: 'utf-8',
     digest: createHash('sha256').update(bytes).digest('hex') }, randomUUID);
   const rows = doc.cues.slice().sort((a, b) => a.timing.startMs - b.timing.startMs);
-  const cues = rows.map(({ timing, source }, index) => ({
-    start: Math.max(0, timing.startMs * RATE / 1000),
-    end: (timing.endMs ?? rows[index + 1]?.timing.startMs ?? Math.min(total * 1000 / RATE, timing.startMs + 5000)) * RATE / 1000,
-    text: source.plain.trim(),
-  })).filter(c => c.end > c.start && c.text);
-  return captionsSchema.parse({ name, cues });
+  const cues: Captions['cues'] = [];
+  let skipped = doc.diagnostics.filter(d => d.code === 'untimed_text').length;
+  for (let i = 0; i < rows.length;) {
+    const startMs = rows[i].timing.startMs;
+    let next = i + 1;
+    while (next < rows.length && rows[next].timing.startMs === startMs) next++;
+    const inferredEnd = rows[next] ? rows[next].timing.startMs * RATE / 1000 : Math.min(total, (startMs + 5000) * RATE / 1000);
+    for (; i < next; i++) {
+      const { timing, source } = rows[i];
+      const start = Math.max(0, timing.startMs * RATE / 1000);
+      const end = timing.endMs === null ? inferredEnd : timing.endMs * RATE / 1000;
+      const text = source.plain.trim();
+      if (end > start && text) cues.push({ start, end, text });
+      else skipped++;
+    }
+  }
+  return captionsSchema.parse({ name, cues, ...(skipped ? { skipped } : {}) });
 }
 
 export async function readCaptions(file: string, total: number) {
@@ -32,15 +44,20 @@ export async function readCaptions(file: string, total: number) {
 }
 
 export async function exportText(directory: string, name: string, captions: Captions, parts: Span[]) {
-  const files: string[] = [];
   const data = mappedFiles(captions, parts);
-  const base = path.parse(name).name + '-字幕';
-  for (const [extension, content] of [['srt', data.srt], ['map.json', data.mapping]]) {
-    if (!content) continue;
-    const temp = path.join(directory, '.fusionkit-' + randomUUID() + '.partial');
-    await writeFile(temp, content, { flag: 'wx' });
-    try { files.push(path.basename(await publishWithoutOverwrite(temp, directory, base, extension))); }
-    finally { await rm(temp, { force: true }).catch(() => undefined); }
+  const base = numberedName(path.parse(name).name + '-字幕', '', 0);
+  const staged: { file: string; suffix: string }[] = [];
+  try {
+    for (const [suffix, content] of [['.srt', data.srt], ['.map.json', data.mapping]]) {
+      if (!content) continue;
+      const file = path.join(directory, '.fusionkit-' + randomUUID() + '.partial');
+      const handle = await open(file, 'wx');
+      staged.push({ file, suffix });
+      try { await handle.writeFile(content); } finally { await handle.close(); }
+    }
+    const files = await publishGroup(directory, base, staged);
+    return files.map(file => path.basename(file));
+  } finally {
+    await Promise.allSettled(staged.map(({ file }) => rm(file, { force: true })));
   }
-  return files;
 }

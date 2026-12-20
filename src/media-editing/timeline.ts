@@ -3,6 +3,7 @@ import { duration, length, RATE, slice, spanSchema, timeline, type Edit, type Sp
 
 export const captionsSchema = z.object({
   name: z.string().max(512),
+  skipped: z.number().int().positive().optional(),
   cues: z.array(spanSchema.extend({ text: z.string().max(65536) })).min(1).max(100000),
 }).strict();
 export type Captions = z.infer<typeof captionsSchema>;

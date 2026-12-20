@@ -1,8 +1,6 @@
-import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, open, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { CAPTURE_SAMPLE_RATE as rate, roles, type Mix, type Role, type Gap } from '../../../src/audio-recorder/contract';
-import { recordingIdentity } from './ownership';
 import { FinalizeError } from './finalize';
 import { measureBlock } from './pcm';
 import { repairSpoolFile, Spool } from './spool';
@@ -33,7 +31,6 @@ export class Stems {
   readonly gaps: Gap[] = [];
   readonly pauses: number[] = [];
   frames = 0;
-  sequence?: number;
   missing = 0;
   private constructor(readonly files: Record<Role, Spool>) {}
   static async create(store: SessionStore, id: string) {
@@ -131,30 +128,6 @@ export async function recoverMix(store: SessionStore, journal: Journal, signal: 
     }
     return target;
   } finally { await Promise.all([output.close(), ...Array.from(handles.values(), h => h.close())]); }
-}
-
-export async function publishTracks(store: SessionStore, journal: Journal, mix: string, identities: NonNullable<Journal['identities']>) {
-  const tracks = journal.mix?.keepTracks ? journal.tracks ?? [] : [];
-  if (!tracks.length) return [];
-  const dir = assetDirectory(mix);
-  await mkdir(dir);
-  const created: string[] = [];
-  try {
-    for (const role of tracks) {
-      const target = assetPath(mix, role);
-      await copyFile(spoolPath(store, journal.id, role), target, constants.COPYFILE_EXCL);
-      created.push(target);
-      if ((await stat(target)).size !== WAV_HEADER_BYTES + journal.trackFrames![role] * 4) throw new Error('Incomplete track');
-      identities[role] = await recordingIdentity(target, true).catch(() => undefined);
-    }
-    await writeFile(path.join(dir, 'tracks.json'), JSON.stringify({ version: 1, sampleRate: rate, channels: 2, tracks,
-      mix: journal.mix, frames: journal.trackFrames, gaps: journal.gaps, pauses: journal.pauses }, null, 2), { flag: 'wx' });
-    return tracks;
-  } catch (error) {
-    // The private spools remain the authoritative copy until the entire save has succeeded.
-    await Promise.allSettled(created.map(file => rm(file)));
-    throw error;
-  }
 }
 
 export async function clearSpools(store: SessionStore, id: string) {

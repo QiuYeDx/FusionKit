@@ -40,7 +40,7 @@ it('ignores stale, untagged and paused blocks across double toggles and a paused
   });
   const listener = vi.fn();
   host.setBlockListener(listener);
-  const send = (epoch?: number) => ipcMain.emit(channels.pcm, sender, { epoch, system: new ArrayBuffer(8) });
+  const send = (epoch?: number) => ipcMain.emit(channels.pcm, sender, { epoch, sequence: 0, system: new ArrayBuffer(8) });
   try {
     await host.start({ excludeOwnAudio: true });
     send(messages[0].epoch);

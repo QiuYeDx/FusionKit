@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, link, lstat, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { lstat, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { publishGroup } from './publish';
 import path from 'node:path';
 import { duration, length, RATE, timeline, type Span } from '../../../src/audio-editor/timeline';
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
@@ -170,15 +170,6 @@ export async function verifyOutput(source: VideoInput, render: Render, file: str
   if (render.audio !== null && Math.abs((result.info.audio[0].durationUs ?? 0) / 1e6 - total / RATE) > 0.15) throw new Error('Audio mismatch');
 }
 
-// Exclusive creation protects existing videos and subtitle sidecars, including on a naming race.
-async function publish(staged: string, destination: string) {
-  try { await link(staged, destination); }
-  catch (e) {
-    if (!['EPERM', 'EXDEV', 'ENOTSUP', 'ENOSYS', 'EINVAL'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
-    await copyFile(staged, destination, constants.COPYFILE_EXCL);
-  }
-}
-
 export async function exportVideos(source: VideoInput, prober: MediaProber, renders: Render[], directory: string,
   verify: () => Promise<void>, job: VideoJob) {
   const { signal, runtime, project } = source;
@@ -210,23 +201,7 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
       job.progress = Math.round((i + 1) * 95 / renders.length);
     }
     await verify();
-    for (let n = 0; n < 1000; n++) {
-      signal.throwIfAborted();
-      const prefix = base + (n ? ' (' + n + ')' : '');
-      const created: string[] = [];
-      try {
-        for (const part of staged) {
-          const dest = path.join(directory, prefix + part.suffix);
-          await publish(part.file, dest);
-          created.push(dest);
-        }
-        return created;
-      } catch (error) {
-        await Promise.all(created.map(file => rm(file, { force: true })));
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      }
-    }
-    throw new Error('No free name');
+    return await publishGroup(directory, base, staged, signal);
   } finally {
     await Promise.allSettled(scratch.map(file => rm(file, { force: true })));
     await rmdir(temp).catch(() => undefined);

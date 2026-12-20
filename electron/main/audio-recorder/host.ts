@@ -139,7 +139,7 @@ export class HostFrameSource implements PcmFrameSource {
   readonly #onPcm = (event: IpcMainEvent, payload: unknown) => {
     if (!isFromWindow(event, this.#window) || !this.#format || this.#stopping) return;
     // Only the audio thread can label a block. Old messages may arrive after a rapid resume.
-    const block = payload as { epoch?: unknown; system?: unknown } | null;
+    const block = payload as { epoch?: unknown; system?: unknown; sequence?: number } | null;
     if (this.#paused || block?.epoch !== this.#epoch) return;
     if (this.#dual) {
       const pair = payload as { system?: unknown; input?: unknown; sequence: number; missing: number };
@@ -151,7 +151,8 @@ export class HostFrameSource implements PcmFrameSource {
       return;
     }
     const samples = pcmFromIpc(block.system);
-    if (samples) this.#onBlock?.({ samples, sampleRate: this.#format.sampleRate, channels: this.#format.channels });
+    if (samples && Number.isSafeInteger(block.sequence) && block.sequence! >= 0)
+      this.#onBlock?.({ samples, sequence: block.sequence, sampleRate: this.#format.sampleRate, channels: this.#format.channels });
   };
 
   readonly #onEnded = (event: IpcMainEvent) => {

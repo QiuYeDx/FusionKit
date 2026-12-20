@@ -64,6 +64,15 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       expect(await id('caption-summary').innerText()).toContain('需复核 1');
       expect(await id('caption-row').last().innerText()).toContain('00:09.000');
       await shot('editor');
+      const captionBase = path.join(path.dirname(file), '双音轨-字幕');
+      await writeFile(captionBase + '.map.json', 'existing');
+      await id('caption-save').click();
+      await page.locator('[data-sonner-toast]', { hasText: '双音轨-字幕 (1).map.json' }).waitFor();
+      expect(await readFile(captionBase + '.map.json', 'utf8')).toBe('existing');
+      expect(await readFile(captionBase + ' (1).srt', 'utf8')).toContain('00:00:09,000 --> 00:00:11,000');
+      const map = JSON.parse(await readFile(captionBase + ' (1).map.json', 'utf8'));
+      expect(map.cues[1].review).toBe(true);
+      expect(map.cues[2].output).toBeNull();
       const [out, subtitle, json] = await save();
       expect(probe(out).streams[0].nb_frames).toBe('525');
       const data = pcm(out);
@@ -176,9 +185,16 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       await page.getByTestId('caption-row').last().getByRole('button').click();
       expect(await page.getByTestId('editor-start').inputValue()).toBe('00:12.000');
       await page.getByTestId('editor-keep').click();
+      const result = path.join(path.dirname(audio), 'audio-字幕');
+      await writeFile(result + '.srt', 'existing');
       await page.getByTestId('caption-save').click();
-      const result = path.join(path.dirname(audio), 'audio-字幕.srt');
-      await expect.poll(() => readFile(result, 'utf8').catch(() => '')).toContain('00:00:00,000 --> 00:00:02,000');
+      await page.locator('[data-sonner-toast]', { hasText: 'audio-字幕 (1).map.json' }).waitFor();
+      expect(await readFile(result + '.srt', 'utf8')).toBe('existing');
+      expect(await readFile(result + ' (1).srt', 'utf8')).toContain('00:00:00,000 --> 00:00:02,000');
+      const map = JSON.parse(await readFile(result + ' (1).map.json', 'utf8'));
+      expect(map.cues[3].output).toEqual({ start: 0, end: 96000 });
+      expect(map.cues[0].output).toBeNull();
+      expect(next.errors).toEqual([]);
     } finally { await next.close(); }
   }, 150000);
 });

@@ -77,8 +77,9 @@ describe('bounded PCM renderer', () => {
     expect(bytes.readInt16LE(0)).toBe(32767);
     expect(bytes.readInt16LE(2)).toBe(-32768);
     expect(run).toHaveBeenCalledTimes(2);
-    expect(run.mock.calls[0][1].join(' ')).toContain('-ss 6.50000000 -f mov -protocol_whitelist file -i file:test.mp4 -map 0:3');
-    expect(run.mock.calls[1][1]).toContain('11.00000000');
+    expect(run.mock.calls[0][1].join(' ')).toContain('-ss 4.00000000 -f mov -protocol_whitelist file -i file:test.mp4 -map 0:3');
+    expect(run.mock.calls[1][1]).toContain('9.00000000');
+    expect(run.mock.calls[0][1].join(' ')).toContain('atrim=start_sample=120000:end_sample=192000');
   });
   it('produces identical fades across chunk boundaries and when exporting the selection', async () => {
     const { input } = fixture();

@@ -49,6 +49,9 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
   const total = duration(edit.parts);
   const selected = length(edit.selection);
   const silent = isSilent(edit);
+  const combinedGain = edit.stems
+    ? (edit.stems.input.muted ? 0 : edit.stems.input.gain) + (edit.stems.system.muted ? 0 : edit.stems.system.gain)
+    : 100;
   const playback = usePlayback(draft, track.channels, recording);
   const hasSelection = selected > 0;
   const cursor = playback.position ?? edit.cursor;
@@ -165,6 +168,13 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         </div>
         <Waveform draft={draft} cursor={cursor} change={setEdit} stop={playback.stop} paused={busy || recording} />
       </div>
+      {project.unlinked && <p role="status" className="px-4 py-2 text-xs text-amber-700 dark:text-amber-400">{t("dual.unlinked")}</p>}
+      {project.stemFrames && (["system", "input"] as const).map(role => {
+        const missing = track.frames - project.stemFrames![role];
+        return missing > 0 && <p key={role} role="status" data-testid={"stem-short-" + role} className="px-4 py-2 text-xs text-amber-700 dark:text-amber-400">
+          {t("dual.shortTrack", { source: t(role === "system" ? "input.system" : "input.source"), duration: formatTime(missing) })}
+        </p>;
+      })}
       {edit.stems && <StemMixer edit={edit} commit={commit} stop={playback.stop} />}
       <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3">
         <TimeField id="start" label={t("editor.start")} frame={edit.selection.start} onChange={n => mark("start", n)} />
@@ -188,7 +198,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       <div className="space-y-1 px-4 text-xs text-muted-foreground [&>p]:pb-3" role="status">
         {saveFailed && <p className="text-destructive">{t("editor.saveError")}</p>}
         {recording && <p>{t("editor.recording")}</p>}
-        {silent ? <p>{t("editor.silent")}</p> : (edit.gain > 100 || (edit.stems && (edit.stems.input.muted ? 0 : edit.stems.input.gain) + (edit.stems.system.muted ? 0 : edit.stems.system.gain) > 100)) && <p>{t("editor.clipping")}</p>}
+        {silent ? <p>{t("editor.silent")}</p> : combinedGain * edit.gain > 10000 && <p>{t("editor.clipping")}</p>}
         {/^(mp3|aac|opus|vorbis|ac3|wmav)/.test(track.codec) && <p>{t("editor.lossy")}</p>}
       </div>
     </ToolPanel>

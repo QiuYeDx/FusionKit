@@ -10,7 +10,7 @@ function stamp(info: BigIntStats) {
 }
 
 /** Bounded reads even for a multi-hour WAV. Verify the open handle still names the same file. */
-export async function recordingIdentity(file: string, track = false): Promise<string> {
+export async function recordingIdentity(file: string, track = false, proof: 'published' | 'link' | 'content' = 'published'): Promise<string> {
   if (track && !(await lstat(path.dirname(file))).isDirectory()) throw new Error('Invalid track folder.');
   const before = stamp(await lstat(file, { bigint: true }));
   const handle = await open(file, 'r');
@@ -18,7 +18,9 @@ export async function recordingIdentity(file: string, track = false): Promise<st
     const info = await handle.stat({ bigint: true });
     if (stamp(info) !== before) throw new Error('Recording changed during open.');
     const size = Number(info.size);
-    const hash = createHash('sha256').update(before);
+    // Publishing a hard link updates ctime. Only the in-flight delivery proof may ignore it.
+    const stable = [info.dev, info.ino, info.birthtimeNs, info.mtimeNs, info.size].join('/');
+    const hash = createHash('sha256').update(proof === 'content' ? String(info.size) : proof === 'link' ? stable : before);
     const buffer = Buffer.alloc(Math.min(size, 65536));
     const end = size - buffer.length;
     for (const position of new Set([0, Math.floor(end / 2), end])) {

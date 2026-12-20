@@ -3,7 +3,7 @@ import type { Captions } from "../media-editing/timeline";
 import type { Edit, Span } from "./timeline";
 
 export type Track = { index: number; label: string; codec: string; frames: number; channels: number; sampleRate: number };
-export type Project = { captions?: Captions; mix?: { system: number; input: number }; id: string; name: string; tracks: Track[]; video: boolean; directory?: string; track: number | null; edit: Edit | null };
+export type Project = { stemFrames?: Record<"input" | "system", number>; unlinked?: boolean; captions?: Captions; mix?: { system: number; input: number }; id: string; name: string; tracks: Track[]; video: boolean; directory?: string; track: number | null; edit: Edit | null };
 export type Source = { id: string; track: number };
 export type Draft = Source & { edit: Edit };
 export type Format = "wav" | "mp3" | "flac";

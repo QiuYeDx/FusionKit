@@ -120,16 +120,18 @@ export class Timeline {
     return Math.max(0, Math.round((live * this.#sampleRate) / 1000));
   }
 
+  wallFrames(now: number): number { return this.#expectedFrames(now); }
+
   /**
    * Accounts for a block of `frames` that has just arrived at `now` and returns how many silent
    * frames to write before it. The first block fixes the origin (its own length before `now`).
    */
-  accept(frames: number, now: number): number {
+  accept(frames: number, now: number, sequenced = false): number {
     if (this.#origin === null) this.#origin = now - (frames * 1000) / this.#sampleRate;
     const expected = this.#expectedFrames(now);
     const missing = expected - (this.#frames + frames);
     this.#driftMs = ((this.#frames + frames - expected) * 1000) / this.#sampleRate;
-    const pad = (missing * 1000) / this.#sampleRate > this.#thresholdMs ? missing : 0;
+    const pad = !sequenced && (missing * 1000) / this.#sampleRate > this.#thresholdMs ? missing : 0;
     this.#frames += pad + frames;
     return pad;
   }

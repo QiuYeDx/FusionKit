@@ -1,3 +1,4 @@
+import * as files from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { EventEmitter } from 'node:events';
@@ -16,6 +17,12 @@ import { SourceStartError, type PcmFrameSource, type SourceEndReason, type Sourc
 import { SessionStore } from '../../electron/main/audio-recorder/store';
 import { Spool } from '../../electron/main/audio-recorder/spool';
 import { parseWavHeader, wavHeader, WAV_HEADER_BYTES } from '../../electron/main/audio-recorder/wav';
+
+// Native ESM exports are immutable. Wrap only the hard-link primitive for fallback tests.
+vi.mock('node:fs/promises', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, link: vi.fn(fs.link) };
+});
 
 class FakeSource implements PcmFrameSource {
   blockListener: ((block: PcmBlock) => void) | null = null;
@@ -168,6 +175,40 @@ describe('paired capture uses one timeline and recoverable stereo stems', () => 
       expect(samples.filter(value => value > 4100)).toHaveLength(0);
     }
     await service.shutdown();
+  });
+
+  it.each(['single', 'dual', 'jump', 'sleep'] as const)('uses capture sequence instead of callback delays for %s', async mode => {
+    const service = createService();
+    await service.start(mode === 'single' ? request({ inputId: 'mic' }) : pairRequest());
+    const send = (sequence: number) => {
+      const samples = new Float32Array(9600).fill(0.25);
+      source.blockListener?.({ samples, channels: 2, sampleRate: 48000, sequence, input: mode === 'single' ? undefined : samples });
+    };
+    for (let i = 0; i < 6; i++) { clock += 100; send(i); }
+    clock += mode === 'sleep' ? 3600000 : 700;
+    for (let i = 6; i < 13; i++) if (mode !== 'jump' || i !== 7) send(i);
+    send(12); send(4);
+    await service.stop();
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.durationMs).toBe(1300);
+    expect(item.gaps ?? []).toEqual(mode === 'jump' ? ['system', 'input'].map(role => ({ role, start: 33600, frames: 4800 })) : []);
+    const pcm = await readFile(service.publishedPath(item.id)!);
+    expect(pcm.length).toBe(44 + 1300 * 192);
+    expect(pcm.readInt16LE(44 + 700 * 192)).toBe(mode === 'jump' ? 0 : mode === 'single' ? 8192 : 6144);
+    expect(pcm.readInt16LE(44 + 800 * 192)).toBeGreaterThan(0);
+  });
+
+  it('measures a host outage once and restarts the source sequence', async () => {
+    const service = createService(undefined, undefined, async delay => { clock += delay; });
+    await service.start(pairRequest());
+    for (let i = 0; i < 6; i++) emit(i);
+    source.endListener?.('host_crashed');
+    await vi.waitFor(() => expect(source.starts).toBe(2));
+    for (let i = 0; i < 4; i++) emit(i);
+    await service.stop();
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.durationMs).toBe(1500);
+    expect(item.gaps).toEqual(['system', 'input'].map(role => ({ role, start: 28800, frames: 24000 })));
   });
 
   it('rejects invalid pairs before opening devices and releases spools on a denied start', async () => {
@@ -445,6 +486,121 @@ describe('paired capture uses one timeline and recoverable stereo stems', () => 
       await expect(next.remove(id)).rejects.toMatchObject({ code: 'busy' });
       expect(await readFile(file, 'utf8')).toBe('temporary');
     }
+  });
+
+  it('skips occupied track directories and mix names as a unit', async () => {
+    const service = createService();
+    await service.start(pairRequest());
+    const journal = (await store.read(service.snapshot().activeId!))!;
+    const base = journal.baseName;
+    const existing = path.join(output, base + '.wav.tracks');
+    await mkdir(existing, { recursive: true });
+    await writeFile(path.join(existing, 'tracks.json'), 'owned by user');
+    await writeFile(path.join(output, base + ' (1).wav'), 'different');
+    for (let i = 0; i < 10; i++) emit(i);
+    await service.stop();
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.fileName).toBe(base + ' (2).wav');
+    expect(await readFile(path.join(existing, 'tracks.json'), 'utf8')).toBe('owned by user');
+    expect(await readdir(output)).not.toContain(base + '.wav');
+    expect((await readdir(path.join(output, item.fileName + '.tracks'))).sort()).toEqual(['input.wav', 'system.wav', 'tracks.json']);
+  });
+
+  it.each(['ENOSPC', 'copy'])('rolls back an interrupted track group on %s before exposing a mix', async fault => {
+    const write = store.write.bind(store);
+    let injected = false;
+    vi.spyOn(store, 'write').mockImplementation(async journal => {
+      if (journal.delivery?.system && !injected) {
+        injected = true;
+        if (fault === 'ENOSPC') throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+        const file = path.join(store.directory(journal.id), 'input.wav');
+        await rename(file, file + '.held');
+      }
+      await write(journal);
+    });
+    const service = createService();
+    await service.start(pairRequest());
+    for (let i = 0; i < 10; i++) emit(i);
+    await service.stop();
+    const item = (await settle(service, snap => snap.recordings[0]?.status === 'failed')).recordings[0];
+    expect(injected).toBe(true);
+    expect(await readdir(output)).toEqual([]);
+    if (fault === 'copy') {
+      const file = path.join(store.directory(item.id), 'input.wav');
+      await rename(file + '.held', file);
+    }
+    service.recover(item.id);
+    await settle(service, done);
+    expect((await readdir(output)).sort()).toEqual([item.fileName, item.fileName + '.tracks']);
+  });
+
+  it.each(['complete', 'partial', 'replaced'])('recovers a %s copy on a volume without hard links', async state => {
+    const links = vi.mocked(files.link).mockRejectedValue(Object.assign(new Error('No links'), { code: 'ENOTSUP' }));
+    const write = store.write.bind(store);
+    let checkpoint = false;
+    const writes = vi.spyOn(store, 'write').mockImplementation(async journal => {
+      if (checkpoint) throw new Error('Process stopped before journal update');
+      await write(journal);
+      if (journal.delivery?.copying?.part === 'mix') checkpoint = true;
+    });
+    const service = createService();
+    try {
+      await service.start(pairRequest());
+      for (let i = 0; i < 10; i++) emit(i);
+      await service.stop();
+      const item = (await settle(service, s => s.recordings[0]?.status === 'failed')).recordings[0];
+      expect(checkpoint).toBe(true);
+      await service.shutdown();
+      writes.mockRestore();
+      const mix = path.join(output, item.fileName);
+      const bytes = await readFile(mix);
+      expect(bytes.length).toBe(192044);
+      if (state === 'partial') await files.truncate(mix, 1024);
+      if (state === 'replaced') { await rename(mix, mix + '.real'); await writeFile(mix, 'other'); }
+      const next = createService();
+      await next.initialize();
+      if (state === 'replaced') {
+        expect(await readFile(mix, 'utf8')).toBe('other');
+        expect(next.snapshot().recordings[0].status).toBe('failed');
+        expect((await stat(store.audioPath(item.id))).size).toBe(192044);
+      } else {
+        if (state === 'partial') {
+          expect(await readdir(output)).toEqual([]);
+          next.recover(item.id);
+        }
+        await settle(next, done);
+        expect((await readFile(mix)).equals(bytes)).toBe(true);
+        expect(await readdir(output)).toHaveLength(2);
+      }
+      await next.shutdown();
+    } finally { links.mockImplementation((await vi.importActual<typeof files>('node:fs/promises')).link); writes.mockRestore(); }
+  });
+
+  it.each([true, false])('reuses the verified group after a lost final journal update, restart=%s', async restart => {
+    const write = store.write.bind(store);
+    let injected = false;
+    vi.spyOn(store, 'write').mockImplementation(async journal => {
+      if (!injected && journal.state === 'published') { injected = true; throw new Error('journal unavailable'); }
+      if (!injected || journal.state !== 'failed') await write(journal);
+    });
+    const service = createService();
+    await service.start(pairRequest());
+    for (let i = 0; i < 10; i++) emit(i);
+    await service.stop();
+    const failed = (await settle(service, snap => snap.recordings[0]?.status === 'failed')).recordings[0];
+    const file = path.join(output, failed.fileName);
+    const original = await stat(file, { bigint: true });
+    expect((await store.read(failed.id))?.delivery?.prepared).toBeTruthy();
+    const next = restart ? createService() : service;
+    if (restart) { await service.shutdown(); await next.initialize(); }
+    else next.recover(failed.id);
+    const item = (await settle(next, done)).recordings[0];
+    expect(item.fileName).toBe(failed.fileName);
+    expect((await stat(file, { bigint: true })).ino).toBe(original.ino);
+    expect((await readdir(output)).sort()).toEqual([item.fileName, item.fileName + '.tracks']);
+    expect(await readdir(store.directory(item.id))).toEqual(['journal.json']);
+    expect((await store.read(item.id))?.delivery).toBeUndefined();
+    await next.shutdown();
   });
 
   it('keeps all temporary sources through a failed mix-only encode', async () => {

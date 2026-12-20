@@ -9,7 +9,13 @@ import { wavHeader } from '../audio-recorder/wav';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
 import type { MediaProber } from '../media-converter/engine/probe';
 
+export interface DecodeCache {
+  window?: { track: number; start: number; end: number; pcm: Buffer };
+}
+
 export interface Input {
+  cache?: DecodeCache;
+  stemFrames?: Record<Role, number>;
   stems?: Record<Role, string>;
   path: string;
   demuxer: string;
@@ -19,14 +25,20 @@ export interface Input {
 }
 const seconds = (frames: number) => (frames / RATE).toFixed(8);
 
-async function decode(input: Input, range: Span) {
+async function decodeWindow(input: Input, range: Span) {
   const { track, runtime, signal } = input;
   const bytes = length(range) * track.channels * 2;
   if (length(range) <= 0 || length(range) > BLOCK) throw new Error('Invalid decode window');
+  // Seek on a whole second to retain the resampling phase. Warm the codec (MP3 bit
+  // reservoir, AAC overlap) and resampler before trimming in output sample units.
+  const seek = Math.max(0, Math.floor(range.start / RATE) - 2) * RATE;
+  const skip = range.start - seek;
   const result = await runtime.run('ffmpeg', [
-    '-hide_banner', '-nostdin', '-loglevel', 'error', '-ss', seconds(range.start),
+    '-hide_banner', '-nostdin', '-loglevel', 'error', '-ss', seconds(seek),
     '-f', input.demuxer, '-protocol_whitelist', 'file', '-i', 'file:' + input.path,
-    '-map', '0:' + track.index, '-vn', '-sn', '-dn', '-t', seconds(length(range)),
+    '-map', '0:' + track.index, '-vn', '-sn', '-dn',
+    '-af', 'aresample=' + RATE + ',atrim=start_sample=' + skip + ':end_sample=' + (skip + length(range)) + ',asetpts=PTS-STARTPTS',
+    '-t', seconds(length(range)),
     '-ac', String(track.channels), '-ar', String(RATE), '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1',
   ], { signal, timeoutMs: 60_000, stdoutMaxBytes: bytes + 65536, stderrMaxBytes: 65536 });
   const pcm = result.stdout;
@@ -37,13 +49,40 @@ async function decode(input: Input, range: Span) {
   return pcm.subarray(0, bytes);
 }
 
-async function readStem(file: string, range: Span, signal: AbortSignal) {
+// One bounded, source-aligned window per session. Preview, peaks and export reuse the
+// continuous decode regardless of selection boundaries. Never cache aborted decodes.
+async function decode(input: Input, range: Span) {
+  const { cache, track, signal } = input;
+  if (!cache) return decodeWindow(input, range);
+  const stride = track.channels * 2;
+  const pieces: Buffer[] = [];
+  for (let pos = range.start; pos < range.end;) {
+    signal.throwIfAborted();
+    const start = Math.floor(pos / BLOCK) * BLOCK;
+    const end = Math.min(start + BLOCK, track.frames);
+    if (end <= pos) throw new Error('Invalid source range');
+    let chunk = cache.window;
+    if (!chunk || chunk.track !== track.index || chunk.start !== start || chunk.end !== end) {
+      const pcm = await decodeWindow(input, { start, end });
+      signal.throwIfAborted();
+      chunk = cache.window = { track: track.index, start, end, pcm };
+    }
+    const until = Math.min(range.end, end);
+    pieces.push(chunk.pcm.subarray((pos - start) * stride, (until - start) * stride));
+    pos = until;
+  }
+  return pieces.length === 1 ? pieces[0] : Buffer.concat(pieces);
+}
+
+async function readStem(file: string, range: Span, signal: AbortSignal, frames = range.end) {
   signal.throwIfAborted();
   const handle = await open(file, 'r');
   try {
     const data = Buffer.alloc(length(range) * 4);
-    for (let offset = 0; offset < data.length;) {
-      const { bytesRead } = await handle.read(data, offset, data.length - offset, 44 + range.start * 4 + offset);
+    // Pad only the known absent tail. Unexpected truncation after opening is still an error.
+    const bytes = Math.max(0, Math.min(frames, range.end) - range.start) * 4;
+    for (let offset = 0; offset < bytes;) {
+      const { bytesRead } = await handle.read(data, offset, bytes - offset, 44 + range.start * 4 + offset);
       if (!bytesRead) throw new Error('Short track read');
       offset += bytesRead;
     }
@@ -51,11 +90,16 @@ async function readStem(file: string, range: Span, signal: AbortSignal) {
   } finally { await handle.close(); }
 }
 
-async function remix(input: Input, edit: Edit, range: Span) {
+function masterGain(edit: Edit, frame: number, total: number) {
+  const fade = Math.min(RATE / 5, Math.max(1, Math.floor(total / 2)));
+  return edit.gain / 100 * Math.min(1, edit.fadeIn ? frame / fade : 1, edit.fadeOut ? (total - 1 - frame) / fade : 1);
+}
+
+async function remix(input: Input, edit: Edit, range: Span, outputStart: number, total: number) {
   const buffers = await Promise.all(roles.map(async role => {
     const stem = edit.stems![role];
     if (stem.muted || stem.gain === 0) return null;
-    const data = await readStem(input.stems![role], range, input.signal);
+    const data = await readStem(input.stems![role], range, input.signal, input.stemFrames?.[role]);
     for (const mute of stem.silence) {
       if (mute.start >= range.end || mute.end <= range.start) continue;
       data.fill(0, Math.max(0, mute.start - range.start) * 4, Math.min(length(range), mute.end - range.start) * 4);
@@ -66,7 +110,8 @@ async function remix(input: Input, edit: Edit, range: Span) {
   const { system, input: mic } = edit.stems!;
   for (let i = 0; i < out.length; i += 2) {
     const sample = ((buffers[0]?.readInt16LE(i) ?? 0) * system.gain + (buffers[1]?.readInt16LE(i) ?? 0) * mic.gain) / 100;
-    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample))), i);
+    const gain = masterGain(edit, outputStart + Math.floor(i / 4), total);
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample * gain))), i);
   }
   return out;
 }
@@ -74,7 +119,7 @@ async function remix(input: Input, edit: Edit, range: Span) {
 export async function peaks(input: Input, block: number, role?: Role) {
   const start = block * BLOCK;
   const range = { start, end: Math.min(input.track.frames, start + BLOCK) };
-  const data = input.stems && role ? await readStem(input.stems[role], range, input.signal) : await decode(input, range);
+  const data = input.stems && role ? await readStem(input.stems[role], range, input.signal, input.stemFrames?.[role]) : await decode(input, range);
   const stride = RATE / 100 * input.track.channels * 2;
   const values = [];
   for (let i = 0; i < data.length; i += stride) {
@@ -102,14 +147,13 @@ export async function render(input: Input, edit: Edit, window: Span): Promise<Bu
   }
   for (const range of ranges) {
     input.signal.throwIfAborted();
-    const pcm = input.stems && edit.stems ? await remix(input, edit, range) : await decode(input, range);
+    const pcm = input.stems && edit.stems ? await remix(input, edit, range, window.start + offset / 4, total) : await decode(input, range);
     pcm.copy(output, offset);
     offset += length(range) * channels * 2;
   }
-  if (edit.gain !== 100 || edit.fadeIn || edit.fadeOut) {
-    const fade = Math.min(RATE / 5, Math.max(1, Math.floor(total / 2)));
+  if (!(input.stems && edit.stems) && (edit.gain !== 100 || edit.fadeIn || edit.fadeOut)) {
     for (let frame = window.start, i = 0; frame < window.end; frame++) {
-      const gain = edit.gain / 100 * Math.min(1, edit.fadeIn ? frame / fade : 1, edit.fadeOut ? (total - 1 - frame) / fade : 1);
+      const gain = masterGain(edit, frame, total);
       for (let c = 0; c < channels; c++, i += 2) {
         output.writeInt16LE(Math.min(32767, Math.max(-32768, Math.round(output.readInt16LE(i) * gain))), i);
       }

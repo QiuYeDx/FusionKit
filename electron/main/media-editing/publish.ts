@@ -1,0 +1,53 @@
+import { constants } from 'node:fs';
+import { copyFile, link, lstat, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { numberedName } from '../media-converter/engine/output';
+
+async function publish(staged: string, destination: string) {
+  try { await link(staged, destination); }
+  catch (error) {
+    if (!['EPERM', 'EXDEV', 'ENOTSUP', 'ENOSYS', 'EINVAL'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    await copyFile(staged, destination, constants.COPYFILE_EXCL);
+  }
+}
+
+const exists = (file: string) => lstat(file).then(() => true, error => {
+  if (error.code !== 'ENOENT') throw error;
+  return false;
+});
+
+/** One suffix number for the whole set. Existence checks are hints, exclusive creation decides races. */
+export async function publishGroup(directory: string, base: string, staged: { file: string; suffix: string }[], signal?: AbortSignal) {
+  const suffixes = new Set(staged.map(item => item.suffix));
+  if (!staged.length || suffixes.size !== staged.length || staged.some(item => !/^(?:-\d+)?\.(?:mp4|srt|map\.json)$/.test(item.suffix)))
+    throw new Error('Invalid companion names');
+  for (let n = 0; n < 1000; n++) {
+    signal?.throwIfAborted();
+    const prefix = numberedName(base, '', n);
+    const targets = staged.map(part => path.join(directory, prefix + part.suffix));
+    let taken = false;
+    for (const target of targets) if (await exists(target)) { taken = true; break; }
+    if (taken) continue;
+    const created = new Map<string, string>();
+    try {
+      for (const [index, target] of targets.entries()) {
+        signal?.throwIfAborted();
+        await publish(staged[index].file, target);
+        created.set(target, await identity(target));
+      }
+      return targets;
+    } catch (error) {
+      for (const [file, stamp] of created) {
+        if (await identity(file).catch(() => null) === stamp) await rm(file, { force: true });
+      }
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  throw new Error('No free output group name');
+}
+
+async function identity(file: string) {
+  const stats = await lstat(file, { bigint: true });
+  if (!stats.isFile()) throw new Error('Invalid companion');
+  return [stats.dev, stats.ino, stats.birthtimeNs, stats.ctimeNs, stats.size].join('/');
+}
