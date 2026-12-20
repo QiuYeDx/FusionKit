@@ -33,17 +33,20 @@ const EXPERIMENTAL_TOOLS: ToolTileItem[] = [
 
 /**
  * Tools that work on audio and video files, shown only where their engine runs. Agents run the media converter
- * (AGENT_CAPABILITIES); the audio recorder is the user's alone. The capability catalog test names both.
+ * (AGENT_CAPABILITIES); recording and editing stay manual.
  */
 const MEDIA_TOOLS: ToolTileItem[] = [
   { id: "mediaConverter", titleKey: "tools:fields.media_converter", descKey: "tools:field_desc.media_converter",
     chips: ["tools:chips.media_converter_tasks", "tools:chips.media_converter_local"], translateChips: true },
+  { id: "audioEditor", titleKey: "tools:fields.audio_editor", descKey: "tools:field_desc.audio_editor",
+    chips: ["tools:chips.audio_editor", "tools:chips.media_converter_local"], translateChips: true },
   { id: "audioRecorder", titleKey: "tools:fields.audio_recorder", descKey: "tools:field_desc.audio_recorder",
     chips: ["tools:chips.audio_recorder_source", "tools:chips.audio_recorder_formats"], translateChips: true },
 ];
 
 /** Each media tool shows only where its own engine runs. */
 const mediaToolSupported = (item: ToolTileItem): boolean =>
+  item.id === "audioEditor" ? typeof window !== "undefined" && window.audioEditor?.supported === true :
   item.id === "audioRecorder" ? isAudioRecorderSupported() : isMediaConverterSupported();
 
 type FeaturedItem = { id: "subtitleStudio" | "translationKnowledge"; kind: FeaturedKind; titleKey: string; descKey: string; chipKeys: readonly string[]; details: readonly (readonly [string, string])[]; ctaKey: string };

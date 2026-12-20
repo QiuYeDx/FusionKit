@@ -19,6 +19,7 @@ import { createLongTextApi } from './long-text-api'
 import { assertLegacyMediaConverterChannelAllowed } from './media-converter-channel-policy'
 import { createMediaConverterApi } from './media-converter-api'
 import { assertLegacyAudioRecorderChannelAllowed } from './audio-recorder-channel-policy'
+import { assertLegacyEditorChannelAllowed, createAudioEditorApi } from './audio-editor-api'
 import { createAudioRecorderApi } from './audio-recorder-api'
 import { assertLegacyWebLookupChannelAllowed, createWebLookupApi } from './web-lookup-api'
 import { assertLegacyAgentSessionsChannelAllowed, createAgentSessionsApi } from './agent-sessions-api'
@@ -46,6 +47,7 @@ const assertLegacyIpcChannelAllowed = (channel: string) => {
   assertLegacyLongTextChannelAllowed(channel)
   assertLegacyMediaConverterChannelAllowed(channel)
   assertLegacyAudioRecorderChannelAllowed(channel)
+  assertLegacyEditorChannelAllowed(channel)
   assertLegacyWebLookupChannelAllowed(channel)
   assertLegacyAgentSessionsChannelAllowed(channel)
   assertLegacyExternalAgentChannelAllowed(channel)
@@ -66,6 +68,7 @@ const assertLegacyListenChannelAllowed = (channel: string) => {
   assertLegacyLongTextChannelAllowed(channel)
   assertLegacyMediaConverterChannelAllowed(channel)
   assertLegacyAudioRecorderChannelAllowed(channel)
+  assertLegacyEditorChannelAllowed(channel)
   assertLegacyWebLookupChannelAllowed(channel)
   assertLegacyAgentSessionsChannelAllowed(channel)
   assertLegacyExternalAgentChannelAllowed(channel)
@@ -83,6 +86,7 @@ contextBridge.exposeInMainWorld('speechResources', createSpeechResourcesApi(ipcR
 contextBridge.exposeInMainWorld('nameTranslation', createNameTranslationApi(ipcRenderer))
 contextBridge.exposeInMainWorld('longText', createLongTextApi(ipcRenderer))
 contextBridge.exposeInMainWorld('mediaConverter', createMediaConverterApi(ipcRenderer, webUtils))
+contextBridge.exposeInMainWorld('audioEditor', createAudioEditorApi(ipcRenderer, webUtils))
 contextBridge.exposeInMainWorld('audioRecorder', createAudioRecorderApi(ipcRenderer))
 contextBridge.exposeInMainWorld('webLookup', createWebLookupApi(ipcRenderer))
 contextBridge.exposeInMainWorld('agentSessions', createAgentSessionsApi(ipcRenderer))

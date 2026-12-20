@@ -20,6 +20,7 @@
     },
     "media": {
       "converter": "Media Converter",
+      "editor": "Audio editor",
       "recorder": "Audio Recorder"
     },
     "help": "Help"

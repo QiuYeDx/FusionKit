@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Captions, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
+import { Scissors, Captions, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { RECORDER_LIMITS, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
-import { MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { AUDIO_EDITOR_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
 import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
@@ -88,6 +88,10 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               key={item.id}
               item={item}
               language={language}
+              onEdit={() => perform(async () => {
+                await window.audioEditor!.recording(item.id);
+                navigate(AUDIO_EDITOR_ROUTE);
+              })}
               onPlay={() => perform(() => controller.open(item.id))}
               onTranscribe={() => void transcribe(item)}
               onReveal={() => perform(() => controller.reveal(item.id))}
@@ -119,8 +123,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   );
 }
 
-function RecordingRow({ item, language, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
-  item: RecordingItem; language: string; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
+function RecordingRow({ item, language, onEdit, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
+  item: RecordingItem; language: string; onEdit: () => void; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const statusIcon = item.status === "encoding" ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
@@ -143,6 +147,7 @@ function RecordingRow({ item, language, onPlay, onTranscribe, onReveal, onTrash,
   const actions = <>
     {item.status === "done" && item.fileAvailable ? <>
       <StudioIconButton data-testid="recorder-item-play" label={t("item.play")} onClick={onPlay}><Play /></StudioIconButton>
+      {typeof window !== "undefined" && window.audioEditor?.supported && <StudioIconButton data-testid="recorder-item-edit" label={t("editor.title")} onClick={onEdit}><Scissors /></StudioIconButton>}
       <StudioIconButton data-testid="recorder-item-transcribe" label={t("item.transcribe")} onClick={onTranscribe}><Captions /></StudioIconButton>
       <StudioIconButton data-testid="recorder-item-reveal" label={t("item.reveal")} onClick={onReveal}><FolderOpen /></StudioIconButton>
       <DropdownMenu>

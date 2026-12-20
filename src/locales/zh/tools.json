@@ -15,6 +15,7 @@
     "text_tools": "长文本 TXT / Markdown 对照翻译与校对。"
   },
   "fields": {
+    "audio_editor": "音频剪辑",
     "subtitle_translator": "字幕AI翻译",
     "subtitle_formatter": "字幕格式转换",
     "subtitle_language_extractor": "字幕语言提取",
@@ -25,6 +26,7 @@
     "audio_recorder": "录音"
   },
   "field_desc": {
+    "audio_editor": "拖动波形选择片段，试听后另存为音频。原文件保持不变。",
     "subtitle_translator": "使用AI模型翻译字幕文件",
     "subtitle_formatter": "在 SRT、VTT、ASS、SSA、SBV、LRC 之间任意互转",
     "subtitle_language_extractor": "从双语字幕中提取指定语言",
@@ -36,6 +38,7 @@
     "subtitle_studio": "本地转写音视频、AI 翻译字幕，批量导出双语文件"
   },
   "chips": {
+    "audio_editor": "剪切 · 接缝试听 · 淡入淡出",
     "name_translator_files": "文件 · 文件夹 · 子项",
     "name_translator_safe": "核对 · 可撤销",
     "text_translator_txt": "TXT",

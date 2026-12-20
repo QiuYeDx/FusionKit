@@ -9,8 +9,9 @@ import {
   Clapperboard,
   FileVideoCamera,
   Mic,
+  Scissors,
 } from "lucide-react";
-import { AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 
 export type ToolKey =
   | "translationKnowledge"
@@ -22,6 +23,7 @@ export type ToolKey =
   | "nameTranslator"
   | "textTranslator"
   | "mediaConverter"
+  | "audioEditor"
   | "audioRecorder";
 
 export type ToolMeta = {
@@ -106,6 +108,14 @@ export const TOOL_META: Record<ToolKey, ToolMeta> = {
     category: "media",
     status: "stable",
     route: MEDIA_CONVERTER_ROUTE,
+  },
+  audioEditor: {
+    id: "audioEditor",
+    toneVar: "--tool-media",
+    icon: Scissors,
+    category: "media",
+    status: "stable",
+    route: AUDIO_EDITOR_ROUTE,
   },
   audioRecorder: {
     id: "audioRecorder",

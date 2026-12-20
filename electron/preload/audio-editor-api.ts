@@ -1,0 +1,20 @@
+import type { EditorApi } from '../../src/audio-editor/contract';
+import { mediaConverterSupported } from '../../src/media-converter/contract';
+
+export function assertLegacyEditorChannelAllowed(channel: string) {
+  if (channel.startsWith('audio-editor:')) throw new Error('Restricted audio editor channel.');
+}
+
+export function createAudioEditorApi(ipc: Pick<Electron.IpcRenderer, 'invoke'>, files: { getPathForFile(file: File): string }): EditorApi {
+  const call = (name: string, data?: unknown) => ipc.invoke('audio-editor:' + name, data);
+  return {
+    supported: mediaConverterSupported(process.platform, process.arch),
+    resume: () => call('resume'), pick: relink => call('pick', relink),
+    drop: file => call('drop', files.getPathForFile(file)), recording: id => call('recording', id),
+    save: request => call('save', request), peaks: request => call('peaks', request),
+    preview: request => call('preview', request), stopPreview: () => call('stop-preview'),
+    directory: () => call('directory'),
+    exportCopy: request => call('export', request), status: () => call('status'),
+    cancel: () => call('cancel'), output: action => call('output', action),
+  };
+}

@@ -15,6 +15,7 @@
     "text_tools": "Side-by-side translation and review for long TXT / Markdown texts."
   },
   "fields": {
+    "audio_editor": "Audio editor",
     "subtitle_translator": "AI Translation",
     "subtitle_formatter": "Format Conversion",
     "subtitle_language_extractor": "Language Extraction",
@@ -25,6 +26,7 @@
     "audio_recorder": "Audio Recorder"
   },
   "field_desc": {
+    "audio_editor": "Drag across the waveform to select a range. Preview and save a copy without changing the original.",
     "subtitle_translator": "Translate subtitle files with AI models",
     "subtitle_formatter": "Convert between SRT, VTT, ASS, SSA, SBV and LRC",
     "subtitle_language_extractor": "Extract a specific language from bilingual subtitles",
@@ -36,6 +38,7 @@
     "subtitle_studio": "Transcribe, translate and batch export bilingual subtitles"
   },
   "chips": {
+    "audio_editor": "Trim · Preview cuts · Fade",
     "name_translator_files": "Files · Folders · Nested",
     "name_translator_safe": "Review · Undo",
     "text_translator_txt": "TXT",

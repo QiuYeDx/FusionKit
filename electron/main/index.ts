@@ -75,6 +75,7 @@ import {
 import { registerSubtitleStudio } from "./subtitle-studio";
 import { registerTranslationKnowledge } from "./translation-knowledge";
 import { registerLongText } from "./long-text";
+import { registerAudioEditor } from "./audio-editor";
 import { registerMediaConverter } from "./media-converter";
 import { registerAudioRecorder, isCaptureWindow } from "./audio-recorder";
 import { createSharedResourceApplicationShutdown, createResourceConsumerLifecycle } from "./app-shutdown";
@@ -130,6 +131,7 @@ if (!app.requestSingleInstanceLock()) {
 let win: BrowserWindow | null = null;
 let subtitleStudio: ReturnType<typeof registerSubtitleStudio> | undefined;
 let translationKnowledge: ReturnType<typeof registerTranslationKnowledge> | undefined;
+let audioEditor: ReturnType<typeof registerAudioEditor> | undefined;
 let mediaConverter: ReturnType<typeof registerMediaConverter> | undefined;
 let audioRecorder: ReturnType<typeof registerAudioRecorder> | undefined;
 let localSubtitleServerLifecycle: LocalSubtitleServerAppLifecycle | undefined;
@@ -322,6 +324,11 @@ app.whenReady().then(async () => {
       : window.loadFile(path.join(RENDERER_DIST, "audio-recorder-host.html")),
     addToConverter: (filePath) => mediaConverter?.addRecording(filePath) ?? Promise.resolve(null) }); }
   catch { console.error("Audio recorder initialization failed."); }
+  try { audioEditor = registerAudioEditor({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
+    userDataPath: app.getPath("userData"), recording: id => audioRecorder?.publishedPath?.(id) ?? null,
+    capturing: () => audioRecorder?.capturing?.() ?? false,
+    convert: file => mediaConverter?.addRecording(file) ?? Promise.resolve(null) }); }
+  catch { console.error("Audio editor initialization failed."); }
   const localSubtitleInputAuthorizations =
     new LocalSubtitleInputAuthorizationRegistry();
   const localSubtitleOutputAuthorizations =
@@ -444,6 +451,7 @@ app.whenReady().then(async () => {
     createSharedResourceApplicationShutdown({
       resources: { fence: () => speechResources.fence(), async shutdown() { await speechResources.shutdown(); detachSpeechResources(); } },
       runtimes: [localSubtitleResourceConsumer, { shutdown: reason => subtitleStudio?.dispose(reason) ?? Promise.resolve() }, { shutdown: () => translationKnowledge?.dispose() ?? Promise.resolve() },
+        { shutdown: () => audioEditor?.shutdown() ?? Promise.resolve() },
         { shutdown: () => audioRecorder?.shutdown() ?? Promise.resolve() },
         { shutdown: reason => mediaConverter?.shutdown(reason) ?? Promise.resolve() }],
       smokeServer: speechResourceSmoke,

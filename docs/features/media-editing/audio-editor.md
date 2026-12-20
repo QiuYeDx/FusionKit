@@ -1,0 +1,37 @@
+# 音频剪辑 · 阶段 B
+
+[功能方案](README.md) · [交互原型](prototype.html) · [时间线](../../../src/audio-editor/timeline.ts) · [渲染和导出](../../../electron/main/audio-editor/render.ts)
+
+## 上手
+
+从「工具 → 媒体 → 音频剪辑」打开或拖入一个文件。也可以点已保存录音旁边的剪刀。视频和多音轨文件先选一条音轨，最后只输出音频。
+
+1. 单击波形定位，拖动框选，拖动选区两端微调。时间框支持输入秒数、分秒或时分秒。聚焦时间轴后按左右键微调 10 毫秒，按住 Shift 则每次移动 1 秒。
+2. 空格播放或暂停，I 和 O 标记起止点。「试听删后接缝」跳过拟删除范围，播放前后各 1.5 秒，靠近两端时自动缩短。
+3. Delete 删除选区。「仅保留选区」截出一段。「分割」在播放位置切开，点击波形下的片段编号可选中整段。Ctrl / ⌘ + Z 撤销，增加 Shift 重做。最多保留 100 步操作，重启后可用「恢复原音轨」重新开始。
+4. 调整整轨音量，必要时开启 200 毫秒的淡入或淡出。选区导出采用整段时间线上的音量变化。若需要在选区两端淡化，先点「仅保留选区」。静音时禁止试听和导出。录音期间暂停本工具的试听和新波形分析。
+5. 选择「整段成品」或「只导出选区」，可另选保存文件夹。成品以原名加「-剪辑」命名，重名自动编号。完成后可以播放、定位、送去转写或转换。转写由用户在字幕工作台启动。
+
+## 数据和边界
+
+- 仅在本机处理。主进程接收录音 ID、原生选择结果或预加载层从拖入文件取得的路径。后续请求使用会话 ID 和音轨索引，主进程校验片段边界和效果参数。
+- 时间线以 48 kHz 整数帧表示，源片段为按时间递增的左闭右开区间，最多 512 段。分割保留相邻片段，解码时可合并相邻读取。波形按 30 秒分块，缓存不同精度的峰值。试听按最多 5 秒一块调度。
+- 草稿保存在应用数据目录下的 `audio-editor`，包含原路径、指纹、所选音轨、片段和效果，不含音频。每份源文件保留最近一次剪辑，切换音轨会开始新的剪辑。重新定位会核对大小、修改时间和文件头、中、尾的抽样摘要。它不是全文件哈希，修改时间发生变化的副本需要重新剪辑。
+- 单声道保持单声道，其余输出为立体声。Windows 提供 WAV、FLAC 和 192 kbps MP3，macOS Apple Silicon 当前只开放 WAV。使用 48 kHz、16 位 PCM 中间文件，受标准 WAV 约 4 GiB 上限约束。压缩导出需同时容纳临时 WAV 和编码结果。导出完成后校验音轨和时长，再以不覆盖方式发布。
+- 这一阶段提供单轨编辑。多源同时录制、混音、字幕回写、批量分段导出和视频画面裁剪留待后续。
+
+## 验证
+
+在仓库根目录用 PowerShell 运行。Electron 测试使用独立配置、临时合成文件和虚拟输入设备。
+
+```powershell
+node node_modules/vite/bin/vite.js build --mode=test
+node scripts/check-preload-bundle.mjs
+$env:FUSIONKIT_TEST_WINDOW = 'quiet'
+$env:FUSIONKIT_EDITOR_E2E = '1'
+$env:FUSIONKIT_RECORDER_INPUT_E2E = '1'
+$env:FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic'
+node node_modules/vitest/vitest.mjs run --minWorkers=1 --maxWorkers=1 test/audio-editor test/audio-recorder/input.electron.test.ts
+```
+
+[单元测试](../../../test/audio-editor/timeline.test.ts) 覆盖切点映射、接缝、时间精度、增益和参数校验。[Electron 测试](../../../test/audio-editor/editor.electron.test.ts) 校验 24 秒删去 3 秒的实际音频、重名副本、输出交接、视频音轨、三小时素材首尾分块、取消、重启和重新定位。[录音交接测试](../../../test/audio-recorder/input.electron.test.ts) 使用 Chromium 虚拟麦克风和合成线路输入。

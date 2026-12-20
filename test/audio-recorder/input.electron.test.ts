@@ -96,6 +96,12 @@ describe.runIf(enabled)('audio input in Electron', () => {
         await expect.poll(() => id('active-device').innerText()).toContain('USB Microphone');
         await page.getByText('停止试音', { exact: true }).click();
       }
+      await id('item-edit').click();
+      await page.getByTestId('editor-timeline').waitFor();
+      expect(await page.getByTestId('audio-editor').innerText()).toContain(files[0]);
+      await page.getByTestId('editor-export').click();
+      await page.getByTestId('editor-output').waitFor();
+      expect((await readFile(path.join(output, files[0]))).equals(bytes)).toBe(true);
       expect(media.errors).toEqual([]);
     } catch (error) {
       console.log('test profile', run, 'toasts', await page.locator('[data-sonner-toast]').allTextContents(), 'errors', media.errors);

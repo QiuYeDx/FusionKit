@@ -1,0 +1,234 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { z } from 'zod';
+import type { Draft, Job, Project } from '../../../src/audio-editor/contract';
+import { BLOCK, duration, editSchema, initialEdit, length, PREVIEW, RATE, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
+import { mediaConverterSupported } from '../../../src/media-converter/contract';
+import { MediaProber } from '../media-converter/engine/probe';
+import { MediaRuntime } from '../media-converter/engine/runtime';
+import { mainWindowTrust } from '../media-converter/ipc';
+import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
+import { exportAudio, peaks, render } from './render';
+
+const filePath = z.string().min(1).max(32767).refine(value => path.isAbsolute(value) && !value.includes('\0'));
+const trackIndex = z.number().int().min(0).max(65535);
+const source = z.object({ id: z.string().uuid(), track: trackIndex }).strict();
+const draft = source.extend({ edit: editSchema });
+const saved = z.object({ version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  track: trackIndex, edit: editSchema, rate: z.literal(RATE) });
+type Session = { project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
+
+async function stamp(file: string) {
+  const stat = await lstat(file);
+  if (!stat.isFile() || !stat.size) throw new Error('Missing source');
+  return [stat.dev, stat.ino, stat.size, stat.mtimeMs].join('/');
+}
+
+// Sample a bounded amount even for multi-hour recordings. Relinking also requires matching size and mtime.
+async function fingerprint(file: string) {
+  const handle = await open(file, 'r');
+  try {
+    const { size, mtimeMs } = await handle.stat();
+    const hash = createHash('sha256').update(size + '/' + mtimeMs);
+    const buffer = Buffer.alloc(Math.min(size, 65536));
+    for (const position of new Set([0, Math.floor((size - buffer.length) / 2), size - buffer.length])) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+    return hash.digest('hex');
+  } finally { await handle.close(); }
+}
+
+export function registerAudioEditor(options: {
+  getWindow: () => BrowserWindow | null;
+  environment: LocalSubtitleResourceEnvironment;
+  userDataPath: string;
+  recording: (id: string) => string | null;
+  capturing: () => boolean;
+  convert: (file: string) => Promise<{ itemId: string } | null>;
+}) {
+  const trusted = mainWindowTrust(options.getWindow);
+  const root = path.join(options.userDataPath, 'audio-editor');
+  const runtime = new MediaRuntime({ environment: options.environment, workingDirectory: path.join(root, 'work') });
+  const prober = new MediaProber({ runtime });
+  const last = path.join(root, 'last.json');
+  let current: Session | undefined;
+  let restoring: Promise<Project | 'missing' | null> | undefined;
+  let output: { file: string; stamp: string } | undefined;
+  let job: Job | null = null;
+  let exporting: { stop: AbortController; done: Promise<void> } | undefined;
+  let writes = Promise.resolve();
+  let opening = false;
+  let preview: AbortController | undefined;
+  let closed = false;
+  const channels: string[] = [];
+  function handle<T>(name: string, schema: z.ZodType<T>, action: (data: T) => unknown) {
+    const channel = 'audio-editor:' + name;
+    channels.push(channel);
+    ipcMain.handle(channel, async (event, data) => {
+      if (closed || !trusted(event) || !mediaConverterSupported(process.platform, process.arch)) throw new Error('Unavailable');
+      try { return await action(schema.parse(data)); }
+      catch { throw new Error('Audio editor operation failed: ' + name); }
+    });
+  }
+  async function choose(folder: boolean) {
+    const win = options.getWindow();
+    if (!win) throw new Error('Missing window');
+    const result = await dialog.showOpenDialog(win, { properties: [folder ? 'openDirectory' : 'openFile'] });
+    return result.canceled ? null : result.filePaths[0] || null;
+  }
+  async function readDraft(file = last) {
+    await writes;
+    const content = await readFile(file, 'utf8').catch(() => null);
+    return content ? saved.parse(JSON.parse(content)) : null;
+  }
+  async function saveJson(file: string, content: string) {
+    const temp = file + '.' + randomUUID();
+    try {
+      await writeFile(temp, content, { flag: 'wx' });
+      await rename(temp, file);
+    } finally { await rm(temp, { force: true }).catch(() => undefined); }
+  }
+  const draftPath = (key: string) => path.join(root, key + '.json');
+  function persist(session: Session, request: Draft) {
+    const content = JSON.stringify({ version: 1, rate: RATE, path: session.path, fingerprint: session.fingerprint,
+      track: request.track, edit: request.edit });
+    const pending = writes.then(async () => {
+      await mkdir(root, { recursive: true });
+      // A new source can become the most recent project without destroying an older edit.
+      await saveJson(draftPath(session.fingerprint), content);
+      await saveJson(last, content);
+    });
+    writes = pending.catch(() => undefined);
+    return pending;
+  }
+  async function load(file: string, restore = false) {
+    if (opening || exporting) throw new Error('Busy');
+    opening = true;
+    try {
+      const before = await stamp(file);
+      const key = await fingerprint(file);
+      const previous = await readDraft(restore ? last : draftPath(key)).catch(() => null);
+      if (restore && key !== previous?.fingerprint) throw new Error('Source changed');
+      const result = await prober.probe(file);
+      if (!result.ok || before !== await stamp(file) || closed) throw new Error('Cannot open');
+      const info = result.info;
+      const tracks = info.audio.map(a => ({
+        index: a.index, codec: a.codec, label: [a.title, a.language, a.codec.toUpperCase()].filter(Boolean).join(' · '),
+        channels: a.channels === 1 ? 1 : 2, sampleRate: a.sampleRate ?? RATE,
+        frames: Math.round((a.durationUs ?? info.durationUs ?? 0) * RATE / 1e6),
+      })).filter(a => a.frames > 0);
+      if (!tracks.length) throw new Error('No audio');
+      const video = !!info.video.length;
+      const resume = previous?.fingerprint === key ? previous : null;
+      const track = resume ? tracks.find(t => t.index === resume.track) : !video && tracks.length === 1 ? tracks[0] : null;
+      if (resume && (!track || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
+      const project: Project = { id: randomUUID(), name: path.basename(file), tracks, video, track: track?.index ?? null,
+        edit: resume?.edit ?? (track ? initialEdit(track.frames) : null) };
+      preview?.abort();
+      current?.stop.abort();
+      current = { path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
+      output = undefined;
+      job = null;
+      return project;
+    } finally { opening = false; }
+  }
+  function resolve(request: { id: string; track: number; edit?: Draft['edit'] }) {
+    const session = current;
+    const track = session?.project.tracks.find(t => t.index === request.track);
+    if (!session || session.project.id !== request.id || !track || (request.edit && !validEdit(request.edit, track.frames))) throw new Error('Invalid reference');
+    const verify = async () => {
+      if (session !== current || session.stamp !== await stamp(session.path)) throw new Error('Source changed');
+    };
+    return { session, verify, input: { runtime, track, path: session.path, demuxer: session.demuxer, signal: session.stop.signal } };
+  }
+  async function resume(): Promise<Project | 'missing' | null> {
+    try {
+      if (current) {
+        if (await stamp(current.path) === current.stamp) return current.project;
+        return 'missing';
+      }
+      const previous = await readDraft();
+      return previous ? await load(previous.path, true) : null;
+    } catch { return 'missing'; }
+  }
+  handle('resume', z.undefined(), () => restoring ??= resume().finally(() => { restoring = undefined; }));
+  handle('pick', z.boolean(), async relink => {
+    const file = await choose(false);
+    return file ? load(file, relink) : null;
+  });
+  handle('drop', filePath, file => load(file));
+  handle('recording', z.string().min(1).max(128), id => load(filePath.parse(options.recording(id))));
+  handle('save', draft, request => {
+    const { session } = resolve(request);
+    session.project = { ...session.project, track: request.track, edit: request.edit };
+    return persist(session, request);
+  });
+  handle('peaks', source.extend({ block: z.number().int().nonnegative().max(288000) }), async request => {
+    const { input, verify } = resolve(request);
+    if (request.block * BLOCK >= input.track.frames) throw new Error('Invalid block');
+    await verify();
+    return peaks(input, request.block);
+  });
+  handle('preview', draft.extend(spanSchema.shape), async request => {
+    if (options.capturing()) return 'recording';
+    const { input, verify } = resolve(request);
+    if (length(request) > PREVIEW) throw new Error('Invalid preview');
+    preview?.abort();
+    const stop = preview = new AbortController();
+    await verify();
+    stop.signal.throwIfAborted();
+    const pcm = await render({ ...input, signal: stop.signal }, request.edit, request);
+    return options.capturing() ? 'recording' : new Uint8Array(pcm);
+  });
+  handle('stop-preview', z.undefined(), () => preview?.abort());
+  handle('directory', z.undefined(), async () => {
+    const folder = await choose(true);
+    if (folder && current) current.project.directory = folder;
+    return folder;
+  });
+  handle('export', draft.extend({ selection: z.boolean(), format: z.enum(['wav', 'mp3', 'flac']) }), request => {
+    if (exporting || opening) throw new Error('Busy');
+    const { input, verify } = resolve(request);
+    const range = request.selection ? request.edit.selection : { start: 0, end: duration(request.edit.parts) };
+    if (length(range) <= 0 || request.edit.muted || !request.edit.gain || (request.format !== 'wav' && process.platform !== 'win32')) throw new Error('Invalid export');
+    const stop = new AbortController();
+    const folder = current?.project.directory ?? path.dirname(input.path);
+    output = undefined;
+    job = { progress: 0 };
+    const done = verify().then(() => exportAudio({ ...input, signal: stop.signal }, request.edit, range, request.format, folder, prober, verify,
+      progress => { job = { progress }; })).then(async file => {
+      output = { file, stamp: await stamp(file) };
+      job = { progress: 100, output: path.basename(file) };
+    }).catch(() => {
+      job = stop.signal.aborted ? { progress: 0, cancelled: true } : { progress: 0, failure: true };
+    }).finally(() => { exporting = undefined; });
+    exporting = { stop, done };
+  });
+  handle('status', z.undefined(), () => job);
+  handle('cancel', z.undefined(), () => { exporting?.stop.abort(); return exporting?.done; });
+  handle('output', z.enum(['play', 'reveal', 'transcribe', 'convert']), async action => {
+    const result = output;
+    if (!result || result.stamp !== await stamp(result.file)) throw new Error('Output unavailable');
+    if (action === 'transcribe') return { path: result.file };
+    if (action === 'convert') {
+      const item = await options.convert(result.file);
+      if (!item) throw new Error('Converter busy');
+      return { itemId: item.itemId };
+    }
+    if (action === 'reveal') shell.showItemInFolder(result.file);
+    else if (options.capturing() || await shell.openPath(result.file)) throw new Error('Playback unavailable');
+    return {};
+  });
+  return { async shutdown() {
+    closed = true;
+    for (const channel of channels) ipcMain.removeHandler(channel);
+    current?.stop.abort();
+    preview?.abort();
+    exporting?.stop.abort();
+    prober.dispose();
+    await Promise.all([writes, exporting?.done]);
+  } };
+}

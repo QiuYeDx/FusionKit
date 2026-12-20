@@ -10,7 +10,7 @@ describe("official Agent capability catalog", () => {
     const official = [...`${classic}\n${featured}`.matchAll(/id: "([A-Za-z]+)"/g)].map(match => match[1]);
     const media = [...source.split("const MEDIA_TOOLS:")[1].split("const mediaToolSupported")[0].matchAll(/id: "([A-Za-z]+)"/g)].map(match => match[1]);
     // A new media tool must be decided here: agents run it, or it is named as one they cannot.
-    expect(media.sort()).toEqual(["audioRecorder", "mediaConverter"]);
+    expect(media.sort()).toEqual(["audioEditor", "audioRecorder", "mediaConverter"]);
     expect(AGENT_CAPABILITIES.map(item => item.toolKey).sort()).toEqual([...official, "mediaConverter"].sort());
     expect(AGENT_CAPABILITIES).toHaveLength(8);
     for (const item of AGENT_CAPABILITIES) {

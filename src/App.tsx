@@ -25,6 +25,7 @@ import LocalSubtitleTranscriber from "./pages/Tools/Subtitle/LocalSubtitleTransc
 import NameTranslator from "./pages/Tools/Rename/NameTranslator";
 import LongTextTranslator from "./pages/Tools/Text/LongTextTranslator";
 import MediaConverter from "./pages/Tools/Media/MediaConverter";
+import AudioEditor from "./pages/Tools/Media/AudioEditor";
 import AudioRecorder from "./pages/Tools/Media/AudioRecorder";
 import ExternalAgentActivity from "./pages/ExternalAgentActivity";
 import { EXTERNAL_ACTIVITY_ROUTE } from "./pages/ExternalAgentActivity/route";
@@ -34,7 +35,7 @@ import Update from "@/components/update";
 import WelcomeWizard from "@/components/onboarding/WelcomeWizard";
 import { VcRuntimePageNotice } from "@/components/system-setup/VcRuntimeNotice";
 import LocalSubtitleOverwriteRecoveryPrompt from "@/components/local-subtitle/LocalSubtitleOverwriteRecoveryPrompt";
-import { AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { ToolFileDropScope } from "@/pages/Tools/_shared/ui/ToolFileDropScope";
 
 
@@ -168,6 +169,7 @@ function App() {
                 />
                 {/* 每个平台都注册：引擎不支持的平台在页内说明，不跳转 */}
                 <Route path={MEDIA_CONVERTER_ROUTE} element={<MediaConverter />} />
+                <Route path={AUDIO_EDITOR_ROUTE} element={<AudioEditor />} />
                 <Route path={AUDIO_RECORDER_ROUTE} element={<AudioRecorder />} />
               </Routes>
               </ToolFileDropScope>

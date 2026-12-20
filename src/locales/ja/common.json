@@ -20,6 +20,7 @@
     },
     "media": {
       "converter": "音声・動画変換",
+      "editor": "音声編集",
       "recorder": "録音"
     },
     "help": "ヘルプ"

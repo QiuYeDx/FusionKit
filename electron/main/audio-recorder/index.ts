@@ -62,6 +62,9 @@ export { isCaptureWindow };
 export interface AudioRecorderRegistration {
   /** The startup scan; it never rejects. */
   readonly ready: Promise<void>;
+  /** Internal handoff for the audio editor, never a renderer-supplied path. */
+  publishedPath?(id: string): string | null;
+  capturing?(): boolean;
   /** A recording runs that leaves FusionKit out: its notifications must make no sound (the system plays those, not a window). */
   keepsAppSilent(): boolean;
   shutdown(reason?: ApplicationShutdownReason): Promise<void>;
@@ -134,5 +137,6 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
     catch (error) { log('The audio recorder did not shut down cleanly.', error); }
     finally { appMute?.dispose(); await source.stop().catch(() => undefined); }
   })();
-  return { ready, keepsAppSilent: () => service.keepsAppSilent, shutdown };
+  return { ready, publishedPath: id => service.publishedPath(id), capturing: () => !!service.snapshot().activeId,
+    keepsAppSilent: () => service.keepsAppSilent, shutdown };
 }
