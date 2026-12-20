@@ -73,7 +73,8 @@ export function createTranscriptionDocumentProducer(options: {
     // The repository guard checks again at publication. Once published, its
     // receipt wins over late cancellation; no after-commit guard reverses it.
     assertActive();
-    const receipt = await sink.publish(ready.transcript, options.holdAutomationOnReview && ready.asmrReview?.length ? { signal, suppressAutomation: true } : { signal });
+    const hold = options.holdAutomationOnReview && ready.asmrReview?.some(range => !range.optional);
+    const receipt = await sink.publish(ready.transcript, hold ? { signal, suppressAutomation: true } : { signal });
     return Object.freeze({ ...receipt, ...(ready.durationMs === undefined ? {} : { durationMs: ready.durationMs }),
       cueSummary: ready.cueSummary, ...(ready.asmrReview ? { asmrReview: ready.asmrReview } : {}) });
   }

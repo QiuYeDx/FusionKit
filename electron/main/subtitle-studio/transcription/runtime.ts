@@ -401,20 +401,20 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
         if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
         return completeOwner(owner, current.tasks.revealInput(owner, taskId, action, guard));
       },
-      review(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number) {
+      review(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number, optional = false) {
         const { current, owner } = requireOwner(value);
         if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
-        return current.tasks.review(owner, taskId, offset, limit);
+        return current.tasks.review(owner, taskId, offset, limit, optional);
       },
-      readReviewAudio(value: LocalSubtitleOwnerKey, taskId: string, index: number, read: Parameters<TranscriptionTaskService['readReviewAudio']>[3]) {
+      readReviewAudio(value: LocalSubtitleOwnerKey, taskId: string, index: number, read: Parameters<TranscriptionTaskService['readReviewAudio']>[3], optional = false) {
         const { current, owner } = requireOwner(value);
         if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
-        return completeOwner(owner, current.tasks.readReviewAudio(owner, taskId, index, read));
+        return completeOwner(owner, current.tasks.readReviewAudio(owner, taskId, index, read, optional));
       },
-      locateReview(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number) {
+      locateReview(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number, optional = false) {
         const { current, owner } = requireOwner(value);
         if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
-        return completeOwner(owner, current.tasks.locateReview(owner, taskId, offset, limit));
+        return completeOwner(owner, current.tasks.locateReview(owner, taskId, offset, limit, optional));
       },
       list(value: LocalSubtitleOwnerKey) {
         const { current, owner } = requireOwner(value);

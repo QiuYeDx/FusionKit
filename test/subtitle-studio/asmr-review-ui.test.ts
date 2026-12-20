@@ -62,6 +62,20 @@ it.runIf(empty && partial && resources)('plays an ASMR review range with and wit
         expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
         await play.click();
         await ui(play).toHaveAttribute('aria-pressed', 'false');
+        const switchGroup = page.getByTestId('studio-review-switch');
+        if (await switchGroup.isVisible()) {
+          const firstTime = list.locator('.studio-review-time').first();
+          const original = await firstTime.innerText();
+          await switchGroup.click();
+          await ui(firstTime).toBeVisible();
+          await ui(firstTime).not.toHaveText(original);
+          await play.click();
+          await ui(play).toHaveAttribute('data-state', 'playing', { timeout: 15_000 });
+          await page.locator('.studio-transcription-review-dialog').screenshot({ path: path.join(fixture.artifacts, status + '-optional.png'), animations: 'disabled', scale: 'css' });
+          await switchGroup.click();
+          await ui(play).toHaveAttribute('aria-pressed', 'false');
+          await ui(firstTime).toHaveText(original);
+        }
         if (dark) await list.getByTestId('studio-transcription-review-range').first().click();
         else await page.keyboard.press('Escape');
         await ui(list).not.toBeVisible();

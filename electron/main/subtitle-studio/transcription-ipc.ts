@@ -120,7 +120,7 @@ export async function handleTranscriptionRequest(input: {
   if (method === 'cancelTranscriptionResourceJob') return runtime.resources.cancel(owner, requestSchemas.cancelTranscriptionResourceJob.parse(payload).jobId);
   if (method === 'enqueueTranscription') return runtime.tasks.enqueue(owner, requestSchemas.enqueueTranscription.parse(payload));
   if (method === 'readTranscriptionReviewAudio') {
-    const { taskId, index } = requestSchemas.readTranscriptionReviewAudio.parse(payload);
+    const { taskId, index, optional } = requestSchemas.readTranscriptionReviewAudio.parse(payload);
     const { clipper } = input;
     if (!clipper) throw new StudioError('needs_configuration');
     const lane = `${owner.webContentsId}:play`;
@@ -134,11 +134,11 @@ export async function handleTranscriptionRequest(input: {
       alive();
       return decoded.kind === 'wav' ? { kind: 'clip', bytes: decoded.bytes, mimeType: 'audio/wav', revision: 1,
         startMs, endMs, truncated, clipStartMs, clipEndMs, tempo: 1 } : decoded;
-    });
+    }, optional);
   }
   if (method === 'listTranscriptionReview') {
-    const { taskId, offset, limit } = requestSchemas.listTranscriptionReview.parse(payload);
-    return runtime.tasks.locateReview(owner, taskId, offset, limit);
+    const { taskId, offset, limit, optional } = requestSchemas.listTranscriptionReview.parse(payload);
+    return runtime.tasks.locateReview(owner, taskId, offset, limit, optional);
   }
   if (method === 'listTranscriptionTasks') return runtime.tasks.list(owner);
   if (method === 'cancelTranscriptionTask') return runtime.tasks.cancel(owner, requestSchemas.cancelTranscriptionTask.parse(payload).taskId);

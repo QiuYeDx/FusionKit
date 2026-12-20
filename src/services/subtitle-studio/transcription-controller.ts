@@ -384,10 +384,10 @@ export class StudioTranscriptionController {
     this.emit({ asmrHoldOnReview, error: null });
     this.savePreferences();
   };
-  listReview = (taskId: string, offset: number) => {
+  listReview = (taskId: string, offset: number, optional = false) => {
     const api = this.api();
     if (!api.listTranscriptionReview) return Promise.reject(new StudioError('unsupported_feature'));
-    return unwrap(api.listTranscriptionReview({ taskId, offset, limit: 50 }));
+    return unwrap(api.listTranscriptionReview({ taskId, offset, limit: 50, ...(optional ? { optional } : {}) }));
   };
   /** A non-standard audio type tunes voice detection, so choosing one also turns it on. */
   setAudioType = (type: TranscriptionAudioType): void => {

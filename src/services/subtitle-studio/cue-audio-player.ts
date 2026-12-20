@@ -12,7 +12,7 @@ export type CueAudioRequest = {
   /** Cue ids the stretch covers, so lists can mark them while it plays. */
   rows?: readonly string[];
 };
-export type ReviewAudioRequest = { taskId: string; index: number };
+export type ReviewAudioRequest = { taskId: string; index: number; optional?: boolean };
 export const reviewAudioScope = (taskId: string) => `review:${taskId}`;
 /** Continuous playback from a point of the media to its end. */
 export type CueAudioFollowRequest = { documentId: string; fromMs: number;

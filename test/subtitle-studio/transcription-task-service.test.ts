@@ -759,6 +759,38 @@ it('revokes a retry authorization when the selected audio track is no longer fou
   expect(revoke).toHaveBeenCalledTimes(1);
 });
 
+it.each(['transcript_ready', 'no_content'] as const)('keeps optional ASMR playback without requiring review or suppressing automatic translation (%s)', async status => {
+  const { ASMR_VAD_DEFINITION: timing } = await import('../../electron/main/speech-resources/engine/asmr-vad-definition');
+  const modelId = 'anime-whisper-q8_0', handoff = vi.fn();
+  const f = await fixture({ automaticTranslation: { handoff }, describeAudioTrack: () => ({ ordinal: 1 }) });
+  f.modelResolver.resolveManagedModel.mockResolvedValue({ ...f.model, id: modelId });
+  f.modelResolver.resolveManagedVad.mockImplementation(async () =>
+    ({ ...f.model, id: timing.resourceId, byteSize: timing.byteSize, sha256: timing.sha256 }));
+  const asmrReview = [{ startMs: 3200, endMs: 4050, reason: 'empty' as const, optional: true as const }];
+  f.executor.execute.mockResolvedValueOnce(status === 'no_content' ? { status, durationMs: 5000, asmrReview }
+    : { status, durationMs: 5000, asmrReview, cueSummary: { cueCount: 1, exceedsTargetCount: 0 },
+      transcript: { ...f.transcript, detectedLanguage: 'ja', model: { ...f.transcript.model, modelId } } });
+  const input = await f.request(ownerA, 1, true);
+  await f.service.enqueue(ownerA, { ...input, config: { ...input.config, mode: 'japanese_asmr', modelId, language: 'ja', vadEnabled: true },
+    autoTranslation: automaticRequest(), holdOnReview: true });
+  await f.service.waitForIdle();
+  const [task] = f.service.list(ownerA);
+  expect(task!.asmrReviewCount).toBeUndefined();
+  expect(task!.asmrAutomationHeld).toBeUndefined();
+  expect(task!.asmrOptionalReviewCount).toBe(1);
+  expect(f.service.review(ownerA, task!.taskId, 0, 50)).toEqual({ total: 0, ranges: [] });
+  expect(f.service.review(ownerA, task!.taskId, 0, 50, true)).toEqual({ total: 1, ranges: asmrReview });
+  if (status === 'no_content') {
+    expect(task).toMatchObject({ status, asmrNoContent: 'optional' });
+    expect(handoff).not.toHaveBeenCalled();
+  } else {
+    expect(task!.status).toBe('completed');
+    expect(handoff).toHaveBeenCalledOnce();
+    const snapshot = await f.repository.readSnapshot(task!.documentId!);
+    expect(snapshot.automaticTranslation).toMatchObject({ state: 'pending', sourceTaskId: task!.taskId });
+  }
+});
+
 it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partial subtitles (hold automatic steps: %s)', async hold => {
   const { ASMR_VAD_DEFINITION: timing } = await import('../../electron/main/speech-resources/engine/asmr-vad-definition');
   const modelId = 'anime-whisper-q8_0';
@@ -770,6 +802,7 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
   f.modelResolver.resolveManagedModel.mockResolvedValue(voice);
   f.modelResolver.resolveManagedVad.mockImplementation(async () => vad);
   const ranges = [{ startMs: 3200, endMs: 4400, reason: 'empty' as const }];
+  const optional = { startMs: 3020, endMs: 3160, reason: 'empty' as const, optional: true as const };
   f.executor.execute.mockImplementationOnce(async context => {
     expect(context.managedVad).toBeUndefined();
     expect(context.asmrVad).toEqual(vad);
@@ -778,7 +811,7 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
     context.updateAsmr?.({ stage: 'timing' }, 55);
     context.updateAsmr?.({ stage: 'recognizing', total: 2, done: 1 }, 80);
     return { status: 'transcript_ready', durationMs: 5000, cueSummary: { cueCount: 1, exceedsTargetCount: 0 },
-      asmrReview: ranges, transcript: { ...f.transcript, detectedLanguage: 'ja',
+      asmrReview: [optional, ...ranges], transcript: { ...f.transcript, detectedLanguage: 'ja',
         model: { ...f.transcript.model, modelId }, segments: [{ id: 'asmr-1', startMs: 0, endMs: 3000, text: 'こんにちは。' }] } };
   });
   const input = await f.request(ownerA, 1, true);
@@ -787,7 +820,7 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
   const { tasks: [admitted] } = await f.service.enqueue(ownerA, request);
   await f.service.waitForIdle();
   const [task] = f.service.list(ownerA);
-  expect(task).toMatchObject({ status: 'completed', progress: 100, mode: 'japanese_asmr', asmrReviewCount: 1,
+  expect(task).toMatchObject({ status: 'completed', progress: 100, mode: 'japanese_asmr', asmrReviewCount: 1, asmrOptionalReviewCount: 1,
     asmrTimingModel: { id: timing.resourceId, sha256: timing.sha256, backend: 'cpu' } });
   const snapshot = await f.repository.readSnapshot(task.documentId!);
   expect(snapshot.document.cues[0]?.source.plain).toBe('こんにちは。');
@@ -795,6 +828,7 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
     // Only a request that asked to hold them keeps the automatic steps waiting.
     expect(task.asmrAutomationHeld).toBe(true);
     expect(task.automaticTranslation).toBeUndefined();
+    expect(snapshot.automaticTranslation).toBeUndefined();
     expect(snapshot.tasks).toHaveLength(0);
     expect(handoff).not.toHaveBeenCalled();
     expect(exportDocument).not.toHaveBeenCalled();
@@ -805,6 +839,13 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
     expect(handoff).toHaveBeenCalledOnce();
   }
   expect(f.service.review(ownerA, admitted.taskId, 0, 1)).toEqual({ total: 1, ranges });
+  expect(f.service.review(ownerA, admitted.taskId, 0, 1, true)).toEqual({ total: 1, ranges: [optional] });
+  expect(await f.service.locateReview(ownerA, admitted.taskId, 0, 1, true)).toMatchObject({ total: 1, ranges: [optional] });
+  const playOptional = vi.fn(async () => ({ kind: 'unavailable', reason: 'no_audio' } as const));
+  await expect(f.service.readReviewAudio(ownerB, admitted.taskId, 0, playOptional, true)).rejects.toThrow(StudioError);
+  expect(playOptional).not.toHaveBeenCalled();
+  await f.service.readReviewAudio(ownerA, admitted.taskId, 0, playOptional, true);
+  expect(playOptional).toHaveBeenCalledWith(expect.any(String), 2, optional);
   expect(f.service.review(ownerA, admitted.taskId, 1, 1)).toEqual({ total: 1, ranges: [] });
   expect(() => f.service.review(ownerB, admitted.taskId, 0, 1)).toThrow(StudioError);
   // The located page names the cue each range falls at: the first one starting at or after it, else the last.

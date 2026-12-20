@@ -2611,7 +2611,23 @@ describe("Studio Japanese/ASMR recognition", () => {
 
   it("returns review ranges without a document when only punctuation was heard", async () => {
     const { result } = await run(3_000, [speech(1_000, 2_000, 0.9)], () => heard("…"));
-    expect(result).toMatchObject({ status: "no_content", asmrReview: [{ startMs: 1_000, endMs: 2_000, reason: "empty" }] });
+    expect(result).toMatchObject({ status: "no_content", asmrReview: [{ startMs: 1_000, endMs: 2_000, reason: "empty", optional: true }] });
+  });
+
+  it("defers only short, unambiguous placeholders, without hiding replies, disagreements or missing responses", async () => {
+    const answers = ["…", "ちゅっ、ちゅっ", "うん", "え", "はい", "おはよう", "…", "…", "…"];
+    const spans = answers.map((_, i) => speech(i * 4_000, i * 4_000 + (i === 6 ? 3_000 : 800), 0.9));
+    const { result } = await run(35_000, spans, (window, retry, attempt) => {
+      const i = window.coreStartMs / 4_000;
+      if (!retry) return i === 7 ? undefined : heard("…");
+      if (i === 8) return undefined;
+      if (i === 5 && attempt === 3) return heard("こんばんは");
+      return heard(answers[i]!, i === 4 ? -1.7 : -0.2);
+    });
+    expect(result.status).toBe("no_content");
+    const ranges = review(result)!;
+    expect(ranges.map(range => range.startMs)).toEqual(spans.map(span => span.fromMs));
+    expect(ranges.filter(range => range.optional).map(range => range.startMs)).toEqual([0, 4_000]);
   });
 });
 

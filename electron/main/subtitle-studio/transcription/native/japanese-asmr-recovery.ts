@@ -16,6 +16,24 @@ export interface JapaneseAsmrReading {
 /** `no_speech` covers empty text and text made only of breaths, mouth sounds and sound effects. */
 export type JapaneseAsmrVerdict = 'accepted' | 'uncertain' | 'no_speech';
 
+// A missing response gives us no evidence. Only a literal placeholder can
+// qualify, and only after a second pass with wider context and gated gain.
+export function isAsmrPlaceholder(text: string): boolean {
+  return /^[.。、・…⋯\s]+$/u.test(text.trim().normalize('NFKC'));
+}
+
+/** A listening shortcut, never a decision to remove a subtitle. */
+export function canDeferAsmrReview(retry: string, interval: JapaneseAsmrDecodeInterval): boolean {
+  // Longer stretches could contain a whole sentence. Keep uncertain cuts
+  // and even very short replies (うん, え, はい) in the main review list.
+  if (interval.evidence !== 'detected' || interval.endFrame - interval.startFrame >= 3 * 16_000) return false;
+  if (isAsmrPlaceholder(retry)) return true;
+  // The stricter recovery vocabulary is not a silence detector. Require a
+  // recognisable sound pattern, not merely a failed word/score check.
+  const sound = toHiragana(retry.normalize('NFKC')).replace(/[.。、・…⋯\sーっ]/gu, '');
+  return /^(?:ちゅ(?:ぱ|ぷ|る)?|じゅ(?:る|ぷ|ぽ)|れろ|ぺろ|ぐちゅ|くちゅ|ぬぷ|すん){2,}$/u.test(sound);
+}
+
 /**
  * Judges text for audio the plain two-stage pass would have left without a subtitle. The model
  * writes sound effects down as confidently as speech, so the text has to contain words as well.

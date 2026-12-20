@@ -1,5 +1,5 @@
 import { scanJapaneseAsmrTiming, type JapaneseAsmrDecodeInterval, type JapaneseAsmrTimingPlan } from './native/japanese-asmr-segmentation';
-import { japaneseAsmrReadingsAgree, judgeJapaneseAsmrReading } from './native/japanese-asmr-recovery';
+import { canDeferAsmrReview, isAsmrPlaceholder, japaneseAsmrReadingsAgree, judgeJapaneseAsmrReading } from './native/japanese-asmr-recovery';
 import type { JapaneseAsmrHost } from './native/japanese-asmr-host';
 import { JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID } from '../../../../src/subtitle-studio/transcription/japanese-asmr-contract';
 import type { JapaneseAsmrPhase, JapaneseAsmrReviewRange } from '../../../../src/subtitle-studio/transcription/task-contract';
@@ -1411,6 +1411,7 @@ export class TranscriptionExecutor {
     // Native decoding is stateful. Keep the primary requests in their original
     // order, without inserting retries or new candidates between working lines.
     const pending: number[] = [];
+    const placeholders = new Set<number>();
     context.updateAsmr?.({ stage: "recognizing", done, total }, 60);
     for (const [index, interval] of plan.intervals.entries()) {
       throwIfCancelled(context.signal);
@@ -1422,6 +1423,7 @@ export class TranscriptionExecutor {
           finish(index, text);
           continue;
         }
+        if (isAsmrPlaceholder(text)) placeholders.add(index);
       }
       pending.push(index);
     }
@@ -1439,14 +1441,20 @@ export class TranscriptionExecutor {
       } else {
         throwIfCancelled(context.signal);
         const retry = await decode(interval, windowKey, "retry");
-        let verdict = judgeJapaneseAsmrReading(retry, interval);
+        const reading = judgeJapaneseAsmrReading(retry, interval);
+        let verdict = reading;
         if (verdict !== "no_speech") {
           throwIfCancelled(context.signal);
           const confirmation = await decode(interval, windowKey, "confirm");
           if (!japaneseAsmrReadingsAgree(retry.text, confirmation.text)) verdict = "no_speech";
         }
         if (verdict === "accepted") text = retry.text;
-        else if (evidence !== "possible") review.push(reviewRange(interval, "empty"));
+        else if (evidence !== "possible") {
+          // Do not demote conflicting readings: even if confirmation failed,
+          // a lexical retry is evidence that a listener should check the gap.
+          const optional = placeholders.has(index) && reading === "no_speech" && canDeferAsmrReview(retry.text, interval);
+          review.push({ ...reviewRange(interval, "empty"), ...(optional ? { optional: true as const } : {}) });
+        }
         else if (verdict === "uncertain") review.push(reviewRange(interval, "uncertain"));
       }
       finish(index, text);

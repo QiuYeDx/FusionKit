@@ -45,6 +45,7 @@ interface Record {
   summary: TranscriptionTaskSummary; running: boolean; leased: boolean; selectionBound: boolean; cleanupPending: boolean;
   leaseFailure?: unknown;
   asmrReview?: readonly JapaneseAsmrReviewRange[];
+  asmrOptionalReview?: readonly JapaneseAsmrReviewRange[];
   /** The request asked to keep automatic translation and export waiting while review ranges remain. */
   readonly holdOnReview?: boolean;
   automatic?: { intent: AutomaticTranslationIntent; apiKey?: string };
@@ -278,11 +279,16 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
         assertActive: () => assertActive(record) });
       const result = await producer.run();
       const duration = validDuration(result.durationMs) ? { durationMs: result.durationMs } : {};
-      const review = 'asmrReview' in result ? result.asmrReview : undefined;
-      record.asmrReview = review;
+      const ranges = 'asmrReview' in result ? result.asmrReview : undefined;
+      const review = record.asmrReview = ranges?.filter(range => !range.optional);
+      const optional = record.asmrOptionalReview = ranges?.filter(range => range.optional);
       // Review ranges alone never stop the automatic steps: only a request that asked to hold them does.
       const held = !!review?.length && record.holdOnReview === true;
-      const asmr = review?.length ? { asmrReviewCount: review.length, ...(held ? { automaticTranslation: undefined, asmrAutomationHeld: true as const } : {}) } : {};
+      const asmr = {
+        ...(review?.length ? { asmrReviewCount: review.length } : {}),
+        ...(optional?.length ? { asmrOptionalReviewCount: optional.length } : {}),
+        ...(held ? { automaticTranslation: undefined, asmrAutomationHeld: true as const } : {}),
+      };
       if (result.status === 'committed') {
         const intentId = record.automatic?.intent.intentId, apiKey = record.automatic?.apiKey ?? '';
         finish(record, { status: 'completed', progress: 100, documentId: result.documentId, documentDurability: result.durability, phase: undefined, ...duration, ...asmr });
@@ -307,7 +313,7 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       else if (result.status === 'no_content') {
         assertActive(record);
         finish(record, { status: 'no_content', progress: 100, phase: undefined, ...duration, ...asmr,
-          ...(record.execution.asmrVad ? { asmrNoContent: review?.length ? 'review' : 'no_speech' } : {}) });
+          ...(record.execution.asmrVad ? { asmrNoContent: review?.length ? 'review' : optional?.length ? 'optional' : 'no_speech' } : {}) });
       }
       else if (result.status === 'failed') finish(record, { status: 'failed', error: publicError(result.error), ...duration });
       else finish(record, { status: record.leaseFailure ? 'failed' : 'cancelled',
@@ -559,9 +565,9 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
     },
     /** Only the owning task can select the source, track and time range, even without a document. */
     async readReviewAudio(value: LocalSubtitleOwnerKey, taskId: string, index: number,
-      read: (file: string, ordinal: number, range: JapaneseAsmrReviewRange) => Promise<CueAudioResult>): Promise<CueAudioResult> {
+      read: (file: string, ordinal: number, range: JapaneseAsmrReviewRange) => Promise<CueAudioResult>, optional = false): Promise<CueAudioResult> {
       const record = owned(value, taskId);
-      const range = record.asmrReview?.[index];
+      const range = (optional ? record.asmrOptionalReview : record.asmrReview)?.[index];
       if (!range || !['completed', 'no_content'].includes(record.summary.status)) throw new StudioError('invalid_input');
       const unavailable = { kind: 'unavailable', reason: 'media_unavailable' } as const;
       if (!record.audioTrack) return unavailable;
@@ -572,18 +578,18 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       if (owned(value, taskId) !== record) throw new StudioError('access_denied');
       return clip;
     },
-    review(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number) {
+    review(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number, optional = false) {
       const record = owned(value, taskId);
-      const ranges = record.asmrReview ?? [];
+      const ranges = (optional ? record.asmrOptionalReview : record.asmrReview) ?? [];
       return Object.freeze({ total: ranges.length, ranges: Object.freeze(ranges.slice(offset, offset + limit)) });
     },
     /**
      * A page of review ranges with the cue each one falls at in the committed document, so the list can open the
      * document there. A document that is gone or unreadable leaves the ranges without a location.
      */
-    async locateReview(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number) {
+    async locateReview(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number, optional = false) {
       const record = owned(value, taskId);
-      const ranges = record.asmrReview ?? [];
+      const ranges = (optional ? record.asmrOptionalReview : record.asmrReview) ?? [];
       const page = ranges.slice(offset, offset + limit);
       const documentId = record.summary.documentId;
       let cues: readonly { id: string; timing: { startMs: number }; source: { plain: string } }[] = [];

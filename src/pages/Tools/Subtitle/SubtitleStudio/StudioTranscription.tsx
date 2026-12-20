@@ -262,13 +262,14 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
   }, [controller, resourcesOpen]);
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState(false);
-  const [reviewPage, setReviewPage] = useState<{ taskId: string; documentId?: string; offset: number } | null>(null);
+  const [reviewPage, setReviewPage] = useState<{ taskId: string; documentId?: string; offset: number; optional: boolean;
+    reviewCount: number; optionalCount: number } | null>(null);
   const [reviewState, setReviewState] = useState<Awaited<ReturnType<typeof controller.listReview>> | 'error' | null>(null);
   useEffect(() => {
     if (!reviewPage) return;
     let active = true;
     setReviewState(null);
-    void controller.listReview(reviewPage.taskId, reviewPage.offset).then(
+    void controller.listReview(reviewPage.taskId, reviewPage.offset, reviewPage.optional).then(
       page => { if (active) setReviewState(page); },
       () => { if (active) setReviewState('error'); },
     );
@@ -319,11 +320,24 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
       ? t('studio:transcription.asmr_recognizing', { done: task.phase.done, total: task.phase.total }) : t(taskStatusKeys[task.status]);
   /** An ASMR task that finished without subtitles: one short note in the meta line and a plain retry among the row buttons. */
   const asmrEmpty = (task: TranscriptionTaskSummary) => task.status === 'no_content' && task.mode === 'japanese_asmr';
-  const asmrEmptyText = (task: TranscriptionTaskSummary) => t(task.asmrNoContent === 'review' ? 'studio:transcription.asmr_no_text' : 'studio:transcription.asmr_no_speech');
+  const asmrEmptyText = (task: TranscriptionTaskSummary) => task.asmrNoContent === 'optional'
+    ? t('studio:transcription.asmr_optional_empty')
+    : t(task.asmrNoContent === 'review' ? 'studio:transcription.asmr_no_text' : 'studio:transcription.asmr_no_speech');
   /** The review button's label: the count, and why the automatic steps stopped when the task was set to hold them. */
   const reviewText = (task: TranscriptionTaskSummary) => {
+    if (!task.asmrReviewCount) return t('studio:transcription.asmr_optional_count', { count: task.asmrOptionalReviewCount });
     const count = t('studio:transcription.asmr_review_count', { count: task.asmrReviewCount });
     return task.status === 'completed' && task.asmrAutomationHeld ? `${count} · ${t('studio:transcription.asmr_automation_paused')}` : count;
+  };
+  const reviewButton = (task: TranscriptionTaskSummary) => {
+    const reviewCount = task.asmrReviewCount ?? 0, optionalCount = task.asmrOptionalReviewCount ?? 0;
+    if (!reviewCount && !optionalCount) return null;
+    return <StudioIconButton className={reviewCount ? 'studio-task-review-button' : undefined}
+      label={reviewText(task)} data-testid="studio-transcription-review" onClick={() => {
+        setOpenError(false);
+        setReviewState(null);
+        setReviewPage({ taskId: task.taskId, documentId: task.documentId, offset: 0, optional: !reviewCount, reviewCount, optionalCount });
+      }}><Ear /></StudioIconButton>;
   };
   const retryActions = (task: TranscriptionTaskSummary) => <TaskRetry task={task} vadReady={vadReady} busy={!!state.queueAction || state.taskActions.includes(task.taskId)}
     onRetry={choice => void controller.retryTask(task.taskId, choice)} />;
@@ -469,9 +483,9 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
           {state.tasks.length ? <><StudioScrollFade maxHeight={460}><StudioTaskQueue className="studio-transcription-task-list">{state.tasks.map(task => <StudioTaskQueueRow key={task.taskId} data-testid="studio-transcription-task-row" data-task-id={task.taskId} data-state={task.status}
             name={task.displayName}
             icon={task.status === 'completed' ? <Check className="text-emerald-600 dark:text-emerald-400" /> : task.status === 'no_content' ? <CircleMinus className="text-muted-foreground" /> : task.status === 'failed' ? <AlertCircle className="text-destructive" /> : terminal(task) ? <Square className="text-muted-foreground" /> : task.status === 'queued' ? <Clock className="text-muted-foreground" /> : <LoaderCircle className="studio-spin text-primary" />}
-            actions={<>{task.asmrReviewCount && <StudioIconButton className="studio-task-review-button" label={reviewText(task)} data-testid="studio-transcription-review" onClick={() => { setOpenError(false); setReviewPage({ taskId: task.taskId, ...(task.documentId ? { documentId: task.documentId } : {}), offset: 0 }); }}><Ear /></StudioIconButton>}{asmrEmpty(task) && transcriptionTaskRetryable(task) && <StudioIconButton label={t('studio:retry')} data-testid="studio-transcription-retry" disabled={!!state.queueAction || state.taskActions.includes(task.taskId)} onClick={() => void controller.retryTask(task.taskId, {})}>{state.taskActions.includes(task.taskId) ? <LoaderCircle className="studio-spin" /> : <RotateCcw />}</StudioIconButton>}<StudioRevealSource kind="transcription" id={task.taskId} />{task.documentId && <StudioIconButton label={t('studio:transcription.open_document')} disabled={opening !== null} onClick={() => void openDocument(task.documentId!)}>{opening === task.documentId ? <LoaderCircle className="studio-spin" /> : <Subtitles />}</StudioIconButton>}{terminal(task) ? <StudioIconButton label={t('studio:transcription.remove_task')} disabled={!!state.queueAction || state.taskActions.includes(task.taskId) || !!task.cleanupPending} onClick={() => void controller.removeTask(task.taskId)}><Trash2 /></StudioIconButton>  : <StudioIconButton className="studio-transcription-stop" label={t('studio:transcription.cancel_task')} disabled={!!state.queueAction || state.taskActions.includes(task.taskId) || state.cancellingTaskIds.includes(task.taskId)} onClick={() => void controller.cancelTask(task.taskId)}>{state.cancellingTaskIds.includes(task.taskId) ? <LoaderCircle className="studio-spin" /> : <Square />}</StudioIconButton>}</>}
+            actions={<>{reviewButton(task)}{asmrEmpty(task) && transcriptionTaskRetryable(task) && <StudioIconButton label={t('studio:retry')} data-testid="studio-transcription-retry" disabled={!!state.queueAction || state.taskActions.includes(task.taskId)} onClick={() => void controller.retryTask(task.taskId, {})}>{state.taskActions.includes(task.taskId) ? <LoaderCircle className="studio-spin" /> : <RotateCcw />}</StudioIconButton>}<StudioRevealSource kind="transcription" id={task.taskId} />{task.documentId && <StudioIconButton label={t('studio:transcription.open_document')} disabled={opening !== null} onClick={() => void openDocument(task.documentId!)}>{opening === task.documentId ? <LoaderCircle className="studio-spin" /> : <Subtitles />}</StudioIconButton>}{terminal(task) ? <StudioIconButton label={t('studio:transcription.remove_task')} disabled={!!state.queueAction || state.taskActions.includes(task.taskId) || !!task.cleanupPending} onClick={() => void controller.removeTask(task.taskId)}><Trash2 /></StudioIconButton>  : <StudioIconButton className="studio-transcription-stop" label={t('studio:transcription.cancel_task')} disabled={!!state.queueAction || state.taskActions.includes(task.taskId) || state.cancellingTaskIds.includes(task.taskId)} onClick={() => void controller.cancelTask(task.taskId)}>{state.cancellingTaskIds.includes(task.taskId) ? <LoaderCircle className="studio-spin" /> : <Square />}</StudioIconButton>}</>}
             metadata={<><span>{state.cancellingTaskIds.includes(task.taskId) ? t('studio:transcription.cancelling') : taskLabel(task)}</span><TaskModelLabel name={taskModelName(task.modelId)} backend={task.resolvedBackend}
-              reason={!task.error && cpuReason && task.resolvedBackend === 'cpu' && state.autoDeviceTaskIds.includes(task.taskId) ? t(cpuReason) : undefined} />{task.audioProfile && <AudioTypeLabel profile={task.audioProfile} />}{asmrEmpty(task) && <span className="studio-task-meta-note" role="status">{asmrEmptyText(task)}</span>}{task.asmrReviewCount && <span className="studio-task-meta-note" title={task.status === 'completed' && task.asmrAutomationHeld ? t('studio:transcription.asmr_automation_paused') : undefined}>{t('studio:transcription.asmr_review_count', { count: task.asmrReviewCount })}</span>}{task.durationMs !== undefined && <span>{duration(task.durationMs)}</span>}{task.automaticTranslation && <AutomaticTranslationLabel status={task.automaticTranslation.status} />}{!terminal(task) && <span className="studio-task-percentage">{Math.round(task.progress)}%</span>}</>}
+              reason={!task.error && cpuReason && task.resolvedBackend === 'cpu' && state.autoDeviceTaskIds.includes(task.taskId) ? t(cpuReason) : undefined} />{task.audioProfile && <AudioTypeLabel profile={task.audioProfile} />}{asmrEmpty(task) && <span className={task.asmrNoContent === 'optional' ? undefined : 'studio-task-meta-note'} role="status">{asmrEmptyText(task)}</span>}{task.asmrReviewCount && <span className="studio-task-meta-note" title={task.status === 'completed' && task.asmrAutomationHeld ? t('studio:transcription.asmr_automation_paused') : undefined}>{t('studio:transcription.asmr_review_count', { count: task.asmrReviewCount })}</span>}{task.durationMs !== undefined && <span>{duration(task.durationMs)}</span>}{task.automaticTranslation && <AutomaticTranslationLabel status={task.automaticTranslation.status} />}{!terminal(task) && <span className="studio-task-percentage">{Math.round(task.progress)}%</span>}</>}
             progress={!terminal(task) ? { max: 100, value: task.progress, label: `${taskLabel(task)} · ${task.displayName}` } : undefined}>
             <div className="studio-task-body">
             {task.status === 'no_content' && task.mode !== 'japanese_asmr' && <TranscriptionEmptyResult help={transcriptionRetrySuggestion(task) === 'quiet' ? t('studio:transcription.empty_retry_help') : undefined}>
@@ -490,9 +504,21 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
     </ScrollableDialog>
     <ScrollableDialog open={reviewPage !== null} onOpenChange={open => { if (!open) setReviewPage(null); }} maxWidth="sm:max-w-[480px]" contentClassName="studio-transcription-review-dialog">
       <ScrollableDialogHeader className="studio-review-header">
-        <DialogTitle className="flex min-w-0 items-center gap-2 text-sm"><Ear className="size-4 shrink-0" />{t('studio:transcription.asmr_review_title')}
+        <DialogTitle className="flex min-w-0 items-center gap-2 text-sm"><Ear className="size-4 shrink-0" />{t(reviewPage?.optional ? 'studio:transcription.asmr_optional_title' : 'studio:transcription.asmr_review_title')}
           {reviewState && reviewState !== 'error' && <Badge variant="secondary" className="font-mono text-[11px]">{reviewState.total}</Badge>}</DialogTitle>
-        <DialogDescription className="text-xs leading-5">{t(reviewPage?.documentId ? 'studio:transcription.asmr_review_hint' : 'studio:transcription.asmr_review_hint_no_document')}</DialogDescription>
+        <DialogDescription className="text-xs leading-5">{reviewPage?.optional
+          ? t('studio:transcription.asmr_optional_hint')
+          : t(reviewPage?.documentId ? 'studio:transcription.asmr_review_hint' : 'studio:transcription.asmr_review_hint_no_document')}</DialogDescription>
+        {reviewPage && reviewPage.reviewCount > 0 && reviewPage.optionalCount > 0 &&
+          <Button variant="outline" size="sm" className="mt-1 h-7 justify-self-start text-xs" data-testid="studio-review-switch"
+            disabled={opening !== null} onClick={() => {
+              setOpenError(false);
+              setReviewState(null);
+              setReviewPage({ ...reviewPage, offset: 0, optional: !reviewPage.optional });
+            }}>
+            {reviewPage.optional ? t('studio:transcription.asmr_review_count', { count: reviewPage.reviewCount })
+              : t('studio:transcription.asmr_optional_count', { count: reviewPage.optionalCount })}
+          </Button>}
       </ScrollableDialogHeader>
       <ScrollableDialogContent fadeMaskHeight={20}><div aria-live="polite">
         {reviewState === 'error' ? <p role="alert" className="studio-transcription-row-warning studio-review-message">{t('studio:transcription.asmr_review_error')}</p>
@@ -511,8 +537,8 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
             </>;
             return <li key={key}>
               {reviewPage && <CueAudioButton data-testid="studio-transcription-review-play"
-                playKey={`${reviewAudioScope(reviewPage.taskId)}:${absoluteIndex}`}
-                request={{ taskId: reviewPage.taskId, index: absoluteIndex }}
+                playKey={`${reviewAudioScope(reviewPage.taskId)}:${reviewPage.optional ? 'optional' : 'review'}:${absoluteIndex}`}
+                request={{ taskId: reviewPage.taskId, index: absoluteIndex, optional: reviewPage.optional }}
                 label={t(range.endMs - range.startMs > CUE_AUDIO_LIMITS.clipMs ? 'studio:transcription.asmr_review_preview' : 'studio:transcription.asmr_review_play',
                   { time: reviewTime(range.startMs), seconds: CUE_AUDIO_LIMITS.clipMs / 1000 })} />}
               {reviewPage?.documentId

@@ -66,6 +66,8 @@ export const enqueueTranscriptionRequestSchema = z.object({
 });
 
 export const japaneseAsmrReviewRangeSchema = z.object({
+  /** Playable on request, excluded from reminders and automation holds. */
+  optional: z.literal(true).optional(),
   startMs: z.number().int().nonnegative().max(LOCAL_SUBTITLE_LIMITS.maxDurationMs),
   endMs: z.number().int().positive().max(LOCAL_SUBTITLE_LIMITS.maxDurationMs),
   reason: z.enum(['empty', 'too_long', 'uncertain']),
@@ -94,9 +96,10 @@ export const transcriptionTaskSummarySchema = z.object({
   asmrTimingModel: z.object({ id: z.literal(JAPANESE_ASMR_VAD_MODEL_ID), backend: z.literal('cpu'),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(),
   asmrReviewCount: z.number().int().positive().max(LOCAL_SUBTITLE_LIMITS.maxTranscriptSegments).optional(),
+  asmrOptionalReviewCount: z.number().int().positive().max(LOCAL_SUBTITLE_LIMITS.maxTranscriptSegments).optional(),
   /** Set when the request asked to hold automatic translation and export for this result's review ranges. */
   asmrAutomationHeld: z.literal(true).optional(),
-  asmrNoContent: z.enum(['no_speech', 'review']).optional(),
+  asmrNoContent: z.enum(['no_speech', 'review', 'optional']).optional(),
   resolvedBackend: z.enum(['cpu', 'metal', 'cuda']),
   /** The task's non-standard audio type; absent for standard. */
   audioProfile: z.enum(TRANSCRIPTION_AUDIO_PROFILES).optional(),

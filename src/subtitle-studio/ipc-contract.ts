@@ -131,8 +131,8 @@ export const transcriptionRequestSchemas = {
   cancelTranscriptionResourceJob: z.object({ jobId: transcriptionRefSchema }).strict(),
   enqueueTranscription: enqueueTranscriptionRequestSchema,
   listTranscriptionTasks: z.object({}).strict(),
-  listTranscriptionReview: z.object({ taskId: idSchema, offset: z.number().int().min(0).max(200_000), limit: z.number().int().min(1).max(100) }).strict(),
-  readTranscriptionReviewAudio: z.object({ taskId: idSchema, index: z.number().int().min(0).max(200_000) }).strict(),
+  listTranscriptionReview: z.object({ taskId: idSchema, offset: z.number().int().min(0).max(200_000), limit: z.number().int().min(1).max(100), optional: z.boolean().optional() }).strict(),
+  readTranscriptionReviewAudio: z.object({ taskId: idSchema, index: z.number().int().min(0).max(200_000), optional: z.boolean().optional() }).strict(),
   cancelTranscriptionTask: z.object({ taskId: idSchema }).strict(),
   removeTranscriptionTask: z.object({ taskId: idSchema }).strict(),
   // A failed or empty task again, from its own file and settings; an audio type or device instead when given.
