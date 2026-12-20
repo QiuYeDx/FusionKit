@@ -168,6 +168,8 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         </div>
         <Waveform draft={draft} cursor={cursor} change={setEdit} stop={playback.stop} paused={busy || recording} />
       </div>
+      {track.clock && (track.clock.start !== 0 || track.clock.end !== track.frames) &&
+        <p data-testid="editor-video-clock" className="px-4 py-2 text-xs text-muted-foreground">{t("editor.videoClock")}</p>}
       {project.unlinked && <p role="status" className="px-4 py-2 text-xs text-amber-700 dark:text-amber-400">{t("dual.unlinked")}</p>}
       {project.stemFrames && (["system", "input"] as const).map(role => {
         const missing = track.frames - project.stemFrames![role];

@@ -224,6 +224,8 @@ export const videoStreamSchema = z.strictObject({
   colorRange: z.enum(['tv', 'pc']).nullable(),
   fieldOrder: z.enum(FIELD_ORDERS).nullable(),
   bitRate: bitRate.nullable(),
+  startTimeUs: z.number().int().min(-8_640_000_000_000).max(8_640_000_000_000).optional(),
+  durationIsEnd: z.boolean().optional(),
   durationUs: microseconds.nullable(),
   language: token.nullable(),
   title: label.nullable(),
@@ -244,6 +246,8 @@ export const audioStreamSchema = z.strictObject({
   /** The stream bit rate, else the Matroska `BPS` tag. */
   bitRate: bitRate.nullable(),
   bitRateSource: z.enum(['stream', 'tag']).nullable(),
+  startTimeUs: z.number().int().min(-8_640_000_000_000).max(8_640_000_000_000).optional(),
+  durationIsEnd: z.boolean().optional(),
   durationUs: microseconds.nullable(),
   language: token.nullable(),
   title: label.nullable(),

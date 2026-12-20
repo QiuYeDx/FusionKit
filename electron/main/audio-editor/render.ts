@@ -31,21 +31,35 @@ async function decodeWindow(input: Input, range: Span) {
   if (length(range) <= 0 || length(range) > BLOCK) throw new Error('Invalid decode window');
   // Seek on a whole second to retain the resampling phase. Warm the codec (MP3 bit
   // reservoir, AAC overlap) and resampler before trimming in output sample units.
-  const seek = Math.max(0, Math.floor(range.start / RATE) - 2) * RATE;
-  const skip = range.start - seek;
+  const clock = track.clock;
+  if (clock && (range.end <= clock.start || range.start >= clock.end)) return Buffer.alloc(bytes);
+  const sourceStart = range.start + (clock?.origin ?? 0);
+  const seek = Math.max(0, Math.floor(sourceStart / RATE) - 2) * RATE;
+  const skip = Math.max(0, sourceStart - seek);
+  const leading = Math.max(0, -sourceStart);
+  const frames = Math.min(range.end, clock?.end ?? range.end) - range.start - leading;
+  if (frames <= 0) return Buffer.alloc(bytes);
+  const resample = 'aresample=' + RATE + (clock ? ':async=1:first_pts=0' : '');
   const result = await runtime.run('ffmpeg', [
-    '-hide_banner', '-nostdin', '-loglevel', 'error', '-ss', seconds(seek),
+    // A zero seek can skip the negative-PTS AAC priming packet.
+    '-hide_banner', '-nostdin', '-loglevel', 'error', ...(seek ? ['-ss', seconds(seek)] : []),
     '-f', input.demuxer, '-protocol_whitelist', 'file', '-i', 'file:' + input.path,
     '-map', '0:' + track.index, '-vn', '-sn', '-dn',
-    '-af', 'aresample=' + RATE + ',atrim=start_sample=' + skip + ':end_sample=' + (skip + length(range)) + ',asetpts=PTS-STARTPTS',
+    '-af', resample + ',atrim=start_sample=' + skip + ':end_sample=' + (skip + frames) + ',asetpts=PTS-STARTPTS',
     '-t', seconds(length(range)),
     '-ac', String(track.channels), '-ar', String(RATE), '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1',
   ], { signal, timeoutMs: 60_000, stdoutMaxBytes: bytes + 65536, stderrMaxBytes: 65536 });
   const pcm = result.stdout;
   // Some compressed formats report a duration that includes codec delay/padding.
-  const slack = range.end === track.frames ? RATE / 8 : 2;
+  const slack = range.end >= (clock?.end ?? track.frames) || range.end === track.frames ? RATE / 8 : 2;
+  const stride = track.channels * 2;
   if (result.status !== 'closed' || result.exitCode !== 0 || result.aborted || result.timedOut || result.outputExceeded ||
-      !pcm.length || pcm.length < bytes - slack * track.channels * 2) throw new Error('Audio decode failed');
+      !pcm.length || pcm.length < (frames - slack) * stride) throw new Error('Audio decode failed');
+  if (clock) {
+    const aligned = Buffer.alloc(bytes);
+    pcm.copy(aligned, leading * stride, 0, frames * stride);
+    return aligned;
+  }
   return pcm.subarray(0, bytes);
 }
 

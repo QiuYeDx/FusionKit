@@ -1,23 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile } from 'node:fs/promises';
+import { DraftStore, captionFields } from './drafts';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
 import { RATE, duration, editSchema, initialEdit, length, slice, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
-import { captionsSchema, lowerBound, mergeSpans, planCuts } from '../../../src/media-editing/timeline';
+import { audioCoverage } from './timing';
+import { copyIssue, lowerBound, mergeSpans, planCuts } from '../../../src/media-editing/timeline';
 import type { VideoDraft, VideoJob, VideoProject } from '../../../src/media-editing/contract';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import { MediaProber } from '../media-converter/engine/probe';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import { mainWindowTrust } from '../media-converter/ipc';
-import { fingerprint, saveJson, stamp } from './files';
+import { fingerprint, stamp } from './files';
 import { captionRequest, exportText, readCaptions, textRequest } from './captions';
 import { embeddedText, exportVideos, indexVideo, picture, previewVideo, validBoundaries, type VideoInput } from './video';
 
 const filePath = z.string().max(32767).refine(s => path.isAbsolute(s) && !s.includes('\0'));
 const state = z.object({ edit: editSchema, audio: z.number().int().nonnegative().nullable() }).strict();
-const saved = state.extend({ version: z.literal(1), key: z.string().length(64), path: filePath, captions: captionsSchema.optional() });
+const saved = state.extend({ version: z.literal(1), key: z.string().length(64), path: filePath, ...captionFields });
 const draft = state.extend({ id: z.string().uuid() });
 type Session = VideoInput & { key: string; stamp: string; stop: AbortController };
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
@@ -40,7 +42,7 @@ export function registerVideoTrimmer(options: {
   let job: VideoJob | null = null;
   let exporting: { stop: AbortController; done: Promise<void> } | undefined;
   let outputs: { path: string; stamp: string }[] = [];
-  let writes = Promise.resolve();
+  const drafts = new DraftStore(root);
   let closed = false;
   let restoring: Promise<VideoProject | 'missing' | null> | undefined;
   function handle<T>(name: string, schema: z.ZodType<T>, action: (value: T) => unknown) {
@@ -70,18 +72,11 @@ export function registerVideoTrimmer(options: {
     if (!valid(session.project, request)) throw new Error('Invalid edit');
     return session;
   }
-  const last = path.join(root, 'last.json');
-  const draftPath = (key: string) => path.join(root, key + '.json');
+  const last = drafts.last;
   function persist(session: Session) {
     const { edit, audio, captions } = session.project;
-    const data = JSON.stringify({ version: 1, path: session.path, key: session.key, edit, audio, captions });
-    const pending = writes.then(async () => {
-      await mkdir(root, { recursive: true });
-      await saveJson(draftPath(session.key), data);
-      await saveJson(last, JSON.stringify({ path: session.path, key: session.key }));
-    });
-    writes = pending.catch(() => undefined);
-    return pending;
+    const pointer = { path: session.path, key: session.key };
+    return drafts.write(session.key, { ...pointer, version: 1, edit, audio }, pointer, captions);
   }
   async function load(file: string, restore = false) {
     if (opening || exporting || closed) throw new Error('Busy');
@@ -89,26 +84,27 @@ export function registerVideoTrimmer(options: {
     try {
       const before = await stamp(file);
       const key = await fingerprint(file);
-      await writes;
+      await drafts.pending;
       if (restore && JSON.parse(await readFile(last, 'utf8')).key !== key) throw new Error('Wrong source');
       const result = await prober.probe(file);
       if (!result.ok || result.info.kind !== 'video') throw new Error('No video');
       const info = result.info;
-      const { frames, keys, video, total: end, delays, offset } = await indexVideo(runtime, file, info, stop.signal);
-      const audioTracks = info.audio.map(a => ({ copy: ['aac', 'mp3', 'alac', 'ac3', 'eac3'].includes(a.codec), index: a.index, label: [String(a.typeIndex + 1), a.title, a.language, a.codec.toUpperCase(), a.channels && a.channels + ' ch'].filter(Boolean).join(' · ') }));
+      const { frames, keys, video, total: end, delays, offset, unsafeKeys, first } = await indexVideo(runtime, file, info, stop.signal);
+      const audioTracks = info.audio.map(a => ({ coverage: audioCoverage(a, first), copy: ['aac', 'mp3', 'alac', 'ac3', 'eac3'].includes(a.codec), index: a.index, label: [String(a.typeIndex + 1), a.title, a.language, a.codec.toUpperCase(), a.channels && a.channels + ' ch'].filter(Boolean).join(' · ') }));
       const subtitles = info.subtitles.filter(s => s.kind === 'text').map(s => ({ index: s.index, label: [String(s.typeIndex + 1), s.title, s.language, s.codec.toUpperCase()].filter(Boolean).join(' · ') }));
       const project: VideoProject = {
         id: randomUUID(), name: path.basename(file), width: video.width, height: video.height, codec: video.codec,
-        hdr: video.hdr.format, vfr: video.isVfr, fps: video.fps ?? 25, frames, keys, audioTracks, subtitles,
+        hdr: video.hdr.format, vfr: video.isVfr, fps: video.fps ?? 25, frames, keys, unsafeKeys, audioTracks, subtitles,
         embedded: info.subtitles.length, chapters: info.chapters, edit: initialEdit(end),
         audio: info.audio.find(a => a.default)?.index ?? audioTracks[0]?.index ?? null,
         copy: keys[0] === 0 && ['h264', 'hevc', 'mpeg4', 'av1'].includes(video.codec),
         exact: video.hdr.format === 'none' && video.width <= 4096 && video.height <= 4096 && (video.bitDepth ?? 8) <= 8,
       };
-      const raw = await readFile(draftPath(key), 'utf8').catch(() => null);
+      const raw = await readFile(drafts.draft(key), 'utf8').catch(() => null);
       const previous = raw && saved.safeParse(JSON.parse(raw));
       if (previous && previous.success && previous.data.key === key && valid(project, previous.data)) {
-        const { edit, audio, captions } = previous.data;
+        const { edit, audio } = previous.data;
+        const captions = await drafts.captions(key, previous.data);
         Object.assign(project, { edit, audio, captions });
       }
       const next: Session = { runtime, key, path: file, stamp: before, stop, signal: stop.signal, project, info, video, offset, delays };
@@ -129,7 +125,7 @@ export function registerVideoTrimmer(options: {
   async function resume(): Promise<VideoProject | 'missing' | null> {
     try {
       if (current) { await unchanged(current); return current.project; }
-      await writes;
+      await drafts.pending;
       const json = await readFile(last, 'utf8').catch(() => null);
       return json ? await load(filePath.parse(JSON.parse(json).path), true) : null;
     } catch { return 'missing'; }
@@ -193,7 +189,7 @@ export function registerVideoTrimmer(options: {
     const { mode, audio, scope, quality } = request;
     const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
     if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
-      (mode === 'copy' && audio !== null && !['aac', 'mp3', 'alac', 'ac3', 'eac3'].includes(session.info.audio.find(a => a.index === audio)!.codec)) ||
+      (mode === 'copy' && copyIssue(project, plans, audio)) ||
       JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
       plans.some(plan => !validBoundaries(project, plan.parts))) throw new Error('Invalid plan');
     preview?.abort();
@@ -228,6 +224,6 @@ export function registerVideoTrimmer(options: {
     preview?.abort();
     exporting?.stop.abort();
     prober.dispose();
-    await Promise.all([writes, exporting?.done]);
+    await Promise.all([drafts.pending, exporting?.done]);
   } };
 }

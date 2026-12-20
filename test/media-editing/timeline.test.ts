@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cut, initialEdit, RATE, type Span } from '../../src/audio-editor/timeline';
-import { fromText, mapCaptions, mappedFiles, planCuts, snap, sourceAt } from '../../src/media-editing/timeline';
+import { cut, initialEdit, slice, RATE, type Span } from '../../src/audio-editor/timeline';
+import { activeCue, cueSelection, reviewCount, fromText, mapCaptions, mappedFiles, planCuts, snap, sourceAt } from '../../src/media-editing/timeline';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -41,6 +41,34 @@ describe('source intervals → edited timeline', () => {
     expect(snap(parts, frames, 7200, -1)).toBe(4000);
     expect(fromText(parts, [{ start: 1800, end: 8200 }], frames)).toEqual([{ start: 1600, end: 3200 }, { start: 8000, end: 8800 }]);
   });
+  it('uses identical outward frame boundaries for click and keep, even at a cut and VFR boundaries', () => {
+    const frames = new Float64Array([0, 1920, 3840, 6100, 7200, 9200, 14400]);
+    const parts = [{ start: 0, end: 3840 }, { start: 7200, end: 14400 }];
+    expect(cueSelection(parts, { start: 480, end: 720 }, frames)).toEqual({ start: 0, end: 1920 });
+    expect(cueSelection(parts, { start: 3839, end: 7201 }, frames)).toEqual({ start: 1920, end: 5840 });
+    expect(cueSelection(parts, { start: 3840, end: 7200 }, frames)).toBeNull();
+    expect(cueSelection(parts, { start: 9199, end: 9200 }, frames)).toEqual({ start: 3840, end: 5840 });
+    for (let start = 0; start < 14400; start += 37) {
+      const cue = { start, end: start + 5 };
+      const kept = fromText(parts, [cue], frames);
+      const selection = cueSelection(parts, cue, frames);
+      if (!kept.length) expect(selection).toBeNull();
+      else expect(slice(parts, selection!.start, selection!.end)).toEqual(kept);
+    }
+  });
+
+  it('counts crossings exactly once across overlaps, adjacent clips and caption revisions', () => {
+    const rows = Array.from({ length: 300 }, (_, i) => ({ start: (i * 191) % 513, end: (i * 191) % 513 + i % 47 + 1, text: String(i) }));
+    rows.push({ start: 0, end: 620, text: 'long' });
+    for (let i = 0; i < 128; i++) {
+      const parts = [{ start: i, end: i + 40 }, { start: i + 40, end: i + 70 }, { start: i + 100, end: i + 120 }];
+      expect(reviewCount(rows, parts)).toBe(mapCaptions(rows, parts).filter(row => row.review).length);
+    }
+    expect(activeCue(rows, 599)?.text).toBe('long');
+    expect(activeCue(rows, 620)).toBeUndefined();
+    expect(reviewCount([], [{ start: 10, end: 30 }])).toBe(0);
+  });
+
   it('computes actual keyframe bounds and refuses to silently join disjoint stream copies', () => {
     const keys = [0, 4, 8, 12, 16, 20].map(n => n * RATE);
     expect(planCuts(edit, 'all', 'copy', keys, 24 * RATE)).toEqual([]);

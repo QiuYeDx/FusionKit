@@ -70,6 +70,16 @@ export function fromText(parts: Span[], selected: Span[], frames?: ArrayLike<num
   return result;
 }
 
+/** Locate the same outward-rounded source fragments as "keep checked", in edited time. */
+export function cueSelection(parts: Span[], cue: Span, frames?: ArrayLike<number>): Span | null {
+  const kept = fromText(parts, [cue], frames);
+  if (!kept.length) return null;
+  const first = kept[0].start;
+  const clip = timeline(parts).find(p => p.source.start <= first && first < p.source.end)!;
+  const start = clip.start + first - clip.source.start;
+  return { start, end: start + duration(kept) };
+}
+
 export type Scope = "all" | "selection" | "split";
 export type Mode = "exact" | "copy";
 export type Index = { frames: Float64Array; keys: number[] };
@@ -98,6 +108,21 @@ export function snap(parts: Span[], frames: ArrayLike<number>, time: number, ste
   return Math.max(p.start, Math.min(p.end, p.start + frame - p.source.start));
 }
 
+/** Shared by the confirmation UI and the main process. Check the expanded output, not the requested selection. */
+export function copyIssue(project: { unsafeKeys: number[]; audioTracks: { index: number; copy?: boolean; coverage?: Span }[] },
+  plans: { parts: Span[] }[], audio: number | null) {
+  const track = project.audioTracks.find(item => item.index === audio);
+  if (audio !== null && !track?.copy) return "codec";
+  for (const { parts } of plans) {
+    for (const { start, end } of parts) {
+      const unsafe = project.unsafeKeys;
+      if (unsafe[lowerBound(unsafe, start)] === start || unsafe[lowerBound(unsafe, end)] === end) return "frames";
+      if (track && (!track.coverage || start < track.coverage.start || end > track.coverage.end)) return "audio";
+    }
+  }
+  return null;
+}
+
 export function planCuts(edit: Edit, scope: Scope, mode: Mode, keys: number[], total: number) {
   const wanted = scope === "selection" ? slice(edit.parts, edit.selection.start, edit.selection.end) : edit.parts;
   const parts = scope === "split" ? wanted : mergeSpans(wanted);
@@ -109,6 +134,51 @@ export function planCuts(edit: Edit, scope: Scope, mode: Mode, keys: number[], t
       end: keys[lowerBound(keys, part.end)] ?? total };
   });
   return scope === "split" ? adjusted.map((p, i) => ({ parts: [p], wanted: [parts[i]] })) : [{ parts: adjusted, wanted: parts }];
+}
+
+// Imported captions are immutable. A new import gets a new array and its own index.
+const indices = new WeakMap<Cue[], { sorted: Cue[]; starts: Float64Array; maxEnds: Float64Array; counts: Map<string, number> }>();
+
+function cueIndex(cues: Cue[]) {
+  const existing = indices.get(cues);
+  if (existing) return existing;
+  const sorted = cues.slice().sort((a, b) => a.start - b.start);
+  const starts = new Float64Array(cues.length), maxEnds = new Float64Array(cues.length);
+  let end = 0;
+  for (const [i, cue] of sorted.entries()) {
+    starts[i] = cue.start;
+    maxEnds[i] = end = Math.max(end, cue.end);
+  }
+  const index = { sorted, starts, maxEnds, counts: new Map<string, number>() };
+  indices.set(cues, index);
+  return index;
+}
+
+export function activeCue(cues: Cue[], at: number) {
+  const { maxEnds, sorted } = cueIndex(cues);
+  const cue = sorted[lowerBound(maxEnds, at + 1)];
+  return cue && cue.start <= at ? cue : undefined;
+}
+
+/** Exactly the cues crossing a retained boundary need review. A cue spanning several
+ * cuts counts only at its first crossing within each output. Adjacent joins disappear. */
+export function reviewCount(cues: Cue[], parts: Span[]) {
+  const { sorted, starts, maxEnds, counts } = cueIndex(cues);
+  const key = parts.map(p => p.start + "-" + p.end).join(",");
+  const saved = counts.get(key);
+  if (saved !== undefined) return saved;
+  let count = 0, previous = -1;
+  for (const span of mergeSpans(parts)) {
+    for (const boundary of [span.start, span.end]) {
+      const first = Math.max(lowerBound(maxEnds, boundary + 1), lowerBound(starts, previous));
+      const end = lowerBound(starts, boundary);
+      for (let i = first; i < end; i++) if (sorted[i].end > boundary) count++;
+      previous = boundary;
+    }
+  }
+  if (counts.size >= 256) counts.delete(counts.keys().next().value!);
+  counts.set(key, count);
+  return count;
 }
 
 function timestamp(ms: number) {

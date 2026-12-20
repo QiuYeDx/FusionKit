@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Captions as Icon, Download, FilePlus2, Scissors, X } from "lucide-react";
 import { formatTime, MAX_PARTS, point, type Edit } from "@/audio-editor/timeline";
-import { fromText, mapCaptions, snap, type Captions } from "@/media-editing/timeline";
+import { cueSelection, fromText, mapCaptions, type Captions } from "@/media-editing/timeline";
 import type { Choice, TextApi } from "@/media-editing/contract";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,8 +22,19 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
   const [selected, setSelected] = useState(new Set<number>());
   const [working, setWorking] = useState(false);
   const mapped = useMemo(() => mapCaptions(captions?.cues ?? [], edit.parts), [captions, edit.parts]);
-  const rows = useMemo(() => mapped.filter(c => c.source.text.toLowerCase().includes(search.trim().toLowerCase())), [mapped, search]);
-  const keep = useMemo(() => fromText(edit.parts, mapped.filter(m => selected.has(m.index)).map(m => m.source), frames), [edit.parts, mapped, selected, frames]);
+  const counts = useMemo(() => {
+    let review = 0, removed = 0;
+    for (const cue of mapped) {
+      if (cue.review) review++;
+      if (!cue.output) removed++;
+    }
+    return { review, removed };
+  }, [mapped]);
+  const rows = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return query ? mapped.filter(c => c.source.text.toLowerCase().includes(query)) : mapped;
+  }, [mapped, search]);
+  const keep = useMemo(() => fromText(edit.parts, Array.from(selected, i => mapped[i].source), frames), [edit.parts, mapped, selected, frames]);
   const locked = working || disabled;
   async function load(stream?: number, clear = false) {
     stop();
@@ -63,7 +74,7 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
         <span className="max-w-56 truncate font-medium">{captions.name}</span>
         <StudioIconButton label={t("trim.removeText")} disabled={locked} onClick={() => void load(undefined, true)}><X /></StudioIconButton>
         <span className="text-muted-foreground" data-testid="caption-summary">
-          {t("trim.review")} {mapped.filter(m => m.review).length} · {t("trim.removed")} {mapped.filter(m => !m.output).length}
+          {t("trim.review")} {counts.review} · {t("trim.removed")} {counts.removed}
         </span>
         {captions.skipped && <span role="status" className="text-amber-700 dark:text-amber-400">{t("trim.skippedLines", { amount: captions.skipped })}</span>}
       </div>
@@ -91,7 +102,8 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
               disabled={!output || locked} onClick={() => {
                 if (!output) return;
                 stop();
-                const selection = frames ? { start: snap(edit.parts, frames, output.start), end: snap(edit.parts, frames, output.end) } : output;
+                const selection = cueSelection(edit.parts, source, frames);
+                if (!selection) return;
                 change({ ...edit, selection, cursor: selection.start });
               }}>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{formatTime(source.start)} → {output ? formatTime(output.start) : "—"}</span>

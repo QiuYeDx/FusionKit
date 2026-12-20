@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { duration, formatTime, length, RATE, type Span } from "@/audio-editor/timeline";
-import { lowerBound, mapCaptions, planCuts, type Captions, type Mode, type Scope } from "@/media-editing/timeline";
+import { copyIssue, lowerBound, reviewCount, planCuts, type Captions, type Mode, type Scope } from "@/media-editing/timeline";
 import type { VideoDraft, VideoJob, VideoProject } from "@/media-editing/contract";
 import { showToast } from "@/utils/toast";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
@@ -48,10 +48,12 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions }: {
   const [job, setJob] = useState<VideoJob | null>(null);
   const [confirmed, setConfirmed] = useState("");
   const total = project.frames[project.frames.length - 1];
-  const plans = planCuts(draft.edit, scope, mode, project.keys, total);
+  const plans = useMemo(() => planCuts(draft.edit, scope, mode, project.keys, total),
+    [draft.edit.parts, scope === "selection" ? draft.edit.selection.start : 0, scope === "selection" ? draft.edit.selection.end : 0, scope, mode, project.keys, total]);
+  const reviews = useMemo(() => captions ? plans.reduce((n, p) => n + reviewCount(captions.cues, p.parts), 0) : 0, [captions, plans]);
   const copy = mode === "copy";
   const signature = JSON.stringify([plans, draft.audio, scope]);
-  const invalidTrack = copy && draft.audio !== null && !project.audioTracks.find(a => a.index === draft.audio)?.copy;
+  const issue = copy && plans.length ? copyIssue(project, plans, draft.audio) : null;
   useEffect(() => {
     let live = true;
     let timer: number;
@@ -77,7 +79,7 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions }: {
   const delta = (n: number) => (n >= 0 ? "+" : "") + Math.round(n * 1000 / RATE) + " ms";
   return <ToolPanel icon={Download} title={t("editor.export")} bodyClassName="space-y-3 p-3 text-xs"
     actions={busy ? <Button size="sm" variant="outline" data-testid="trim-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.elapsed ?? 0} s</Button> :
-      <Button size="sm" data-testid="trim-export" disabled={!plans.length || invalidTrack || (copy && confirmed !== signature)} onClick={() => void start()}>
+      <Button size="sm" data-testid="trim-export" disabled={!plans.length || !!issue || (copy && confirmed !== signature)} onClick={() => void start()}>
         <Download />{t("editor.export")} · {formatTime(plans.reduce((sum, p) => sum + duration(p.parts), 0))}
       </Button>}>
     <div className="flex flex-wrap items-center gap-2">
@@ -109,9 +111,13 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions }: {
       <p>{t("trim.streams", { audio: project.audioTracks.length, subs: project.embedded, chapters: project.chapters })}
         {" · "}{draft.audio === null ? t("trim.noAudio") : project.audioTracks.find(a => a.index === draft.audio)?.label}
         {" · HDR "}{project.hdr === "none" ? "—" : project.hdr + " · " + t("trim.hdrHint")}</p>
-      {captions && <p>{t("trim.sidecars")} · {t("trim.review")} {plans.reduce((n, p) => n + mapCaptions(captions.cues, p.parts).filter(c => c.review).length, 0)}</p>}
+      {captions && <p>{t("trim.sidecars")} · {t("trim.review")} {reviews}</p>}
     </div>
-    {!plans.length || invalidTrack ? <p role="alert" className="text-destructive">{invalidTrack ? t("trim.badAudio") : t("trim.noPlan")}</p> : copy && <>
+    {!plans.length || issue ? <div role="alert" data-testid="trim-plan-issue" className="flex flex-wrap items-center gap-2 text-amber-700 dark:text-amber-400">
+      <p>{issue === "frames" ? t("trim.copyFrames") : issue === "audio" ? t("trim.copyAudio") : issue === "codec" ? t("trim.badAudio") : t("trim.noPlan")}</p>
+      {copy && project.exact && <Button size="sm" variant="outline" disabled={busy} data-testid="trim-use-exact"
+        onClick={() => { setMode("exact"); setConfirmed(""); }}>{t("trim.useExact")}</Button>}
+    </div> : copy && <>
       <div data-testid="trim-bounds" className="max-h-32 overflow-auto rounded-lg border bg-muted/40 p-2 text-xs tabular-nums">
         {plans.map(({ parts: [actual], wanted: [wanted] }, i) => <div key={i} className="py-1">
           {formatTime(wanted.start)} – {formatTime(wanted.end)} → <strong>{formatTime(actual.start)} – {formatTime(actual.end)}</strong>

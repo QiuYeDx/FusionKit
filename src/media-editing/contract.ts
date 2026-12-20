@@ -1,7 +1,7 @@
 import type { Edit, Span } from "../audio-editor/timeline";
 import type { Captions, Index, Mode, Scope } from "./timeline";
 
-export type Choice = { copy?: boolean; index: number; label: string };
+export type Choice = { copy?: boolean; coverage?: Span; index: number; label: string };
 export type CaptionRequest = { id: string; stream?: number; clear?: boolean };
 export type TextApi = {
   captions(request: CaptionRequest): Promise<Captions | null>;
@@ -10,6 +10,7 @@ export type TextApi = {
 export type VideoState = { edit: Edit; audio: number | null };
 export type VideoProject = Index & VideoState & {
   id: string; name: string; width: number; height: number; codec: string; hdr: string;
+  unsafeKeys: number[];
   vfr: boolean; fps: number; exact: boolean; copy: boolean; chapters: number;
   audioTracks: Choice[]; subtitles: Choice[]; embedded: number;
   captions?: Captions; directory?: string;

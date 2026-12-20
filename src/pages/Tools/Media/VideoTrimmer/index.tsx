@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Film as FilmIcon, FolderOpen, LoaderCircle, Pause, Play, Redo2, RotateCcw, Scissors, Trash2, Undo2 } from "lucide-react";
 import { cut, duration, formatTime, initialEdit, length, point, type Cut, type Edit } from "@/audio-editor/timeline";
 import type { VideoProject } from "@/media-editing/contract";
-import { snap, sourceAt } from "@/media-editing/timeline";
+import { activeCue, snap, sourceAt } from "@/media-editing/timeline";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isShownLayer } from "@/lib/layers";
@@ -156,7 +156,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
     return () => window.removeEventListener("keydown", key);
   });
   const source = sourceAt(edit.parts, cursor);
-  const currentCue = captions?.cues.find(c => c.start <= source && c.end > source && cursor < total);
+  const currentCue = captions && cursor < total ? activeCue(captions.cues, source) : undefined;
   return <>
     <ToolPanel icon={FilmIcon} title={<span title={project.name}>{project.name}</span>} badge={<span className="text-xs tabular-nums text-muted-foreground">{t("editor.original")} {formatTime(original)}</span>}
       actions={<>

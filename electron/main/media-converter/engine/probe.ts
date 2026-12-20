@@ -357,6 +357,17 @@ function rotationOf(stream: Json): VideoStreamInfo['rotation'] {
 const unspecified = (value: string | null) => value === null || ['unknown', 'unspecified', 'reserved'].includes(value.toLowerCase()) ? null : value;
 const FIELD_ORDER_VALUES = new Set<string>(['progressive', 'tt', 'bb', 'tb', 'bt']);
 
+function streamTiming(stream: Json, tags: Json | null) {
+  const start = decimal(stream.start_time);
+  const duration = microseconds(stream.duration);
+  const tagEnd = duration === null ? tagMicroseconds(tag(tags, 'DURATION', 'DURATION-eng')) : null;
+  return {
+    ...(start !== null && Math.abs(start) * 1e6 <= MAX_MICROSECONDS ? { startTimeUs: Math.round(start * 1e6) } : {}),
+    ...(tagEnd !== null ? { durationIsEnd: true } : {}),
+    durationUs: duration ?? tagEnd,
+  };
+}
+
 function videoStream(stream: Json, index: number, typeIndex: number): VideoStreamInfo {
   const tags = record(stream.tags);
   const pixFmt = text(stream.pix_fmt);
@@ -388,7 +399,7 @@ function videoStream(stream: Json, index: number, typeIndex: number): VideoStrea
     colorRange: range === 'tv' || range === 'pc' ? range : pixFmt?.startsWith('yuvj') ? 'pc' : null,
     fieldOrder: fieldOrder && FIELD_ORDER_VALUES.has(fieldOrder) ? fieldOrder as FieldOrder : null,
     bitRate: integer(stream.bit_rate, 1, MAX_BIT_RATE) ?? integer(tag(tags, 'BPS', 'BPS-eng'), 1, MAX_BIT_RATE),
-    durationUs: microseconds(stream.duration) ?? tagMicroseconds(tag(tags, 'DURATION', 'DURATION-eng')),
+    ...streamTiming(stream, tags),
     language: language(tag(tags, 'language')),
     title: label(tag(tags, 'title')),
     default: flag(stream, 'default'),
@@ -411,7 +422,7 @@ function audioStream(stream: Json, index: number, typeIndex: number): AudioStrea
     bitsPerRawSample: integer(stream.bits_per_raw_sample, 1, 64),
     bitRate: streamRate ?? taggedRate,
     bitRateSource: streamRate !== null ? 'stream' : taggedRate !== null ? 'tag' : null,
-    durationUs: microseconds(stream.duration) ?? tagMicroseconds(tag(tags, 'DURATION', 'DURATION-eng')),
+    ...streamTiming(stream, tags),
     language: language(tag(tags, 'language')),
     title: label(tag(tags, 'title')),
     default: flag(stream, 'default'),

@@ -46,6 +46,9 @@
     "sidecars": "Includes a JSON map and retimed SRT if any lines remain",
     "confirm": "Use the actual ranges shown above",
     "noPlan": "Select a valid range of up to 32 clips. Use separate clips for non-adjacent stream copies.",
+    "copyFrames": "Frames near the cut decode out of display order. Fast trimming could drop frames.",
+    "copyAudio": "The selected audio track may not cover the entire cut. Choose another track or remove audio.",
+    "useExact": "Switch to frame accurate mode",
     "badAudio": "This audio cannot be copied to MP4. Choose another track, no audio or frame accurate mode.",
     "exportError": "Export could not be verified. Check the folder or try frame accurate mode."
   },
@@ -74,6 +77,7 @@
     "types": "WAV, MP3, FLAC, M4A, MP4, MKV and more. Only the selected audio track is edited.",
     "loading": "Loading",
     "track": "Switch track",
+    "videoClock": "Aligned to the video. Audio before the first frame is trimmed. Uncovered sections are silent.",
     "pickTrack": "Choose one track. Only audio is exported. Switching to another track starts a new edit.",
     "original": "Original",
     "reset": "Restore original track",

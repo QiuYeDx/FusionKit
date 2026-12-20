@@ -38,6 +38,7 @@ export async function indexVideo(runtime: MediaToolRunner, file: string, info: M
     ...input(file, info.container.demuxer)], signal, 48 * 1024 * 1024, 180000);
   const positions: number[] = [];
   const keyDts = new Map<number, number>();
+  const unsafe = new Set<number>();
   let last = -Infinity, first = Infinity, tail = 0;
   for (let at = 0; at < bytes.length;) {
     const eol = bytes.indexOf(10, at);
@@ -50,9 +51,21 @@ export async function indexVideo(runtime: MediaToolRunner, file: string, info: M
     positions.push(frame);
     first = Math.min(first, frame);
     if (frame > last) { last = frame; tail = Math.round(Number(delta) * RATE); }
-    if (attrs.includes('K')) keyDts.set(frame, Math.round(Number(dts) * RATE));
+    if (attrs.includes('K')) {
+      const decode = Math.round(Number(dts) * RATE);
+      if (frame < last || !Number.isSafeInteger(decode) || decode > frame) unsafe.add(frame);
+      keyDts.set(frame, decode);
+    }
   }
   if (!positions.length) throw new Error('No timestamps');
+  // Packets arrive in decode order. A later packet displayed before a keyframe
+  // depends on the preceding GOP, so neither side of that cut is self-contained.
+  let earliest = Infinity;
+  for (let i = positions.length - 1; i >= 0; i--) {
+    const pts = positions[i];
+    if (keyDts.has(pts) && earliest < pts) unsafe.add(pts);
+    earliest = Math.min(earliest, pts);
+  }
   const frames = Float64Array.from(positions, n => n - first).sort();
   for (let i = 1; i < frames.length; i++) if (frames[i] <= frames[i - 1]) throw new Error('Ambiguous timestamps');
   const total = last - first + (tail > 0 ? tail : Math.max(1, Math.round((video.durationUs ?? info.durationUs ?? 0) * RATE / 1e6) - (last - first)));
@@ -62,7 +75,8 @@ export async function indexVideo(runtime: MediaToolRunner, file: string, info: M
   const keys = Array.from(keyDts.keys(), n => n - first).sort((a, b) => a - b);
   const delays = new Map(keys.map(key => [key, Math.max(0, first + key - (keyDts.get(first + key) ?? 0)) || 0]));
   const offset = Math.max(0, first - Math.round((info.startTimeUs ?? 0) * RATE / 1e6));
-  return { video, frames: ticks, keys, delays, offset, total };
+  const unsafeKeys = keys.filter(key => unsafe.has(first + key));
+  return { video, frames: ticks, keys, delays, offset, total, unsafeKeys, first };
 }
 
 export function validBoundaries(index: Index, parts: Span[]) {
