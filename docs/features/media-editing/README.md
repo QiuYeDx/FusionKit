@@ -1,8 +1,8 @@
 # 录音、音频剪辑与视频裁剪
 
-FusionKit 功能提案 · 基于 `v0.6.0` 分支的 `ff8c5bf4` · 阶段 A、B、C 已实现，双路设备实测待完成
+FusionKit 功能提案 · 基于 `v0.6.0` 分支的 `ff8c5bf4` · 阶段 A～D 已实现，双路设备和跨平台实测待完成
 
-[阶段 C 双路录音与混音](dual-recording.md)　[阶段 B 使用说明与验证](audio-editor.md)　[打开交互原型](prototype.html)　[现有录音设计](../audio-recorder/design.md)　[录音稳定性复测](../audio-recorder/stability-a4419249.md)　[媒体转换能力](../media-converter/README.md)
+[阶段 D 视频裁剪与字幕映射](video-trimmer.md)　[阶段 C 双路录音与混音](dual-recording.md)　[阶段 B 使用说明与验证](audio-editor.md)　[打开交互原型](prototype.html)　[现有录音设计](../audio-recorder/design.md)　[录音稳定性复测](../audio-recorder/stability-a4419249.md)　[媒体转换能力](../media-converter/README.md)
 
 ## 1. 产品取舍
 
@@ -10,7 +10,7 @@ FusionKit 功能提案 · 基于 `v0.6.0` 分支的 `ff8c5bf4` · 阶段 A、B�
 
 在「媒体」分类增加一个独立的「音频剪辑」。录音记录里的剪刀按钮直接打开同一个编辑器，已有音频也能从工具页打开。视频先支持选音轨送去音频剪辑。等音频剪切、预览、导出稳定后，再用同一套选区和片段逻辑做「视频裁剪」。第一阶段无需引入多轨视频工程、转场、特效或新的大型剪辑依赖。
 
-建议将这批工作独立排期。当前 0.6.0 的录音稳定性和压缩校准仍按原计划推进。下文保留原始规划，当前功能范围见阶段 B、C 使用说明。
+建议将这批工作独立排期。当前 0.6.0 的录音稳定性和压缩校准仍按原计划推进。下文保留原始规划，当前功能范围见阶段 B、C、D 使用说明。
 
 ### 三个验收场景
 

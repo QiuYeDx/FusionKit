@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, BetweenVerticalStart, FileAudio, Pause, Play, Redo2, RotateCcw, Scissors, SkipBack, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
 import type { Project, Track } from "@/audio-editor/contract";
+import { CaptionPanel } from "../VideoTrimmer/CaptionPanel";
 import { StemMixer } from "./StemMixer";
 import { cut, silent as isSilent, duration, formatTime, initialEdit, length, parseTime, point, type Cut, type Edit } from "@/audio-editor/timeline";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { ExportPanel } from "./ExportPanel";
 import { usePlayback } from "./usePlayback";
 import { Waveform } from "./Waveform";
 
-function TimeField({ label, frame, onChange, id }: { label: string; frame: number; onChange: (n: number) => void; id: string }) {
+export function TimeField({ label, frame, onChange, id }: { label: string; frame: number; onChange: (n: number) => void; id: string }) {
   const [value, setValue] = useState<string | null>(null);
   const { t } = useTranslation("recorder");
   return <label className="flex items-center gap-2 text-xs text-muted-foreground">{label}
@@ -35,10 +36,11 @@ function TimeField({ label, frame, onChange, id }: { label: string; frame: numbe
 }
 
 export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
-  project: Project; track: Track; busy: boolean; setBusy: (b: boolean) => void; chooseTrack: (edit: Edit, directory?: string) => void;
+  project: Project; track: Track; busy: boolean; setBusy: (b: boolean) => void; chooseTrack: (edit: Edit, directory?: string, captions?: Project["captions"]) => void;
 }) {
   const { t } = useTranslation("recorder");
   const recording = !!useRecorderState().snapshot?.activeId;
+  const [captions, setCaptions] = useState(project.captions);
   const [edit, setEdit] = useState(project.edit!);
   const [directory, setDirectory] = useState(project.directory);
   const history = useRef<{ undo: Edit[]; redo: Edit[] }>({ undo: [], redo: [] });
@@ -134,7 +136,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     <ToolPanel icon={FileAudio} title={<span title={project.name}>{project.name}</span>}
       badge={<span className="text-xs tabular-nums text-muted-foreground">{t("editor.original")} {formatTime(track.frames)}</span>}
       actions={<>
-        {project.tracks.length > 1 && <Button variant="ghost" size="sm" disabled={busy} onClick={() => chooseTrack(edit, directory)}>{t("editor.track")}</Button>}
+        {project.tracks.length > 1 && <Button variant="ghost" size="sm" disabled={busy} onClick={() => chooseTrack(edit, directory, captions)}>{t("editor.track")}</Button>}
         <StudioIconButton label={t("editor.reset")} data-testid="editor-reset" disabled={!edit.stems && edit.parts.length === 1 && total === track.frames && edit.gain === 100 && !edit.muted && !edit.fadeIn && !edit.fadeOut}
           onClick={() => commit(initialEdit(track.frames, project.mix))}><RotateCcw /></StudioIconButton>
         <StudioIconButton label={t("editor.undo")} data-testid="editor-undo" disabled={!undo.length} onClick={() => restore(undo, redo)}><Undo2 /></StudioIconButton>
@@ -190,6 +192,8 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         {/^(mp3|aac|opus|vorbis|ac3|wmav)/.test(track.codec) && <p>{t("editor.lossy")}</p>}
       </div>
     </ToolPanel>
+    <CaptionPanel id={project.id} api={window.audioEditor!} captions={captions} setCaptions={setCaptions}
+      edit={edit} commit={commit} change={setEdit} stop={playback.stop} disabled={busy} />
     <ExportPanel directory={directory} setDirectory={setDirectory} draft={draft} recording={recording} busy={busy} setBusy={setBusy} stop={playback.stop} />
   </>;
 }

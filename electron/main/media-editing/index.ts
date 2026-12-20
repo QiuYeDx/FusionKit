@@ -1,0 +1,233 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { z } from 'zod';
+import { RATE, duration, editSchema, initialEdit, length, slice, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
+import { captionsSchema, lowerBound, mergeSpans, planCuts } from '../../../src/media-editing/timeline';
+import type { VideoDraft, VideoJob, VideoProject } from '../../../src/media-editing/contract';
+import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
+import { mediaConverterSupported } from '../../../src/media-converter/contract';
+import { MediaProber } from '../media-converter/engine/probe';
+import { MediaRuntime } from '../media-converter/engine/runtime';
+import { mainWindowTrust } from '../media-converter/ipc';
+import { fingerprint, saveJson, stamp } from './files';
+import { captionRequest, exportText, readCaptions, textRequest } from './captions';
+import { embeddedText, exportVideos, indexVideo, picture, previewVideo, validBoundaries, type VideoInput } from './video';
+
+const filePath = z.string().max(32767).refine(s => path.isAbsolute(s) && !s.includes('\0'));
+const state = z.object({ edit: editSchema, audio: z.number().int().nonnegative().nullable() }).strict();
+const saved = state.extend({ version: z.literal(1), key: z.string().length(64), path: filePath, captions: captionsSchema.optional() });
+const draft = state.extend({ id: z.string().uuid() });
+type Session = VideoInput & { key: string; stamp: string; stop: AbortController };
+const total = (project: VideoProject) => project.frames[project.frames.length - 1];
+function valid(project: VideoProject, { edit, audio }: Pick<VideoDraft, 'edit' | 'audio'>) {
+  return edit.parts.length <= 32 && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
+    edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
+}
+
+export function registerVideoTrimmer(options: {
+  getWindow: () => BrowserWindow | null; environment: LocalSubtitleResourceEnvironment; userDataPath: string; capturing: () => boolean;
+}) {
+  const root = path.join(options.userDataPath, 'video-trimmer');
+  const runtime = new MediaRuntime({ environment: options.environment, workingDirectory: path.join(root, 'work') });
+  const prober = new MediaProber({ runtime });
+  const trust = mainWindowTrust(options.getWindow);
+  const channels: string[] = [];
+  let current: Session | undefined;
+  let opening: AbortController | undefined;
+  let preview: AbortController | undefined;
+  let job: VideoJob | null = null;
+  let exporting: { stop: AbortController; done: Promise<void> } | undefined;
+  let outputs: { path: string; stamp: string }[] = [];
+  let writes = Promise.resolve();
+  let closed = false;
+  let restoring: Promise<VideoProject | 'missing' | null> | undefined;
+  function handle<T>(name: string, schema: z.ZodType<T>, action: (value: T) => unknown) {
+    const channel = 'video-trimmer:' + name;
+    channels.push(channel);
+    ipcMain.handle(channel, async (event, data) => {
+      if (closed || !mediaConverterSupported(process.platform, process.arch) || !trust(event)) throw new Error('Unavailable');
+      try { return await action(schema.parse(data)); }
+      catch { throw new Error('Video editor operation failed: ' + name); }
+    });
+  }
+  async function choose(folder = false) {
+    const win = options.getWindow();
+    if (!win) throw new Error('Missing window');
+    const result = await dialog.showOpenDialog(win, { properties: [folder ? 'openDirectory' : 'openFile'] });
+    return result.canceled ? null : result.filePaths[0] || null;
+  }
+  function resolve(id: string) {
+    if (!current || current.project.id !== id) throw new Error('Stale source');
+    return current;
+  }
+  async function unchanged(session: Session) {
+    if (await stamp(session.path) !== session.stamp || current !== session || closed) throw new Error('Source changed');
+  }
+  function checked(request: VideoDraft) {
+    const session = resolve(request.id);
+    if (!valid(session.project, request)) throw new Error('Invalid edit');
+    return session;
+  }
+  const last = path.join(root, 'last.json');
+  const draftPath = (key: string) => path.join(root, key + '.json');
+  function persist(session: Session) {
+    const { edit, audio, captions } = session.project;
+    const data = JSON.stringify({ version: 1, path: session.path, key: session.key, edit, audio, captions });
+    const pending = writes.then(async () => {
+      await mkdir(root, { recursive: true });
+      await saveJson(draftPath(session.key), data);
+      await saveJson(last, JSON.stringify({ path: session.path, key: session.key }));
+    });
+    writes = pending.catch(() => undefined);
+    return pending;
+  }
+  async function load(file: string, restore = false) {
+    if (opening || exporting || closed) throw new Error('Busy');
+    const stop = opening = new AbortController();
+    try {
+      const before = await stamp(file);
+      const key = await fingerprint(file);
+      await writes;
+      if (restore && JSON.parse(await readFile(last, 'utf8')).key !== key) throw new Error('Wrong source');
+      const result = await prober.probe(file);
+      if (!result.ok || result.info.kind !== 'video') throw new Error('No video');
+      const info = result.info;
+      const { frames, keys, video, total: end, delays, offset } = await indexVideo(runtime, file, info, stop.signal);
+      const audioTracks = info.audio.map(a => ({ copy: ['aac', 'mp3', 'alac', 'ac3', 'eac3'].includes(a.codec), index: a.index, label: [String(a.typeIndex + 1), a.title, a.language, a.codec.toUpperCase(), a.channels && a.channels + ' ch'].filter(Boolean).join(' · ') }));
+      const subtitles = info.subtitles.filter(s => s.kind === 'text').map(s => ({ index: s.index, label: [String(s.typeIndex + 1), s.title, s.language, s.codec.toUpperCase()].filter(Boolean).join(' · ') }));
+      const project: VideoProject = {
+        id: randomUUID(), name: path.basename(file), width: video.width, height: video.height, codec: video.codec,
+        hdr: video.hdr.format, vfr: video.isVfr, fps: video.fps ?? 25, frames, keys, audioTracks, subtitles,
+        embedded: info.subtitles.length, chapters: info.chapters, edit: initialEdit(end),
+        audio: info.audio.find(a => a.default)?.index ?? audioTracks[0]?.index ?? null,
+        copy: keys[0] === 0 && ['h264', 'hevc', 'mpeg4', 'av1'].includes(video.codec),
+        exact: video.hdr.format === 'none' && video.width <= 4096 && video.height <= 4096 && (video.bitDepth ?? 8) <= 8,
+      };
+      const raw = await readFile(draftPath(key), 'utf8').catch(() => null);
+      const previous = raw && saved.safeParse(JSON.parse(raw));
+      if (previous && previous.success && previous.data.key === key && valid(project, previous.data)) {
+        const { edit, audio, captions } = previous.data;
+        Object.assign(project, { edit, audio, captions });
+      }
+      const next: Session = { runtime, key, path: file, stamp: before, stop, signal: stop.signal, project, info, video, offset, delays };
+      await picture(next, 0, true);
+      if (project.exact) {
+        const probe = { parts: [{ start: 0, end: frames[Math.min(frames.length - 1, 3)] }], mode: 'exact', quality: 'standard', audio: project.audio } as const;
+        await previewVideo(next, { ...probe, parts: [...probe.parts] }, root).catch(() => { project.exact = false; });
+      }
+      if (before !== await stamp(file) || closed || (!project.exact && !project.copy)) throw new Error('Unsupported file');
+      current?.stop.abort();
+      preview?.abort();
+      current = next;
+      job = null;
+      outputs = [];
+      return project;
+    } finally { opening = undefined; }
+  }
+  async function resume(): Promise<VideoProject | 'missing' | null> {
+    try {
+      if (current) { await unchanged(current); return current.project; }
+      await writes;
+      const json = await readFile(last, 'utf8').catch(() => null);
+      return json ? await load(filePath.parse(JSON.parse(json).path), true) : null;
+    } catch { return 'missing'; }
+  }
+  handle('resume', z.undefined(), () => restoring ??= resume().finally(() => { restoring = undefined; }));
+  handle('pick', z.boolean(), async restore => { const file = await choose(); return file ? load(file, restore) : null; });
+  handle('drop', filePath, file => load(file));
+  handle('save', draft, request => {
+    const session = checked(request);
+    Object.assign(session.project, { edit: request.edit, audio: request.audio });
+    return persist(session);
+  });
+  handle('frame', z.object({ id: z.string().uuid(), at: z.number().int().nonnegative(), small: z.boolean() }).strict(), async request => {
+    const session = resolve(request.id);
+    await unchanged(session);
+    const frames = session.project.frames;
+    if (request.at >= total(session.project) || frames[lowerBound(frames, request.at)] !== request.at) throw new Error('Invalid timestamp');
+    return picture(session, request.at, request.small);
+  });
+  handle('preview', draft.extend(spanSchema.shape), async request => {
+    const session = checked(request);
+    if (options.capturing()) return 'recording';
+    const parts = mergeSpans(slice(request.edit.parts, request.start, request.end));
+    if (!session.project.exact || length(request) > RATE * 12 || !parts.length || parts.length > 32 ||
+      !validBoundaries(session.project, parts)) throw new Error('Invalid preview');
+    preview?.abort();
+    const stop = preview = new AbortController();
+    await unchanged(session);
+    const data = await previewVideo({ ...session, signal: stop.signal }, { parts, mode: 'exact', audio: request.audio, quality: 'standard' }, root);
+    return options.capturing() ? 'recording' : data;
+  });
+  handle('stop-preview', z.undefined(), () => preview?.abort());
+  handle('captions', captionRequest, async request => {
+    const session = resolve(request.id);
+    await unchanged(session);
+    const file = request.clear || request.stream !== undefined ? null : await choose();
+    if (!request.clear && !file && request.stream === undefined) return null;
+    const text = request.clear ? undefined : file ? await readCaptions(file, total(session.project)) : await embeddedText(session, request.stream!);
+    await unchanged(session);
+    session.project.captions = text;
+    await persist(session);
+    return text ?? null;
+  });
+  handle('save-text', textRequest, async request => {
+    const session = resolve(request.id);
+    const { project } = session;
+    if (!project.captions || !valid(project, { audio: null, edit: { ...initialEdit(1), parts: request.parts } })) throw new Error('Invalid captions');
+    await unchanged(session);
+    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts);
+  });
+  handle('directory', z.undefined(), async () => {
+    const folder = await choose(true);
+    if (folder && current) current.project.directory = folder;
+    return folder;
+  });
+  handle('start', draft.extend({ scope: z.enum(['all', 'selection', 'split']), mode: z.enum(['exact', 'copy']),
+    quality: z.enum(['standard', 'high']), confirmed: z.array(z.array(spanSchema).max(32)).max(32) }), request => {
+    if (opening || exporting) throw new Error('Busy');
+    const session = checked(request);
+    const { project } = session;
+    const { mode, audio, scope, quality } = request;
+    const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
+    if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
+      (mode === 'copy' && audio !== null && !['aac', 'mp3', 'alac', 'ac3', 'eac3'].includes(session.info.audio.find(a => a.index === audio)!.codec)) ||
+      JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
+      plans.some(plan => !validBoundaries(project, plan.parts))) throw new Error('Invalid plan');
+    preview?.abort();
+    const stop = new AbortController();
+    const started = Date.now();
+    const state: VideoJob = { running: true, progress: 0, elapsed: 0, total: plans.length, files: [] };
+    job = state;
+    outputs = [];
+    const timer = setInterval(() => { state.elapsed = Math.floor((Date.now() - started) / 1000); }, 500);
+    const done = exportVideos({ ...session, project: { ...project }, signal: stop.signal }, prober,
+      plans.map(({ parts }) => ({ parts, mode, audio, quality })), project.directory ?? path.dirname(session.path), () => unchanged(session), state)
+      .then(async files => {
+        outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })));
+        state.files = files.map(file => path.basename(file));
+        state.progress = 100;
+      }).catch(() => { if (stop.signal.aborted) state.cancelled = true; else state.failure = true; })
+      .finally(() => { clearInterval(timer); state.elapsed = Math.round((Date.now() - started) / 100) / 10; state.running = false; exporting = undefined; });
+    exporting = { stop, done };
+  });
+  handle('cancel', z.undefined(), () => { exporting?.stop.abort(); return exporting?.done; });
+  handle('status', z.undefined(), () => job);
+  handle('reveal', z.number().int().nonnegative(), async index => {
+    const file = outputs[index];
+    if (!file || await stamp(file.path) !== file.stamp) throw new Error('Missing output');
+    shell.showItemInFolder(file.path);
+  });
+  return { async shutdown() {
+    closed = true;
+    channels.forEach(c => ipcMain.removeHandler(c));
+    opening?.abort();
+    current?.stop.abort();
+    preview?.abort();
+    exporting?.stop.abort();
+    prober.dispose();
+    await Promise.all([writes, exporting?.done]);
+  } };
+}

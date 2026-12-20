@@ -1,0 +1,34 @@
+import type { Edit, Span } from "../audio-editor/timeline";
+import type { Captions, Index, Mode, Scope } from "./timeline";
+
+export type Choice = { copy?: boolean; index: number; label: string };
+export type CaptionRequest = { id: string; stream?: number; clear?: boolean };
+export type TextApi = {
+  captions(request: CaptionRequest): Promise<Captions | null>;
+  saveText(request: { id: string; parts: Span[] }): Promise<string[]>;
+};
+export type VideoState = { edit: Edit; audio: number | null };
+export type VideoProject = Index & VideoState & {
+  id: string; name: string; width: number; height: number; codec: string; hdr: string;
+  vfr: boolean; fps: number; exact: boolean; copy: boolean; chapters: number;
+  audioTracks: Choice[]; subtitles: Choice[]; embedded: number;
+  captions?: Captions; directory?: string;
+};
+export type VideoDraft = VideoState & { id: string };
+export type ExportRequest = VideoDraft & { mode: Mode; scope: Scope; confirmed: Span[][]; quality: "standard" | "high" };
+export type VideoJob = { progress: number; total: number; files: string[]; running: boolean; cancelled?: boolean; failure?: boolean; elapsed: number };
+export interface TrimmerApi extends TextApi {
+  supported: boolean;
+  resume(): Promise<VideoProject | "missing" | null>;
+  pick(relink: boolean): Promise<VideoProject | null>;
+  drop(file: File): Promise<VideoProject>;
+  save(request: VideoDraft): Promise<void>;
+  frame(request: { id: string; at: number; small: boolean }): Promise<string>;
+  preview(request: VideoDraft & Span): Promise<Uint8Array | "recording">;
+  stopPreview(): Promise<void>;
+  directory(): Promise<string | null>;
+  start(request: ExportRequest): Promise<void>;
+  status(): Promise<VideoJob | null>;
+  cancel(): Promise<void>;
+  reveal(index: number): Promise<void>;
+}

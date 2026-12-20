@@ -79,7 +79,7 @@ export default function AudioEditor() {
           </Button>)}
         </ToolPanel> :
         <Workspace key={project.id + track.index} project={project} track={track} busy={busy} setBusy={setBusy}
-          chooseTrack={(edit, directory) => { setProject({ ...project, edit, directory }); setChoose(true); }} />}
+          chooseTrack={(edit, directory, captions) => { setProject({ ...project, edit, directory, captions }); setChoose(true); }} />}
     </ToolDetailLayout>
   </div>;
 }

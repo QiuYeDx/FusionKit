@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import type { Draft } from "@/audio-editor/contract";
@@ -77,7 +77,9 @@ function Bars({ draft, view, paused, role }: { role?: "system" | "input"; draft:
   </>;
 }
 
-export function Waveform({ draft, cursor, change, paused, stop }: {
+export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame }: {
+  film?: (view: Span) => ReactNode;
+  stepFrame?: (value: number, delta: number) => number;
   draft: Draft; cursor: number; change: (edit: Edit) => void; paused: boolean; stop: () => void;
 }) {
   const { t } = useTranslation("recorder");
@@ -143,7 +145,8 @@ export function Waveform({ draft, cursor, change, paused, stop }: {
       onPointerDown={begin} onPointerMove={move} onLostPointerCapture={() => { drag.current = null; }}
       onKeyDown={e => {
         const step = e.shiftKey ? RATE : RATE / 100;
-        const at = e.key === "ArrowLeft" ? cursor - step : e.key === "ArrowRight" ? cursor + step : e.key === "Home" ? 0 : e.key === "End" ? total : null;
+        const at = e.key === "ArrowLeft" ? (stepFrame ? stepFrame(cursor, -1) : cursor - step) :
+          e.key === "ArrowRight" ? (stepFrame ? stepFrame(cursor, 1) : cursor + step) : e.key === "Home" ? 0 : e.key === "End" ? total : null;
         if (at !== null) {
           e.preventDefault();
           stop();
@@ -153,7 +156,7 @@ export function Waveform({ draft, cursor, change, paused, stop }: {
         }
       }}>
       <div className="absolute inset-x-0 top-1/2 border-t" />
-      {edit.stems ? (["system", "input"] as const).map(role => {
+      {film ? film(view) : edit.stems ? (["system", "input"] as const).map(role => {
         const stem = edit.stems![role];
         return <div key={role} className="relative h-1/2" style={{ opacity: stem.muted || !stem.gain ? 0.3 : 1 }}>
           <Bars draft={draft} view={view} paused={paused} role={role} />

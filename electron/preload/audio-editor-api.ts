@@ -2,7 +2,7 @@ import type { EditorApi } from '../../src/audio-editor/contract';
 import { mediaConverterSupported } from '../../src/media-converter/contract';
 
 export function assertLegacyEditorChannelAllowed(channel: string) {
-  if (channel.startsWith('audio-editor:')) throw new Error('Restricted audio editor channel.');
+  if (channel.startsWith('audio-editor:') || channel.startsWith('video-trimmer:')) throw new Error('Restricted audio editor channel.');
 }
 
 export function createAudioEditorApi(ipc: Pick<Electron.IpcRenderer, 'invoke'>, files: { getPathForFile(file: File): string }): EditorApi {
@@ -13,6 +13,7 @@ export function createAudioEditorApi(ipc: Pick<Electron.IpcRenderer, 'invoke'>, 
     drop: file => call('drop', files.getPathForFile(file)), recording: id => call('recording', id),
     save: request => call('save', request), peaks: request => call('peaks', request),
     preview: request => call('preview', request), stopPreview: () => call('stop-preview'),
+    captions: request => call('captions', request), saveText: request => call('save-text', request),
     directory: () => call('directory'),
     exportCopy: request => call('export', request), status: () => call('status'),
     cancel: () => call('cancel'), output: action => call('output', action),

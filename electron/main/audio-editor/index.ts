@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { captionsSchema } from '../../../src/media-editing/timeline';
+import { captionRequest, textRequest, exportText, readCaptions } from '../media-editing/captions';
+import { stamp, fingerprint, saveJson } from '../media-editing/files';
+import { lstat, mkdir, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
@@ -19,31 +22,10 @@ const filePath = z.string().min(1).max(32767).refine(value => path.isAbsolute(va
 const trackIndex = z.number().int().min(0).max(65535);
 const source = z.object({ id: z.string().uuid(), track: trackIndex }).strict();
 const draft = source.extend({ edit: editSchema });
-const saved = z.object({ mix: mixSchema.optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+const saved = z.object({ captions: captionsSchema.optional(), mix: mixSchema.optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   track: trackIndex, edit: editSchema, rate: z.literal(RATE) });
 type Linked = { files: Record<'system' | 'input', string>; stamps: string[]; frames: number; mix: Mix; key: string };
 type Session = { linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
-
-async function stamp(file: string) {
-  const stat = await lstat(file);
-  if (!stat.isFile() || !stat.size) throw new Error('Missing source');
-  return [stat.dev, stat.ino, stat.size, stat.mtimeMs].join('/');
-}
-
-// Sample a bounded amount even for multi-hour recordings. Relinking also requires matching size and mtime.
-async function fingerprint(file: string) {
-  const handle = await open(file, 'r');
-  try {
-    const { size, mtimeMs } = await handle.stat();
-    const hash = createHash('sha256').update(size + '/' + mtimeMs);
-    const buffer = Buffer.alloc(Math.min(size, 65536));
-    for (const position of new Set([0, Math.floor((size - buffer.length) / 2), size - buffer.length])) {
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
-      hash.update(buffer.subarray(0, bytesRead));
-    }
-    return hash.digest('hex');
-  } finally { await handle.close(); }
-}
 
 async function linkedTracks(file: string, mix: Mix, base: string): Promise<Linked> {
   if (!(await lstat(assetDirectory(file))).isDirectory()) throw new Error('Missing track folder');
@@ -112,17 +94,10 @@ export function registerAudioEditor(options: {
     const content = await readFile(file, 'utf8').catch(() => null);
     return content ? saved.parse(JSON.parse(content)) : null;
   }
-  async function saveJson(file: string, content: string) {
-    const temp = file + '.' + randomUUID();
-    try {
-      await writeFile(temp, content, { flag: 'wx' });
-      await rename(temp, file);
-    } finally { await rm(temp, { force: true }).catch(() => undefined); }
-  }
   const draftPath = (key: string) => path.join(root, key + '.json');
   function persist(session: Session, request: Draft) {
     const content = JSON.stringify({ version: 1, rate: RATE, path: session.path, fingerprint: session.fingerprint, mix: session.linked?.mix,
-      track: request.track, edit: request.edit });
+      captions: session.project.captions, track: request.track, edit: request.edit });
     const pending = writes.then(async () => {
       await mkdir(root, { recursive: true });
       // A new source can become the most recent project without destroying an older edit.
@@ -164,7 +139,7 @@ export function registerAudioEditor(options: {
       const resume = previous?.fingerprint === key ? previous : null;
       const track = resume ? tracks.find(t => t.index === resume.track) : !video && tracks.length === 1 ? tracks[0] : null;
       if (resume && (!track || !!resume.edit.stems !== !!linked || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
-      const project: Project = { id: randomUUID(), name: path.basename(file), mix: linked?.mix, tracks, video, track: track?.index ?? null,
+      const project: Project = { captions: resume?.captions, id: randomUUID(), name: path.basename(file), mix: linked?.mix, tracks, video, track: track?.index ?? null,
         edit: resume?.edit ?? (track ? initialEdit(track.frames, linked?.mix) : null) };
       preview?.abort();
       current?.stop.abort();
@@ -210,6 +185,26 @@ export function registerAudioEditor(options: {
     const { session } = resolve(request);
     session.project = { ...session.project, track: request.track, edit: request.edit };
     return persist(session, request);
+  });
+  handle('captions', captionRequest, async request => {
+    const session = current;
+    if (!session || request.id !== session.project.id || request.stream !== undefined) throw new Error('Invalid source');
+    const { id, edit, track } = session.project;
+    if (!edit || track === null) throw new Error('No track');
+    const file = request.clear ? null : await choose(false);
+    if (!file && !request.clear) return null;
+    const text = file ? await readCaptions(file, session.project.tracks.find(t => t.index === track)!.frames) : undefined;
+    if (session !== current) throw new Error('Source changed');
+    session.project.captions = text;
+    await persist(session, { id, track, edit: session.project.edit ?? edit });
+    return text ?? null;
+  });
+  handle('save-text', textRequest, async request => {
+    const project = current?.project;
+    if (!project?.captions || project.track === null) throw new Error('Missing subtitles');
+    const { session, verify } = resolve({ id: request.id, track: project.track, edit: { ...initialEdit(1), parts: request.parts } });
+    await verify();
+    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts);
   });
   handle('peaks', source.extend({ role: z.enum(roles).optional(), block: z.number().int().nonnegative().max(288000) }), async request => {
     const { input, verify } = resolve(request);

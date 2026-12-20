@@ -143,7 +143,7 @@ export async function exportAudio(input: Input, edit: Edit, range: Span, format:
       const result = await runtime.run('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-n',
         '-f', 'wav', '-protocol_whitelist', 'file', '-i', 'file:' + spool, '-map_metadata', '-1',
         ...encoderArgs(format, 192), '-fs', String(bytes * 2 + 1024 * 1024), 'file:' + target],
-        { timeoutMs: Math.max(120000, length(range) / RATE * 1000 + 60000), stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal });
+        { timeoutMs: Math.max(120000, Math.ceil(length(range) / RATE * 1000) + 60000), stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal });
       if (result.status !== 'closed' || result.exitCode !== 0 || result.timedOut || result.outputExceeded || result.aborted) throw new Error('Encoding failed');
     }
     const checked = await prober.probe(target);

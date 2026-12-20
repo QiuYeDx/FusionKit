@@ -10,8 +10,9 @@ import {
   FileVideoCamera,
   Mic,
   Scissors,
+  Film,
 } from "lucide-react";
-import { AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 
 export type ToolKey =
   | "translationKnowledge"
@@ -23,6 +24,7 @@ export type ToolKey =
   | "nameTranslator"
   | "textTranslator"
   | "mediaConverter"
+  | "videoTrimmer"
   | "audioEditor"
   | "audioRecorder";
 
@@ -108,6 +110,10 @@ export const TOOL_META: Record<ToolKey, ToolMeta> = {
     category: "media",
     status: "stable",
     route: MEDIA_CONVERTER_ROUTE,
+  },
+  videoTrimmer: {
+    id: "videoTrimmer", toneVar: "--tool-media", icon: Film, category: "media",
+    status: "stable", route: VIDEO_TRIMMER_ROUTE,
   },
   audioEditor: {
     id: "audioEditor",

@@ -18,6 +18,7 @@ interface Window {
   /** Exposed on every platform; `supported` is false outside Windows. */
   mediaConverter?: import('./media-converter/contract').MediaConverterApi;
   /** Audio editing uses the bundled media runtime. */
+  videoTrimmer?: import('./media-editing/contract').TrimmerApi;
   audioEditor?: import('./audio-editor/contract').EditorApi;
   audioRecorder?: import('./audio-recorder/contract').RecorderApi;
   webLookup: import('./web-lookup/contract').WebLookupApi;

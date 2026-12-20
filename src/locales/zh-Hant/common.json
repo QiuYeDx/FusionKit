@@ -20,6 +20,7 @@
     },
     "media": {
       "converter": "影音轉換",
+      "trimmer": "影片裁剪",
       "editor": "音訊剪輯",
       "recorder": "錄音"
     },

@@ -19,6 +19,7 @@ import { createLongTextApi } from './long-text-api'
 import { assertLegacyMediaConverterChannelAllowed } from './media-converter-channel-policy'
 import { createMediaConverterApi } from './media-converter-api'
 import { assertLegacyAudioRecorderChannelAllowed } from './audio-recorder-channel-policy'
+import { createTrimmerApi } from './video-trimmer-api'
 import { assertLegacyEditorChannelAllowed, createAudioEditorApi } from './audio-editor-api'
 import { createAudioRecorderApi } from './audio-recorder-api'
 import { assertLegacyWebLookupChannelAllowed, createWebLookupApi } from './web-lookup-api'
@@ -86,6 +87,7 @@ contextBridge.exposeInMainWorld('speechResources', createSpeechResourcesApi(ipcR
 contextBridge.exposeInMainWorld('nameTranslation', createNameTranslationApi(ipcRenderer))
 contextBridge.exposeInMainWorld('longText', createLongTextApi(ipcRenderer))
 contextBridge.exposeInMainWorld('mediaConverter', createMediaConverterApi(ipcRenderer, webUtils))
+contextBridge.exposeInMainWorld('videoTrimmer', createTrimmerApi(ipcRenderer, webUtils))
 contextBridge.exposeInMainWorld('audioEditor', createAudioEditorApi(ipcRenderer, webUtils))
 contextBridge.exposeInMainWorld('audioRecorder', createAudioRecorderApi(ipcRenderer))
 contextBridge.exposeInMainWorld('webLookup', createWebLookupApi(ipcRenderer))

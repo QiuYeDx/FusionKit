@@ -20,6 +20,7 @@
     },
     "media": {
       "converter": "音声・動画変換",
+      "trimmer": "動画の切り出し",
       "editor": "音声編集",
       "recorder": "録音"
     },

@@ -38,6 +38,8 @@ const EXPERIMENTAL_TOOLS: ToolTileItem[] = [
 const MEDIA_TOOLS: ToolTileItem[] = [
   { id: "mediaConverter", titleKey: "tools:fields.media_converter", descKey: "tools:field_desc.media_converter",
     chips: ["tools:chips.media_converter_tasks", "tools:chips.media_converter_local"], translateChips: true },
+  { id: "videoTrimmer", titleKey: "tools:fields.video_trimmer", descKey: "tools:field_desc.video_trimmer",
+    chips: ["tools:chips.video_trimmer", "tools:chips.media_converter_local"], translateChips: true },
   { id: "audioEditor", titleKey: "tools:fields.audio_editor", descKey: "tools:field_desc.audio_editor",
     chips: ["tools:chips.audio_editor", "tools:chips.media_converter_local"], translateChips: true },
   { id: "audioRecorder", titleKey: "tools:fields.audio_recorder", descKey: "tools:field_desc.audio_recorder",
@@ -46,6 +48,7 @@ const MEDIA_TOOLS: ToolTileItem[] = [
 
 /** Each media tool shows only where its own engine runs. */
 const mediaToolSupported = (item: ToolTileItem): boolean =>
+  item.id === "videoTrimmer" ? typeof window !== "undefined" && window.videoTrimmer?.supported === true :
   item.id === "audioEditor" ? typeof window !== "undefined" && window.audioEditor?.supported === true :
   item.id === "audioRecorder" ? isAudioRecorderSupported() : isMediaConverterSupported();
 
