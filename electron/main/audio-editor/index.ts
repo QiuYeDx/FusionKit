@@ -4,7 +4,10 @@ import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
 import type { Draft, Job, Project } from '../../../src/audio-editor/contract';
-import { BLOCK, duration, editSchema, initialEdit, length, PREVIEW, RATE, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
+import { assetPath, assetDirectory } from '../audio-recorder/dual';
+import { mixSchema, roles, type Mix } from '../../../src/audio-recorder/contract';
+import { parseWavHeader } from '../audio-recorder/wav';
+import { BLOCK, silent, duration, editSchema, initialEdit, length, PREVIEW, RATE, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import { MediaProber } from '../media-converter/engine/probe';
 import { MediaRuntime } from '../media-converter/engine/runtime';
@@ -16,9 +19,10 @@ const filePath = z.string().min(1).max(32767).refine(value => path.isAbsolute(va
 const trackIndex = z.number().int().min(0).max(65535);
 const source = z.object({ id: z.string().uuid(), track: trackIndex }).strict();
 const draft = source.extend({ edit: editSchema });
-const saved = z.object({ version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+const saved = z.object({ mix: mixSchema.optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   track: trackIndex, edit: editSchema, rate: z.literal(RATE) });
-type Session = { project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
+type Linked = { files: Record<'system' | 'input', string>; stamps: string[]; frames: number; mix: Mix; key: string };
+type Session = { linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
 
 async function stamp(file: string) {
   const stat = await lstat(file);
@@ -41,10 +45,34 @@ async function fingerprint(file: string) {
   } finally { await handle.close(); }
 }
 
+async function linkedTracks(file: string, mix: Mix, base: string): Promise<Linked> {
+  if (!(await lstat(assetDirectory(file))).isDirectory()) throw new Error('Missing track folder');
+  const files = { system: assetPath(file, 'system'), input: assetPath(file, 'input') };
+  const stamps = [];
+  const hash = createHash('sha256').update(base);
+  let frames = 0;
+  for (const role of roles) {
+    const name = files[role];
+    stamps.push(await stamp(name));
+    hash.update(await fingerprint(name));
+    const handle = await open(name, 'r');
+    try {
+      const header = Buffer.alloc(44);
+      await handle.read(header, 0, header.length, 0);
+      const parsed = parseWavHeader(header);
+      if (!parsed || parsed.channels !== 2 || parsed.sampleRate !== RATE || parsed.dataBytesInHeader + 44 !== (await handle.stat()).size ||
+        (frames && frames !== parsed.dataBytesInHeader / 4)) throw new Error('Incomplete or mismatched tracks');
+      frames = parsed.dataBytesInHeader / 4;
+    } finally { await handle.close(); }
+  }
+  return { files, stamps, frames, mix, key: hash.digest('hex') };
+}
+
 export function registerAudioEditor(options: {
   getWindow: () => BrowserWindow | null;
   environment: LocalSubtitleResourceEnvironment;
   userDataPath: string;
+  recordingMix: (id: string) => Mix | undefined;
   recording: (id: string) => string | null;
   capturing: () => boolean;
   convert: (file: string) => Promise<{ itemId: string } | null>;
@@ -93,7 +121,7 @@ export function registerAudioEditor(options: {
   }
   const draftPath = (key: string) => path.join(root, key + '.json');
   function persist(session: Session, request: Draft) {
-    const content = JSON.stringify({ version: 1, rate: RATE, path: session.path, fingerprint: session.fingerprint,
+    const content = JSON.stringify({ version: 1, rate: RATE, path: session.path, fingerprint: session.fingerprint, mix: session.linked?.mix,
       track: request.track, edit: request.edit });
     const pending = writes.then(async () => {
       await mkdir(root, { recursive: true });
@@ -104,13 +132,17 @@ export function registerAudioEditor(options: {
     writes = pending.catch(() => undefined);
     return pending;
   }
-  async function load(file: string, restore = false) {
+  async function load(file: string, restore = false, mix?: Mix) {
     if (opening || exporting) throw new Error('Busy');
     opening = true;
     try {
       const before = await stamp(file);
-      const key = await fingerprint(file);
-      const previous = await readDraft(restore ? last : draftPath(key)).catch(() => null);
+      const base = await fingerprint(file);
+      const recent = restore ? await readDraft() : null;
+      const config = mix ?? recent?.mix;
+      const linked = config?.keepTracks ? await linkedTracks(file, config, base).catch(() => undefined) : undefined;
+      const key = linked?.key ?? base;
+      const previous = recent ?? await readDraft(draftPath(key)).catch(() => null);
       if (restore && key !== previous?.fingerprint) throw new Error('Source changed');
       const result = await prober.probe(file);
       if (!result.ok || before !== await stamp(file) || closed) throw new Error('Cannot open');
@@ -121,15 +153,22 @@ export function registerAudioEditor(options: {
         frames: Math.round((a.durationUs ?? info.durationUs ?? 0) * RATE / 1e6),
       })).filter(a => a.frames > 0);
       if (!tracks.length) throw new Error('No audio');
+      if (linked) {
+        tracks[0].frames = linked.frames;
+        tracks[0].sampleRate = RATE;
+        tracks[0].channels = 2;
+        tracks[0].label = 'WAV · PCM';
+        tracks[0].codec = 'pcm_s16le';
+      }
       const video = !!info.video.length;
       const resume = previous?.fingerprint === key ? previous : null;
       const track = resume ? tracks.find(t => t.index === resume.track) : !video && tracks.length === 1 ? tracks[0] : null;
-      if (resume && (!track || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
-      const project: Project = { id: randomUUID(), name: path.basename(file), tracks, video, track: track?.index ?? null,
-        edit: resume?.edit ?? (track ? initialEdit(track.frames) : null) };
+      if (resume && (!track || !!resume.edit.stems !== !!linked || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
+      const project: Project = { id: randomUUID(), name: path.basename(file), mix: linked?.mix, tracks, video, track: track?.index ?? null,
+        edit: resume?.edit ?? (track ? initialEdit(track.frames, linked?.mix) : null) };
       preview?.abort();
       current?.stop.abort();
-      current = { path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
+      current = { linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
       output = undefined;
       job = null;
       return project;
@@ -138,11 +177,17 @@ export function registerAudioEditor(options: {
   function resolve(request: { id: string; track: number; edit?: Draft['edit'] }) {
     const session = current;
     const track = session?.project.tracks.find(t => t.index === request.track);
-    if (!session || session.project.id !== request.id || !track || (request.edit && !validEdit(request.edit, track.frames))) throw new Error('Invalid reference');
+    if (!session || session.project.id !== request.id || !track || (request.edit && (!!request.edit.stems !== !!session.linked || !validEdit(request.edit, track.frames)))) throw new Error('Invalid reference');
     const verify = async () => {
+      if (session.linked) {
+        if (!(await lstat(assetDirectory(session.path))).isDirectory()) throw new Error('Source changed');
+        for (const [i, role] of roles.entries()) {
+          if (session.linked.stamps[i] !== await stamp(session.linked.files[role])) throw new Error('Track changed');
+        }
+      }
       if (session !== current || session.stamp !== await stamp(session.path)) throw new Error('Source changed');
     };
-    return { session, verify, input: { runtime, track, path: session.path, demuxer: session.demuxer, signal: session.stop.signal } };
+    return { session, verify, input: { runtime, track, stems: session.linked?.files, path: session.path, demuxer: session.demuxer, signal: session.stop.signal } };
   }
   async function resume(): Promise<Project | 'missing' | null> {
     try {
@@ -160,17 +205,17 @@ export function registerAudioEditor(options: {
     return file ? load(file, relink) : null;
   });
   handle('drop', filePath, file => load(file));
-  handle('recording', z.string().min(1).max(128), id => load(filePath.parse(options.recording(id))));
+  handle('recording', z.string().min(1).max(128), id => load(filePath.parse(options.recording(id)), false, options.recordingMix(id)));
   handle('save', draft, request => {
     const { session } = resolve(request);
     session.project = { ...session.project, track: request.track, edit: request.edit };
     return persist(session, request);
   });
-  handle('peaks', source.extend({ block: z.number().int().nonnegative().max(288000) }), async request => {
+  handle('peaks', source.extend({ role: z.enum(roles).optional(), block: z.number().int().nonnegative().max(288000) }), async request => {
     const { input, verify } = resolve(request);
     if (request.block * BLOCK >= input.track.frames) throw new Error('Invalid block');
     await verify();
-    return peaks(input, request.block);
+    return peaks(input, request.block, request.role);
   });
   handle('preview', draft.extend(spanSchema.shape), async request => {
     if (options.capturing()) return 'recording';
@@ -193,7 +238,7 @@ export function registerAudioEditor(options: {
     if (exporting || opening) throw new Error('Busy');
     const { input, verify } = resolve(request);
     const range = request.selection ? request.edit.selection : { start: 0, end: duration(request.edit.parts) };
-    if (length(range) <= 0 || request.edit.muted || !request.edit.gain || (request.format !== 'wav' && process.platform !== 'win32')) throw new Error('Invalid export');
+    if (length(range) <= 0 || silent(request.edit) || (request.format !== 'wav' && process.platform !== 'win32')) throw new Error('Invalid export');
     const stop = new AbortController();
     const folder = current?.project.directory ?? path.dirname(input.path);
     output = undefined;

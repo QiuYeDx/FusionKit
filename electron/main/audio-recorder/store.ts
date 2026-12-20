@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { RECORDING_FORMATS, autoStopSchema, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
+import { mixSchema, gapSchema, roles, RECORDING_FORMATS, autoStopSchema, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
 
 /**
  * One folder per recording under `<userData>/audio-recorder/sessions/<id>/`: `audio.wav` (the spool)
@@ -13,6 +13,11 @@ export const JOURNAL_STATES = ['recording', 'finalizing', 'failed', 'interrupted
 
 export const journalSchema = z.object({
   version: z.literal(1),
+  mix: mixSchema.optional(),
+  gaps: z.array(gapSchema).optional(),
+  tracks: z.array(z.enum(roles)).optional(),
+  pauses: z.array(z.number().int().nonnegative()).optional(),
+  trackFrames: z.object({ system: z.number(), input: z.number() }).optional(),
   inputLabel: z.string().max(256).optional(),
   id: z.string().regex(/^[A-Za-z0-9-]{1,80}$/),
   state: z.enum(JOURNAL_STATES),

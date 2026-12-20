@@ -109,6 +109,181 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
+
+describe('paired capture uses one timeline and recoverable stereo stems', () => {
+  const pairRequest = (extra: Partial<StartRequest> = {}) => request({
+    inputId: 'usb', mix: { system: 50, input: 25, keepTracks: true }, ...extra,
+  });
+  function emit(sequence: number, system = 0.5, input = 0.25, missing = 0) {
+    clock += 100;
+    source.blockListener?.({ sequence, samples: new Float32Array(9600).fill(system), input: new Float32Array(9600).fill(input),
+      sampleRate: 48000, channels: 2, missing });
+  }
+  const done = (s: RecorderSnapshot) => s.recordings[0]?.status === 'done';
+  it('rejects invalid pairs before opening devices and releases spools on a denied start', async () => {
+    const service = createService();
+    await expect(service.start(pairRequest({ inputId: undefined }))).rejects.toMatchObject({ code: 'invalid_request' });
+    await expect(service.start(pairRequest({ mix: { input: 0, system: 0, keepTracks: true } }))).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(source.starts).toBe(0);
+    source.failStarts = 1;
+    await expect(service.start(pairRequest())).rejects.toMatchObject({ code: 'input_failed' });
+    expect(await store.list()).toEqual([]);
+    expect(service.snapshot().phase).toBe('idle');
+    await service.shutdown();
+  });
+  it('keeps dry levels, stereo alignment, pause boundaries, skip detection and independent gain', async () => {
+    const service = createService();
+    const start = vi.spyOn(source, 'start');
+    await service.start(pairRequest({ channels: 1 }));
+    expect(start).toHaveBeenCalledWith({ dual: true, inputId: 'usb', excludeOwnAudio: true });
+    emit(0); emit(1); emit(2);
+    expect(levels.at(-1)?.dual).toMatchObject({ system: 0.5, input: 0.25, clipped: false });
+    service.pause();
+    emit(3); emit(4);
+    service.resume();
+    emit(5);
+    clock += 100;
+    emit(7, 0.5, 0, 2);
+    emit(8);
+    await service.stop();
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.durationMs).toBe(700);
+    expect(item.tracks).toEqual(['system', 'input']);
+    expect(item.gaps).toEqual([{ role: 'system', start: 19200, frames: 4800 }, { role: 'input', start: 19200, frames: 9600 }]);
+    const mix = await readFile(service.publishedPath(item.id)!);
+    const mic = await readFile(service.publishedPath(item.id, 'input')!);
+    const sys = await readFile(service.publishedPath(item.id, 'system')!);
+    expect([mix.length, mic.length, sys.length]).toEqual(Array(3).fill(44 + 33600 * 4));
+    expect(mix.readInt16LE(44)).toBe(10240);
+    expect(mic.readInt16LE(44)).toBe(8192);
+    expect(sys.readInt16LE(44)).toBe(16384);
+    expect(mic.readInt16LE(44 + 24000 * 4)).toBe(0);
+    expect(mix.readInt16LE(44 + 24000 * 4)).toBe(8192);
+    expect(await service.clearFinished()).toBe(1);
+    expect((await readFile(path.join(output, item.fileName + '.tracks', 'input.wav'))).equals(mic)).toBe(true);
+    await service.shutdown();
+  });
+  it('starts on either source without phase cancellation and applies the same pre-roll and quiet tail to all outputs', async () => {
+    const service = createService();
+    await service.start(pairRequest({ startOnSound: true, silenceStopSec: 10, mix: { system: 50, input: 50, keepTracks: true } }));
+    for (let i = 0; i < 12; i++) emit(i, 0, 0);
+    expect(service.snapshot().waitingForSound).toBe(true);
+    emit(12, -0.5, 0.5);
+    expect(service.snapshot().waitingForSound).toBe(false);
+    for (let i = 13; i < 124; i++) emit(i, 0, 0, 2);
+    expect(service.snapshot().phase).toBe('recording');
+    emit(124, 0, 0.5);
+    for (let i = 125; i <= 225; i++) emit(i, 0, 0);
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.autoStop).toBe('silence');
+    expect(item.durationMs).toBe(12600);
+    for (const role of ['input', 'system'] as const) expect((await stat(service.publishedPath(item.id, role)!)).size).toBe(44 + 12600 * 192);
+    await service.shutdown();
+  });
+  it.each(['input', 'system'] as const)('salvages a healthy %s original even when the other track and mix are corrupt', async role => {
+    const service = createService();
+    await service.start(pairRequest());
+    for (let i = 0; i < 8; i++) emit(i);
+    const id = service.snapshot().activeId!;
+    await service.shutdown();
+    const survivor = await readFile(path.join(store.directory(id), role + '.wav'));
+    await writeFile(path.join(store.directory(id), role === 'input' ? 'system.wav' : 'input.wav'), 'bad header');
+    await rm(store.audioPath(id));
+    const next = createService();
+    await next.initialize();
+    expect(next.snapshot().recordings[0].status).toBe('interrupted');
+    next.recover(id);
+    const item = (await settle(next, done)).recordings[0];
+    expect(item.tracks).toEqual([role]);
+    expect(item.gaps?.[0].frames).toBe(38400);
+    expect((await readFile(next.publishedPath(id, role)!)).equals(survivor)).toBe(true);
+    expect((await readFile(next.publishedPath(id)!)).equals(survivor)).toBe(true);
+    await next.shutdown();
+  });
+  it('keeps all temporary sources through a failed mix-only encode', async () => {
+    const service = createService();
+    await service.start(pairRequest({ format: 'mp3', mix: { system: 100, input: 100, keepTracks: false } }));
+    const id = service.snapshot().activeId!;
+    for (let i = 0; i < 8; i++) emit(i, 0.8, 0.9);
+    expect(levels.at(-1)?.dual?.clipped).toBe(true);
+    await service.stop();
+    await settle(service, snapshot => snapshot.recordings[0]?.status === 'failed');
+    for (const file of ['audio.wav', 'system.wav', 'input.wav']) expect((await stat(path.join(store.directory(id), file))).size).toBeGreaterThan(44);
+    await service.shutdown();
+  });
+  it('recovers the surviving stem even when both journal copies and the mix are missing', async () => {
+    const service = createService();
+    await service.start(pairRequest());
+    for (let i = 0; i < 10; i++) emit(i);
+    const id = service.snapshot().activeId!;
+    await service.shutdown();
+    await rm(store.journalPath(id));
+    await rm(store.audioPath(id));
+    await rm(path.join(store.directory(id), 'system.wav'));
+    const next = createService();
+    await next.initialize();
+    next.recover(id);
+    const item = (await settle(next, done)).recordings[0];
+    expect(item.tracks).toEqual(['input']);
+    expect(item.durationMs).toBe(1000);
+    await next.shutdown();
+  });
+  it('reports a real ENOSPC write failure in one stem and preserves the other and the mix', async () => {
+    const service = createService();
+    await service.start(pairRequest());
+    const id = service.snapshot().activeId!;
+    const probe = await open(store.audioPath(id), 'r');
+    const proto = Object.getPrototypeOf(probe);
+    await probe.close();
+    const write = vi.spyOn(proto, 'write').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+    try {
+      for (let i = 0; i < 10; i++) emit(i);
+      await service.stop();
+      expect(write).toHaveBeenCalled();
+    } finally { write.mockRestore(); }
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.warning).toBe('disk_space_low');
+    expect(item.tracks).toEqual(['input']);
+    expect(item.gaps).toContainEqual({ role: 'system', start: 0, frames: 48000 });
+    expect((await readFile(service.publishedPath(id, 'input')!)).length).toBe(192044);
+    await service.shutdown();
+  });
+  it('retains the three spools when a successful encoder reports an invalid compressed output', async () => {
+    const service = createService();
+    ffmpeg = { run: async (tool, args) => {
+      if (tool === 'ffmpeg') await writeFile(args.at(-1)!, 'truncated');
+      return { status: 'closed', exitCode: 0, stdout: Buffer.from('{"streams":[{"channels":2}],"format":{"duration":"0.01"}}') } as never;
+    } };
+    await service.start(pairRequest({ format: 'mp3', mix: { system: 50, input: 50, keepTracks: false } }));
+    const id = service.snapshot().activeId!;
+    for (let i = 0; i < 10; i++) emit(i);
+    await service.stop();
+    const item = (await settle(service, s => s.recordings[0]?.status === 'failed')).recordings[0];
+    expect(item.failure).toBe('encode_failed');
+    expect(await readdir(output)).toEqual([]);
+    expect((await readdir(store.directory(id))).filter(file => file.endsWith('.wav'))).toHaveLength(3);
+    await service.shutdown();
+  });
+  it('stops for insufficient space and allows recovery of all three files', async () => {
+    const service = createService(undefined, 15);
+    free = 1;
+    await expect(service.start(pairRequest())).rejects.toMatchObject({ code: 'disk_space_low' });
+    expect(source.starts).toBe(0);
+    free = 1000000000;
+    await service.start(pairRequest());
+    for (let i = 0; i < 8; i++) emit(i);
+    free = 0;
+    const failed = (await settle(service, s => s.recordings[0]?.status === 'failed')).recordings[0];
+    expect(failed.failure).toBe('disk_space_low');
+    free = 1000000000;
+    service.recover(failed.id);
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.warning).toBe('disk_space_low');
+    expect(item.tracks).toHaveLength(2);
+    await service.shutdown();
+  });
+});
+
 describe('audio input capture', () => {
   const input = { id: 'usb-42', label: 'USB Audio' };
   const opened = { sampleRate: 48000, channels: 2, input };

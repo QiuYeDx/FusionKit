@@ -6,7 +6,11 @@ export const BLOCK = 30 * RATE;
 export const PREVIEW = 5 * RATE;
 const frame = z.number().int().min(0).max(100 * 24 * 3600 * RATE);
 export const spanSchema = z.object({ start: frame, end: frame }).strict();
+const stemSchema = z.object({
+  gain: z.number().int().min(0).max(200), muted: z.boolean(), silence: z.array(spanSchema).max(MAX_PARTS),
+}).strict();
 export const editSchema = z.object({
+  stems: z.object({ system: stemSchema, input: stemSchema }).strict().optional(),
   parts: z.array(spanSchema).min(1).max(MAX_PARTS),
   selection: spanSchema, cursor: frame,
   gain: z.number().int().min(0).max(200), muted: z.boolean(),
@@ -19,7 +23,11 @@ export type Cut = "delete" | "keep" | "split";
 export const point = (start: number): Span => ({ start, end: start });
 export const length = ({ start, end }: Span) => end - start;
 export const duration = (parts: Span[]) => parts.reduce((sum, part) => sum + length(part), 0);
-export const initialEdit = (end: number): Edit => ({
+export const initialEdit = (end: number, mix?: { system: number; input: number }): Edit => ({
+  ...(mix && { stems: {
+    system: { gain: mix.system, muted: false, silence: [] },
+    input: { gain: mix.input, muted: false, silence: [] },
+  } }),
   parts: [{ start: 0, end }], selection: point(0), cursor: 0,
   gain: 100, muted: false, fadeIn: false, fadeOut: false,
 });
@@ -27,6 +35,8 @@ export const initialEdit = (end: number): Edit => ({
 // Parts are ordered, half-open source intervals. No repeated source, gaps in the output or empty clips.
 export function validEdit(edit: Edit, frames: number) {
   const total = duration(edit.parts);
+  if (edit.stems && Object.values(edit.stems).some(stem => stem.silence.some((s, i, list) =>
+    s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames))) return false;
   return edit.parts.every((p, i, all) => p.start >= (all[i - 1]?.end ?? 0) && p.end > p.start && p.end <= frames)
     && edit.cursor <= total && length(edit.selection) >= 0 && edit.selection.end <= total;
 }
@@ -45,6 +55,25 @@ export function slice(parts: Span[], start: number, end: number): Span[] {
     const a = Math.max(start, p.start), b = Math.min(end, p.end);
     return a < b ? [{ start: p.source.start + a - p.start, end: p.source.start + b - p.start }] : [];
   });
+}
+
+export function silent(edit: Edit) {
+  return edit.muted || !edit.gain || !!(edit.stems && Object.values(edit.stems).every(stem => stem.muted || !stem.gain));
+}
+
+// Store mutes in source coordinates so subsequent linked cuts cannot shift them to other words.
+export function muteRange(edit: Edit, role: "system" | "input") {
+  if (!edit.stems || !length(edit.selection)) return null;
+  const stem = edit.stems[role];
+  const combined = [...stem.silence, ...slice(edit.parts, edit.selection.start, edit.selection.end)].sort((a, b) => a.start - b.start);
+  const silence: Span[] = [];
+  for (const part of combined) {
+    const last = silence.at(-1);
+    if (last && last.end >= part.start) last.end = Math.max(last.end, part.end);
+    else silence.push({ ...part });
+  }
+  if (silence.length > MAX_PARTS) return null;
+  return { ...edit, stems: { ...edit.stems, [role]: { ...stem, silence } } };
 }
 
 export function cut(edit: Edit, action: Cut): Edit | null {

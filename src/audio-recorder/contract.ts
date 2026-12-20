@@ -116,7 +116,21 @@ export const inputDeviceSchema = z.object({ id: inputIdSchema, label: z.string()
 export type InputDevice = z.infer<typeof inputDeviceSchema>;
 export const INPUT_TEST_MS = 10_000;
 
+export const roles = ['system', 'input'] as const;
+export type Role = typeof roles[number];
+export const mixSchema = z.object({
+  system: z.number().int().min(0).max(200), input: z.number().int().min(0).max(200),
+  keepTracks: z.boolean(),
+}).strict();
+export type Mix = z.infer<typeof mixSchema>;
+export const gapSchema = z.object({
+  role: z.enum(roles), start: z.number().int().nonnegative(), frames: z.number().int().positive(),
+}).strict();
+export type Gap = z.infer<typeof gapSchema>;
 export const recordingItemSchema = z.object({
+  mix: mixSchema.optional(),
+  tracks: z.array(z.enum(roles)).optional(),
+  gaps: z.array(gapSchema).optional(),
   inputLabel: z.string().max(256).optional(),
   id: z.string().min(1).max(80),
   status: recordingStatusSchema,
@@ -186,6 +200,7 @@ export const shortcutsStateSchema = z.object({
 export type ShortcutsState = z.infer<typeof shortcutsStateSchema>;
 
 export const recorderSnapshotSchema = z.object({
+  mix: mixSchema.optional(),
   testingInput: z.boolean().optional(),
   inputLabel: z.string().max(256).optional(),
   /** Strictly increasing; a snapshot older than the one already applied is dropped. */
@@ -210,6 +225,8 @@ export type RecorderSnapshot = z.infer<typeof recorderSnapshotSchema>;
 
 /** The meter: sent often, never part of the snapshot. Peaks are 0..1. */
 export const levelEventSchema = z.object({
+  dual: z.object({ system: z.number().min(0).max(1), input: z.number().min(0).max(1),
+    missing: z.number().int().min(0).max(3), clipped: z.boolean() }).optional(),
   recordedMs: z.number().int().nonnegative(),
   peak: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]),
   /** How long nothing audible has been heard, in ms. */
@@ -218,6 +235,7 @@ export const levelEventSchema = z.object({
 export type LevelEvent = z.infer<typeof levelEventSchema>;
 
 export const startRequestSchema = z.object({
+  mix: mixSchema.optional(),
   /** Absent for system loopback. */
   inputId: inputIdSchema.optional(),
   format: z.enum(RECORDING_FORMATS),
@@ -235,7 +253,7 @@ export const startRequestSchema = z.object({
   /** The localized start of the file name (`Recording`, `录音`); the main process adds the time and removes unsafe characters. */
   namePrefix: z.string().min(1).max(40),
 }).strict();
-export type StartRequest = { inputId?: string; format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string;
+export type StartRequest = { mix?: Mix; inputId?: string; format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string;
   channels?: 1 | 2; startOnSound?: boolean; silenceStopSec?: SilenceStopSeconds | null; maxDurationMin?: MaxDurationMinutes | null };
 
 /**
@@ -247,7 +265,7 @@ export const shortcutNoticesSchema = z.object({
   started: notice, paused: notice, resumed: notice, stopped: notice, discardArm: notice, discarded: notice, failed: notice,
 }).strict();
 export type ShortcutNotices = z.infer<typeof shortcutNoticesSchema>;
-export const preferencesRequestSchema = z.object({ start: startRequestSchema.omit({ inputId: true }), notices: shortcutNoticesSchema }).strict();
+export const preferencesRequestSchema = z.object({ start: startRequestSchema.omit({ inputId: true, mix: true }), notices: shortcutNoticesSchema }).strict();
 export type PreferencesRequest = { start: StartRequest; notices: ShortcutNotices };
 
 const idRequestSchema = z.object({ id: z.string().min(1).max(80) }).strict();
@@ -268,12 +286,12 @@ export const recorderRequestSchemas = {
   resetOutputDirectory: emptyRequestSchema,
   recover: idRequestSchema,
   remove: idRequestSchema,
-  reveal: idRequestSchema,
+  reveal: idRequestSchema.extend({ role: z.enum(roles).optional() }),
   open: idRequestSchema,
   transcriptionSource: idRequestSchema,
   openPrivacySettings: emptyRequestSchema,
   openInConverter: idRequestSchema,
-  trashRecording: idRequestSchema,
+  trashRecording: idRequestSchema.extend({ tracks: z.array(z.enum(roles)).max(2).optional() }),
   clearFinished: emptyRequestSchema,
   setShortcutsEnabled: z.object({ enabled: z.boolean() }).strict(),
   setShortcut: z.object({ action: z.enum(SHORTCUT_ACTIONS), accelerator: acceleratorSchema.nullable() }).strict(),
@@ -334,14 +352,14 @@ export interface RecorderApi {
   resetOutputDirectory(): Promise<RecorderResult<RecorderValues['resetOutputDirectory']>>;
   recover(request: { id: string }): Promise<RecorderResult<RecorderValues['recover']>>;
   remove(request: { id: string }): Promise<RecorderResult<RecorderValues['remove']>>;
-  reveal(request: { id: string }): Promise<RecorderResult<RecorderValues['reveal']>>;
+  reveal(request: { id: string; role?: Role }): Promise<RecorderResult<RecorderValues['reveal']>>;
   /** Plays the file in the system's default player. */
   open(request: { id: string }): Promise<RecorderResult<RecorderValues['open']>>;
   transcriptionSource(request: { id: string }): Promise<RecorderResult<RecorderValues['transcriptionSource']>>;
   /** macOS: the pane where the system sound is allowed. */
   openPrivacySettings(): Promise<RecorderResult<RecorderValues['openPrivacySettings']>>;
   openInConverter(request: { id: string }): Promise<RecorderResult<RecorderValues['openInConverter']>>;
-  trashRecording(request: { id: string }): Promise<RecorderResult<RecorderValues['trashRecording']>>;
+  trashRecording(request: { id: string; tracks?: Role[] }): Promise<RecorderResult<RecorderValues['trashRecording']>>;
   clearFinished(): Promise<RecorderResult<RecorderValues['clearFinished']>>;
   setShortcutsEnabled(request: { enabled: boolean }): Promise<RecorderResult<RecorderValues['setShortcutsEnabled']>>;
   setShortcut(request: { action: ShortcutAction; accelerator: string | null }): Promise<RecorderResult<RecorderValues['setShortcut']>>;

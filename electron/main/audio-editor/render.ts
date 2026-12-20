@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { open, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { roles, type Role } from '../../../src/audio-recorder/contract';
 import type { Format, Track } from '../../../src/audio-editor/contract';
 import { BLOCK, duration, length, RATE, slice, type Edit, type Span } from '../../../src/audio-editor/timeline';
 import { encoderArgs, publishWithoutOverwrite } from '../audio-recorder/finalize';
@@ -9,6 +10,7 @@ import type { MediaToolRunner } from '../media-converter/engine/runtime';
 import type { MediaProber } from '../media-converter/engine/probe';
 
 export interface Input {
+  stems?: Record<Role, string>;
   path: string;
   demuxer: string;
   track: Track;
@@ -35,9 +37,44 @@ async function decode(input: Input, range: Span) {
   return pcm.subarray(0, bytes);
 }
 
-export async function peaks(input: Input, block: number) {
+async function readStem(file: string, range: Span, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const handle = await open(file, 'r');
+  try {
+    const data = Buffer.alloc(length(range) * 4);
+    for (let offset = 0; offset < data.length;) {
+      const { bytesRead } = await handle.read(data, offset, data.length - offset, 44 + range.start * 4 + offset);
+      if (!bytesRead) throw new Error('Short track read');
+      offset += bytesRead;
+    }
+    return data;
+  } finally { await handle.close(); }
+}
+
+async function remix(input: Input, edit: Edit, range: Span) {
+  const buffers = await Promise.all(roles.map(async role => {
+    const stem = edit.stems![role];
+    if (stem.muted || stem.gain === 0) return null;
+    const data = await readStem(input.stems![role], range, input.signal);
+    for (const mute of stem.silence) {
+      if (mute.start >= range.end || mute.end <= range.start) continue;
+      data.fill(0, Math.max(0, mute.start - range.start) * 4, Math.min(length(range), mute.end - range.start) * 4);
+    }
+    return data;
+  }));
+  const out = Buffer.alloc(length(range) * 4);
+  const { system, input: mic } = edit.stems!;
+  for (let i = 0; i < out.length; i += 2) {
+    const sample = ((buffers[0]?.readInt16LE(i) ?? 0) * system.gain + (buffers[1]?.readInt16LE(i) ?? 0) * mic.gain) / 100;
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample))), i);
+  }
+  return out;
+}
+
+export async function peaks(input: Input, block: number, role?: Role) {
   const start = block * BLOCK;
-  const data = await decode(input, { start, end: Math.min(input.track.frames, start + BLOCK) });
+  const range = { start, end: Math.min(input.track.frames, start + BLOCK) };
+  const data = input.stems && role ? await readStem(input.stems[role], range, input.signal) : await decode(input, range);
   const stride = RATE / 100 * input.track.channels * 2;
   const values = [];
   for (let i = 0; i < data.length; i += stride) {
@@ -65,7 +102,7 @@ export async function render(input: Input, edit: Edit, window: Span): Promise<Bu
   }
   for (const range of ranges) {
     input.signal.throwIfAborted();
-    const pcm = await decode(input, range);
+    const pcm = input.stems && edit.stems ? await remix(input, edit, range) : await decode(input, range);
     pcm.copy(output, offset);
     offset += length(range) * channels * 2;
   }

@@ -1,10 +1,11 @@
+import path from 'node:path';
 import { lstat } from 'node:fs/promises';
 import type { BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent, Shell } from 'electron';
 import type { z } from 'zod';
 import { RECORDER_CHANNELS } from '../../../src/audio-recorder/channels';
 import {
   recorderErrorCodeSchema, recorderRequestSchemas,
-  type LevelEvent, type PreferencesRequest, type RecorderErrorCode, type RecorderMethod, type RecorderResult, type RecorderSnapshot, type RecorderValues,
+  type Role, type LevelEvent, type PreferencesRequest, type RecorderErrorCode, type RecorderMethod, type RecorderResult, type RecorderSnapshot, type RecorderValues,
 } from '../../../src/audio-recorder/contract';
 import { FinalizeError } from './finalize';
 import { RecorderError, type RecorderService } from './service';
@@ -123,8 +124,9 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
   const { service, settings, shortcuts, preferences, dialog, getWindow, shell, addToConverter } = dependencies;
 
   /** The published file of an id, which must still be a regular file. */
-  const existingFile = async (id: string): Promise<string> => {
-    const filePath = service.publishedPath(id);
+  const existingFile = async (id: string, role?: Role): Promise<string> => {
+    const filePath = service.publishedPath(id, role);
+    if (filePath && role && !(await lstat(path.dirname(filePath)).catch(() => null))?.isDirectory()) throw new RecorderError('not_found', 'Missing tracks.');
     if (!filePath) throw new RecorderError('not_found', 'Only a recording this tool published can be used.');
     const stats = await lstat(filePath).catch(() => null);
     if (!stats?.isFile() || stats.isSymbolicLink()) throw new RecorderError('not_found', 'The recording is no longer there.');
@@ -167,7 +169,7 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
     resetOutputDirectory: async () => { await settings.reset(); service.notify(); return {}; },
     recover: async ({ id }) => { service.recover(id); return {}; },
     remove: async ({ id }) => { await service.remove(id); return {}; },
-    reveal: async ({ id }) => { shell.showItemInFolder(await existingFile(id)); return {}; },
+    reveal: async ({ id, role }) => { shell.showItemInFolder(await existingFile(id, role)); return {}; },
     open: async ({ id }) => {
       const problem = await shell.openPath(await existingFile(id));
       if (problem) throw new RecorderError('unknown', problem);
@@ -184,9 +186,12 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
       if (!result) throw new RecorderError('busy', 'The converter cannot take the recording now.');
       return result;
     },
-    trashRecording: async ({ id }) => {
+    trashRecording: async ({ id, tracks }) => {
       // Only a file this tool published, still a regular file, goes to the recycle bin; then its record goes.
-      await shell.trashItem(await existingFile(id));
+      const mix = await existingFile(id);
+      const originals = await Promise.all([...new Set(tracks)].map(role => existingFile(id, role)));
+      for (const file of originals) await shell.trashItem(file);
+      await shell.trashItem(mix);
       await service.remove(id);
       return {};
     },

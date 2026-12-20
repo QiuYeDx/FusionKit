@@ -5,6 +5,10 @@
  */
 
 export interface PcmBlock {
+  /** A paired block uses the same frame clock for both stereo streams. */
+  input?: Float32Array;
+  missing?: number;
+  sequence?: number;
   /** Interleaved float32. */
   samples: Float32Array;
   sampleRate: number;

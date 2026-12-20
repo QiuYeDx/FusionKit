@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Mic, Monitor, RefreshCw } from "lucide-react";
+import { AudioLines, Mic, Monitor, RefreshCw } from "lucide-react";
 import type { InputDevice } from "@/audio-recorder/contract";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -8,8 +8,8 @@ import type { RecorderController } from "@/services/audio-recorder/controller";
 import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 
-export function InputPicker({ input, locked, label, controller, onListing }: {
-  input: boolean; locked: boolean; label?: string; controller: RecorderController; onListing: (busy: boolean) => void;
+export function InputPicker({ input, dual, locked, label, controller, onListing }: {
+  input: boolean; dual: boolean; locked: boolean; label?: string; controller: RecorderController; onListing: (busy: boolean) => void;
 }) {
   const { t } = useTranslation("recorder");
   const { inputId, setInputMode, setInputId } = useAudioRecorderPreferences();
@@ -31,11 +31,12 @@ export function InputPicker({ input, locked, label, controller, onListing }: {
 
   const missing = inputId !== "default" && !devices.some(item => item.id === inputId);
   return <div className="flex min-w-0 flex-col gap-2.5 border-b pb-3">
-    <ToolRadioButtonGroup value={input ? "input" : "system"} ariaLabel={t("input.title")} disabled={locked || (input && state === "loading")}
+    <ToolRadioButtonGroup value={dual ? "dual" : input ? "input" : "system"} ariaLabel={t("input.title")} disabled={locked || (input && state === "loading")}
       options={[
         { value: "system", label: <span className="flex items-center gap-1.5"><Monitor className="size-3.5" />{t("input.system")}</span>, testId: "recorder-source-system" },
         { value: "input", label: <span className="flex items-center gap-1.5"><Mic className="size-3.5" />{t("input.source")}</span>, testId: "recorder-source-input" },
-      ]} onValueChange={next => setInputMode(next === "input")} />
+        { value: "dual", label: <span className="flex items-center gap-1.5"><AudioLines className="size-3.5" />{t("dual.title")}</span>, testId: "recorder-source-dual" },
+      ]} onValueChange={next => setInputMode(next !== "system", next === "dual")} />
     {input && (locked ? <span data-testid="recorder-active-device" className="truncate text-xs text-muted-foreground" title={label}>{label || t("input.connecting")}</span>
       : <>
         <div className="flex min-w-0 items-center gap-2">

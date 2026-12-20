@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Captions, CheckCircle2, Download, FolderOpen, Play, Shuffle } from "lucide-react";
 import type { Draft, Format, Job, OutputAction } from "@/audio-editor/contract";
-import { duration, formatTime, length } from "@/audio-editor/timeline";
+import { duration, formatTime, length, silent as isSilent } from "@/audio-editor/timeline";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MEDIA_CONVERTER_ROUTE } from "@/constants/router";
@@ -23,7 +23,7 @@ export function ExportPanel({ draft, recording, busy, setBusy, stop, directory, 
   const [selection, setSelection] = useState(false);
   const selected = length(draft.edit.selection);
   const range = selected > 0 && selection;
-  const silent = draft.edit.muted || !draft.edit.gain;
+  const silent = isSilent(draft.edit);
 
   useEffect(() => {
     let live = true;

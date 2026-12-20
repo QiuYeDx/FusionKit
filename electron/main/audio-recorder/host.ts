@@ -71,6 +71,7 @@ export class HostFrameSource implements PcmFrameSource {
   #format: SourceFormat | null = null;
   #awaitingDisplayRequest = false;
   #inputId?: string;
+  #dual = false;
   #listing?: { resolve: (devices: InputDevice[]) => void; reject: (error: Error) => void };
   #stopping = false;
   #onBlock: ((block: PcmBlock) => void) | null = null;
@@ -125,6 +126,15 @@ export class HostFrameSource implements PcmFrameSource {
 
   readonly #onPcm = (event: IpcMainEvent, payload: unknown) => {
     if (!isFromWindow(event, this.#window) || !this.#format || this.#stopping) return;
+    if (this.#dual) {
+      const pair = payload as { system?: unknown; input?: unknown; sequence: number; missing: number };
+      if (!pair || !Number.isSafeInteger(pair.sequence) || pair.sequence < 0 || ![0, 1, 2, 3].includes(pair.missing)) return;
+      const samples = pcmFromIpc(pair.system), input = pcmFromIpc(pair.input);
+      if (samples && input && input.length === samples.length && samples.length === 9600) {
+        this.#onBlock?.({ samples, input, sequence: pair.sequence, missing: pair.missing, sampleRate: 48000, channels: 2 });
+      }
+      return;
+    }
     const samples = pcmFromIpc(payload);
     if (samples) this.#onBlock?.({ samples, sampleRate: this.#format.sampleRate, channels: this.#format.channels });
   };
@@ -140,6 +150,10 @@ export class HostFrameSource implements PcmFrameSource {
     if (this.#listing) { this.#listing.reject(new Error('Cannot list inputs.')); return; }
     if (!this.#pending) return;
     const message = typeof (payload as { message?: unknown } | null)?.message === 'string' ? (payload as { message: string }).message : 'Capture failed.';
+    if (this.#dual && message.startsWith('System:')) {
+      this.#settle(this.#pending, new SourceStartError(/NotAllowedError|TrackRefusedError/.test(message) ? 'permission_denied' : 'capture_failed', 'System capture failed.'));
+      return;
+    }
     if (this.#inputId) {
       const code: RecorderErrorCode = /^(NotAllowedError|SecurityError|TrackRefusedError):/.test(message) ? 'input_denied'
         : /^(NotFoundError|OverconstrainedError):/.test(message) ? 'input_missing'
@@ -190,7 +204,8 @@ export class HostFrameSource implements PcmFrameSource {
     const isHost = (contents: WebContents | null) => !!contents && !!this.#window && !this.#window.isDestroyed() && contents === this.#window.webContents;
     // Enumeration can reveal labels in this isolated host but must never authorize opening a stream.
     hostSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-      if (!isHost(contents) || !details.isMainFrame || !this.#pending || this.#options.synthetic) return callback(false);
+      if (!isHost(contents) || !details.isMainFrame || (!this.#pending && !(this.#dual && this.#format)) || this.#options.synthetic) return callback(false);
+      if (this.#dual && permission === 'display-capture') return callback(true);
       if (this.#inputId) {
         const types = 'mediaTypes' in details ? details.mediaTypes : undefined;
         return callback(permission === 'media' && types?.length === 1 && types[0] === 'audio');
@@ -199,6 +214,7 @@ export class HostFrameSource implements PcmFrameSource {
     });
     hostSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
       if (!isHost(contents) || details.isMainFrame === false || this.#options.synthetic) return false;
+      if (this.#dual && String(permission) === 'display-capture') return !!(this.#pending || this.#format);
       if (this.#listing || this.#inputId) return permission === 'media' && details.mediaType === 'audio';
       return !!this.#pending && ['display-capture', 'media'].includes(permission);
     });
@@ -207,7 +223,7 @@ export class HostFrameSource implements PcmFrameSource {
       const frame = request.frame;
       const own = !!window && !window.isDestroyed() && !!frame && frame.processId === window.webContents.mainFrame.processId
         && frame.routingId === window.webContents.mainFrame.routingId;
-      if (!own || !this.#awaitingDisplayRequest || !frame) { callback({}); return; }
+      if (!own || !(this.#awaitingDisplayRequest || (this.#dual && this.#format && !this.#options.synthetic)) || !frame) { callback({}); return; }
       this.#awaitingDisplayRequest = false;
       callback({ video: frame, audio: 'loopback' });
     });
@@ -280,7 +296,7 @@ export class HostFrameSource implements PcmFrameSource {
     }
   }
 
-  async start(options: { excludeOwnAudio: boolean; inputId?: string }): Promise<SourceStart> {
+  async start(options: { excludeOwnAudio: boolean; inputId?: string; dual?: boolean }): Promise<SourceStart> {
     this.#stopping = false;
     const window = await this.#ensureWindow();
     if (this.#window !== window || window.isDestroyed()) throw new Error('The capture window is gone.');
@@ -289,8 +305,9 @@ export class HostFrameSource implements PcmFrameSource {
       const timer = setTimeout(() => { if (this.#pending) this.#settle(this.#pending, new Error('Capture did not start in time.')); }, this.#options.platform === 'darwin' ? MAC_START_TIMEOUT_MS : START_TIMEOUT_MS);
       this.#pending = { resolve, reject, timer };
       this.#inputId = options.inputId;
-      this.#awaitingDisplayRequest = !options.inputId && !this.#options.synthetic;
-      window.webContents.send(C.command, { type: 'start', inputId: options.inputId, restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });
+      this.#dual = !!options.dual && !!options.inputId;
+      this.#awaitingDisplayRequest = (!options.inputId || this.#dual) && !this.#options.synthetic;
+      window.webContents.send(C.command, { type: 'start', inputId: options.inputId, ...(this.#dual ? { dual: true } : {}), restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });
     }).catch(async error => {
       if (this.#window === window) await this.stop();
       throw error;
@@ -302,6 +319,7 @@ export class HostFrameSource implements PcmFrameSource {
     this.#stopping = true;
     this.#listing?.reject(new Error('Input enumeration stopped.'));
     this.#inputId = undefined;
+    this.#dual = false;
     this.#format = null;
     this.#awaitingDisplayRequest = false;
     if (this.#pending) this.#settle(this.#pending, new Error('Capture was stopped.'));

@@ -326,6 +326,7 @@ app.whenReady().then(async () => {
   catch { console.error("Audio recorder initialization failed."); }
   try { audioEditor = registerAudioEditor({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
     userDataPath: app.getPath("userData"), recording: id => audioRecorder?.publishedPath?.(id) ?? null,
+    recordingMix: id => audioRecorder?.publishedMix?.(id),
     capturing: () => audioRecorder?.capturing?.() ?? false,
     convert: file => mediaConverter?.addRecording(file) ?? Promise.resolve(null) }); }
   catch { console.error("Audio editor initialization failed."); }

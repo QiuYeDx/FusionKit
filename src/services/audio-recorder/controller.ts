@@ -56,6 +56,7 @@ const EMPTY_STATE: RecorderState = Object.freeze({ phase: 'idle', error: null, s
 
 /** What the meter and the timer show; `recordedMs` is the main process's own count. */
 export interface RecorderLevel {
+  readonly dual?: LevelEvent['dual'];
   readonly recordedMs: number;
   readonly peak: readonly [number, number];
   readonly silentMs: number;
@@ -82,6 +83,8 @@ export class RecorderController {
   readonly #levelListeners = new Set<Listener>();
   #state: RecorderState = EMPTY_STATE;
   #level: RecorderLevel = NO_LEVEL;
+  #dualPeaks: [number, number][] = [];
+  getDualPeaks = () => this.#dualPeaks;
   #peaks: (readonly [number, number])[] = [];
   #heard = false;
   #load?: Promise<void>;
@@ -124,7 +127,7 @@ export class RecorderController {
     const current = this.#state.snapshot;
     if (current && snapshot.revision <= current.revision) return;
     // The meter is only meaningful while a recording runs.
-    if (snapshot.phase === 'idle' && !snapshot.testingInput && (this.#level !== NO_LEVEL || this.#peaks.length > 0)) { this.#peaks = []; this.#heard = false; this.#emitLevel(NO_LEVEL); }
+    if (snapshot.phase === 'idle' && !snapshot.testingInput && (this.#level !== NO_LEVEL || this.#peaks.length > 0)) { this.#peaks = []; this.#dualPeaks = []; this.#heard = false; this.#emitLevel(NO_LEVEL); }
     this.#emit({ phase: 'ready', error: null, snapshot });
   }
 
@@ -160,10 +163,14 @@ export class RecorderController {
 
   #onLevel(event: LevelEvent) {
     if (this.#state.snapshot?.phase !== 'recording' && !this.#state.snapshot?.testingInput) return;
+    if (event.dual) {
+      this.#dualPeaks.push([event.dual.system, event.dual.input]);
+      if (this.#dualPeaks.length > WAVEFORM_POINTS) this.#dualPeaks.shift();
+    }
     this.#peaks.push(event.peak);
     if (this.#peaks.length > WAVEFORM_POINTS) this.#peaks.splice(0, this.#peaks.length - WAVEFORM_POINTS);
     if (this.#state.snapshot.testingInput ? Math.max(...event.peak) >= 0.008 : event.silentMs === 0) this.#heard = true;
-    this.#emitLevel({ recordedMs: event.recordedMs, peak: event.peak, silentMs: event.silentMs });
+    this.#emitLevel({ recordedMs: event.recordedMs, ...(event.dual ? { dual: event.dual } : {}), peak: event.peak, silentMs: event.silentMs });
   }
 
   #invoke<T>(send: (api: RecorderApi) => Promise<RecorderResult<T>>): Promise<T> {
@@ -187,14 +194,14 @@ export class RecorderController {
   resetOutputDirectory = async (): Promise<void> => { await this.#invoke(api => api.resetOutputDirectory()); };
   recover = async (id: string): Promise<void> => { await this.#invoke(api => api.recover({ id })); };
   remove = async (id: string): Promise<void> => { await this.#invoke(api => api.remove({ id })); };
-  reveal = async (id: string): Promise<void> => { await this.#invoke(api => api.reveal({ id })); };
+  reveal = async (id: string, role?: import("@/audio-recorder/contract").Role): Promise<void> => { await this.#invoke(api => api.reveal({ id, role })); };
   open = async (id: string): Promise<void> => { await this.#invoke(api => api.open({ id })); };
   /** Where a saved recording is, to hand it to Subtitle Studio. */
   transcriptionSource = async (id: string): Promise<string> => (await this.#invoke(api => api.transcriptionSource({ id }))).path;
   openPrivacySettings = async (): Promise<void> => { await this.#invoke(api => api.openPrivacySettings()); };
   openInConverter = (id: string) => this.#invoke(api => api.openInConverter({ id }));
   /** Moves the saved file to the recycle bin and removes the record. */
-  trashRecording = async (id: string): Promise<void> => { await this.#invoke(api => api.trashRecording({ id })); };
+  trashRecording = async (id: string, tracks?: import("@/audio-recorder/contract").Role[]): Promise<void> => { await this.#invoke(api => api.trashRecording({ id, tracks })); };
   /** Removes the records of saved recordings (their files stay); how many went. */
   clearFinished = async (): Promise<number> => (await this.#invoke(api => api.clearFinished())).removed;
   setShortcutsEnabled = async (enabled: boolean): Promise<void> => { await this.#invoke(api => api.setShortcutsEnabled({ enabled })); };

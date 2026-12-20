@@ -42,7 +42,10 @@ const defaultFormat = (): RecordingFormat => defaultFormatFor((typeof window ===
 export interface AudioRecorderPreferencesState extends AudioRecorderPreferences {
   /** Deliberately session-only. A cold start always opens on loopback. */
   inputMode: boolean;
-  setInputMode: (enabled: boolean) => void;
+  dual: boolean;
+  mix: import("@/audio-recorder/contract").Mix;
+  setMix: (mix: import("@/audio-recorder/contract").Mix) => void;
+  setInputMode: (enabled: boolean, dual?: boolean) => void;
   setInputId: (id: string) => void;
   setFormat: (format: RecordingFormat) => void;
   setBitrate: (bitrateKbps: BitrateKbps) => void;
@@ -95,7 +98,10 @@ export const useAudioRecorderPreferences = create<AudioRecorderPreferencesState>
   set => ({
     ...DEFAULT_AUDIO_RECORDER_PREFERENCES,
     inputMode: false,
-    setInputMode: inputMode => set({ inputMode }),
+    dual: false,
+    mix: { system: 50, input: 50, keepTracks: true },
+    setMix: mix => set({ mix }),
+    setInputMode: (inputMode, dual = false) => set({ inputMode, dual }),
     setInputId: inputId => set({ inputId }),
     setFormat: format => { if ((availableFormats() as readonly string[]).includes(format)) set({ format }); },
     setBitrate: bitrateKbps => { if ((BITRATES_KBPS as readonly number[]).includes(bitrateKbps)) set({ bitrateKbps }); },

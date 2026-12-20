@@ -17,7 +17,7 @@ function levels(peaks: number[]) {
   return result;
 }
 
-function Bars({ draft, view, paused }: { draft: Draft; view: Span; paused: boolean }) {
+function Bars({ draft, view, paused, role }: { role?: "system" | "input"; draft: Draft; view: Span; paused: boolean }) {
   const { t } = useTranslation("recorder");
   const cache = useRef(new Map<number, ReturnType<typeof levels>>());
   const [revision, setRevision] = useState(0);
@@ -37,7 +37,7 @@ function Bars({ draft, view, paused }: { draft: Draft; view: Span; paused: boole
     async function build() {
       for (const block of blocks) {
         if (cache.current.has(block)) continue;
-        const peaks = await window.audioEditor!.peaks({ id, track, block });
+        const peaks = await window.audioEditor!.peaks({ id, track, block, role });
         if (!live) return;
         cache.current.set(block, levels(peaks));
         setRevision(n => n + 1);
@@ -45,7 +45,7 @@ function Bars({ draft, view, paused }: { draft: Draft; view: Span; paused: boole
     }
     void build().catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [id, track, blocks, paused, retry]);
+  }, [id, track, blocks, paused, retry, role]);
   const path = useMemo(() => {
     const width = length(view);
     const frameWidth = width / 480;
@@ -69,7 +69,7 @@ function Bars({ draft, view, paused }: { draft: Draft; view: Span; paused: boole
   }, [visible, revision, view]);
   const loaded = blocks.filter(block => cache.current.has(block)).length;
   return <>
-    <svg aria-hidden data-testid="editor-wave" className="absolute inset-0 size-full text-[var(--tool-media)]" viewBox="0 0 1440 120" preserveAspectRatio="none">
+    <svg aria-hidden data-testid="editor-wave" className={role === "input" ? "absolute inset-0 size-full text-sky-600 dark:text-sky-400" : "absolute inset-0 size-full text-[var(--tool-media)]"} viewBox="0 0 1440 120" preserveAspectRatio="none">
       <path d={path} fill="none" stroke="currentColor" strokeWidth="2" />
     </svg>
     {failed ? <button className="absolute right-2 top-1 z-20 rounded bg-card px-2 py-1 text-xs text-destructive" onPointerDown={e => e.stopPropagation()} onClick={() => setRetry(retry + 1)}>{t("editor.retry")}</button>
@@ -153,7 +153,17 @@ export function Waveform({ draft, cursor, change, paused, stop }: {
         }
       }}>
       <div className="absolute inset-x-0 top-1/2 border-t" />
-      <Bars draft={draft} view={view} paused={paused} />
+      {edit.stems ? (["system", "input"] as const).map(role => {
+        const stem = edit.stems![role];
+        return <div key={role} className="relative h-1/2" style={{ opacity: stem.muted || !stem.gain ? 0.3 : 1 }}>
+          <Bars draft={draft} view={view} paused={paused} role={role} />
+          {timeline(edit.parts).flatMap(part => stem.silence.map(mute => {
+            const a = Math.max(mute.start, part.source.start), b = Math.min(mute.end, part.source.end);
+            return b > a ? <div key={a} className="absolute inset-y-0 border-x bg-card/85" style={{ left: position(part.start + a - part.source.start), width: ((b - a) / size * 100) + "%" }} /> : null;
+          }))}
+          <span className="absolute left-1 top-1 rounded bg-card/90 px-1 text-[10px]">{role === "input" ? t("input.source") : t("input.system")}</span>
+        </div>;
+      }) : <Bars draft={draft} view={view} paused={paused} />}
       {timeline(edit.parts).slice(1).map(p => <i key={p.start} style={{ left: position(p.start) }} className="absolute inset-y-0 border-l-2 border-dashed border-foreground/60" />)}
       {length(edit.selection) > 0 && <>
         <div className="absolute inset-y-0 bg-[color-mix(in_oklab,var(--tool-media)_19%,transparent)]" style={{ left: position(edit.selection.start), width: (length(edit.selection) / size * 100) + "%" }} />

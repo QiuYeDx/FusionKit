@@ -36,7 +36,7 @@ export interface SourceStart extends SourceFormat {
 export interface PcmFrameSource {
   /** Starts capture; resolves with what the source delivers, rejects when capture cannot start. Starting again after `onEnded` is allowed. */
   listInputs?(): Promise<InputDevice[]>;
-  start(options: { excludeOwnAudio: boolean; inputId?: string }): Promise<SourceStart>;
+  start(options: { excludeOwnAudio: boolean; inputId?: string; dual?: boolean }): Promise<SourceStart>;
   /** Stops capture and releases everything; safe to call when nothing runs. */
   stop(): Promise<void>;
   /** Blocks of about 100 ms. One listener; setting it replaces the last. */

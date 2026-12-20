@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, BetweenVerticalStart, FileAudio, Pause, Play, Redo2, RotateCcw, Scissors, SkipBack, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
 import type { Project, Track } from "@/audio-editor/contract";
-import { cut, duration, formatTime, initialEdit, length, parseTime, point, type Cut, type Edit } from "@/audio-editor/timeline";
+import { StemMixer } from "./StemMixer";
+import { cut, silent as isSilent, duration, formatTime, initialEdit, length, parseTime, point, type Cut, type Edit } from "@/audio-editor/timeline";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isShownLayer } from "@/lib/layers";
@@ -45,7 +46,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
   const draft = { id: project.id, track: track.index, edit };
   const total = duration(edit.parts);
   const selected = length(edit.selection);
-  const silent = edit.muted || !edit.gain;
+  const silent = isSilent(edit);
   const playback = usePlayback(draft, track.channels, recording);
   const hasSelection = selected > 0;
   const cursor = playback.position ?? edit.cursor;
@@ -64,7 +65,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     // Dragging a handle can move dozens of times a second. Structural edits save immediately.
     const prev = previous.current;
     previous.current = edit;
-    const moving = prev && prev.parts === edit.parts && prev.gain === edit.gain && prev.muted === edit.muted
+    const moving = prev && prev.stems === edit.stems && prev.parts === edit.parts && prev.gain === edit.gain && prev.muted === edit.muted
       && prev.fadeIn === edit.fadeIn && prev.fadeOut === edit.fadeOut;
     const timer = moving ? window.setTimeout(save, 100) : undefined;
     if (timer === undefined) save();
@@ -134,8 +135,8 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       badge={<span className="text-xs tabular-nums text-muted-foreground">{t("editor.original")} {formatTime(track.frames)}</span>}
       actions={<>
         {project.tracks.length > 1 && <Button variant="ghost" size="sm" disabled={busy} onClick={() => chooseTrack(edit, directory)}>{t("editor.track")}</Button>}
-        <StudioIconButton label={t("editor.reset")} data-testid="editor-reset" disabled={edit.parts.length === 1 && total === track.frames && edit.gain === 100 && !edit.muted && !edit.fadeIn && !edit.fadeOut}
-          onClick={() => commit(initialEdit(track.frames))}><RotateCcw /></StudioIconButton>
+        <StudioIconButton label={t("editor.reset")} data-testid="editor-reset" disabled={!edit.stems && edit.parts.length === 1 && total === track.frames && edit.gain === 100 && !edit.muted && !edit.fadeIn && !edit.fadeOut}
+          onClick={() => commit(initialEdit(track.frames, project.mix))}><RotateCcw /></StudioIconButton>
         <StudioIconButton label={t("editor.undo")} data-testid="editor-undo" disabled={!undo.length} onClick={() => restore(undo, redo)}><Undo2 /></StudioIconButton>
         <StudioIconButton label={t("editor.redo")} data-testid="editor-redo" disabled={!redo.length} onClick={() => restore(redo, undo)}><Redo2 /></StudioIconButton>
       </>}
@@ -162,6 +163,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         </div>
         <Waveform draft={draft} cursor={cursor} change={setEdit} stop={playback.stop} paused={busy || recording} />
       </div>
+      {edit.stems && <StemMixer edit={edit} commit={commit} stop={playback.stop} />}
       <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3">
         <TimeField id="start" label={t("editor.start")} frame={edit.selection.start} onChange={n => mark("start", n)} />
         <TimeField id="end" label={t("editor.end")} frame={edit.selection.end} onChange={n => mark("end", n)} />
@@ -184,7 +186,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       <div className="space-y-1 px-4 text-xs text-muted-foreground [&>p]:pb-3" role="status">
         {saveFailed && <p className="text-destructive">{t("editor.saveError")}</p>}
         {recording && <p>{t("editor.recording")}</p>}
-        {silent ? <p>{t("editor.silent")}</p> : edit.gain > 100 && <p>{t("editor.clipping")}</p>}
+        {silent ? <p>{t("editor.silent")}</p> : (edit.gain > 100 || (edit.stems && (edit.stems.input.muted ? 0 : edit.stems.input.gain) + (edit.stems.system.muted ? 0 : edit.stems.system.gain) > 100)) && <p>{t("editor.clipping")}</p>}
         {/^(mp3|aac|opus|vorbis|ac3|wmav)/.test(track.codec) && <p>{t("editor.lossy")}</p>}
       </div>
     </ToolPanel>

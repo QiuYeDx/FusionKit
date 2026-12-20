@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Scissors, Captions, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { RECORDER_LIMITS, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
+import { RECORDER_LIMITS, type Role, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
 import { AUDIO_EDITOR_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -28,6 +28,7 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   const mac = isMacRecorder();
   const [removing, setRemoving] = useState<RecordingItem | null>(null);
   const [trashing, setTrashing] = useState<RecordingItem | null>(null);
+  const [trashTracks, setTrashTracks] = useState<Role[]>([]);
   const [clearing, setClearing] = useState(false);
   const items = snapshot?.recordings ?? [];
   const finished = items.filter(item => item.status === "done").length;
@@ -95,7 +96,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               onPlay={() => perform(() => controller.open(item.id))}
               onTranscribe={() => void transcribe(item)}
               onReveal={() => perform(() => controller.reveal(item.id))}
-              onTrash={() => setTrashing(item)}
+              onTrack={role => perform(() => controller.reveal(item.id, role))}
+              onTrash={() => { setTrashTracks([]); setTrashing(item); }}
               onConvert={() => void convert(item)}
               onRecover={() => perform(() => controller.recover(item.id))}
               onRemove={() => (item.status === "done" || item.status === "encoding" ? perform(() => controller.remove(item.id)) : setRemoving(item))}
@@ -107,9 +109,17 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
         open={trashing !== null}
         onOpenChange={open => { if (!open) setTrashing(null); }}
         title={mac ? t("item.trash_title_mac") : t("item.trash_title")}
-        description={trashing ? `${trashing.fileName} — ${mac ? t("item.trash_description_mac") : t("item.trash_description")}` : ""}
+        description={trashing ? <>
+          {trashing.fileName} — {mac ? t("item.trash_description_mac") : t("item.trash_description")}
+          {trashing.tracks?.length ? <span className="mt-3 block">{t("dual.trash")}</span> : null}
+          {trashing.tracks?.map(role => <label className="mt-2 flex items-center gap-2" key={role}>
+            <input type="checkbox" data-testid={"trash-" + role} checked={trashTracks.includes(role)}
+              onChange={e => setTrashTracks(e.target.checked ? [...trashTracks, role] : trashTracks.filter(r => r !== role))} />
+            {role === "system" ? t("input.system") : t("input.source")} · {role}.wav
+          </label>)}
+        </> : ""}
         confirmText={mac ? t("item.trash_mac") : t("item.trash_confirm")}
-        onConfirm={() => { if (trashing) perform(() => controller.trashRecording(trashing.id), mac ? t("toast.trashed_mac", { name: trashing.fileName }) : t("toast.trashed", { name: trashing.fileName })); }}
+        onConfirm={() => { if (trashing) perform(() => controller.trashRecording(trashing.id, trashTracks), mac ? t("toast.trashed_mac", { name: trashing.fileName }) : t("toast.trashed", { name: trashing.fileName })); }}
       />
       <ConfirmDialog
         open={removing !== null}
@@ -123,8 +133,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   );
 }
 
-function RecordingRow({ item, language, onEdit, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
-  item: RecordingItem; language: string; onEdit: () => void; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
+function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
+  item: RecordingItem; language: string; onTrack: (role: Role) => void; onEdit: () => void; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const statusIcon = item.status === "encoding" ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
@@ -141,6 +151,7 @@ function RecordingRow({ item, language, onEdit, onPlay, onTranscribe, onReveal, 
   const note = item.status === "failed" && item.failure ? t(ERROR_LABELS[item.failure])
     : item.status === "interrupted" ? t("item.recover_hint")
     : item.status === "done" && !item.fileAvailable ? t("item.file_missing")
+    : item.mix && item.warning === "source_ended" && item.gaps?.length ? null
     : warning ? t(warning) : item.autoStop ? t(AUTO_STOP_LABELS[item.autoStop]) : null;
   const unfinished = item.status === "failed" || item.status === "interrupted";
 
@@ -182,7 +193,17 @@ function RecordingRow({ item, language, onEdit, onPlay, onTranscribe, onReveal, 
         <span data-testid="recorder-item-spec" className="tabular-nums">{captureSummary(t, item.capture)}</span>
       </>}
     >
-      {item.inputLabel !== undefined ? <p data-testid="recording-input" className="mt-0.5 truncate pl-[23px] text-[11px] text-muted-foreground">{t("input.source")} · {item.inputLabel || t("input.default")}</p> : null}
+      {item.inputLabel !== undefined ? <p data-testid="recording-input" className="mt-0.5 truncate pl-[23px] text-[11px] text-muted-foreground">{item.mix ? t("dual.title") : t("input.source")} · {item.inputLabel || t("input.default")}</p> : null}
+      {item.tracks?.length ? <div className="flex flex-wrap items-center gap-1 pl-5">
+        {item.tracks.map(role => <Button size="sm" className="h-6 px-1.5 text-[11px]" variant="ghost" key={role}
+          data-testid={"recording-track-" + role} title={t("item.reveal")} onClick={() => onTrack(role)}>
+          <FolderOpen />{role === "system" ? t("input.system") : t("input.source")} · WAV
+        </Button>)}
+      </div> : null}
+      {item.gaps?.length ? <details className="mt-1 pl-6 text-xs text-amber-700 dark:text-amber-400">
+        <summary>{t("dual.gap")} · {item.gaps.length}</summary>
+        {item.gaps.map((gap, i) => <p key={i}>{gap.role === "system" ? t("input.system") : t("input.source")} · {(gap.start / 48000).toFixed(2)} s · +{(gap.frames / 48000).toFixed(2)} s</p>)}
+      </details> : null}
       {note ? <p data-testid="recorder-item-note" className="mt-0.5 pl-[23px] text-[11px] leading-relaxed text-muted-foreground">{note}</p> : null}
     </StudioTaskQueueRow>
   );

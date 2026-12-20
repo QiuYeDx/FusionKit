@@ -36,6 +36,7 @@ export interface FinalizeJob {
   /** The file name without extension. */
   baseName: string;
   signal?: AbortSignal;
+  verifyMix?: boolean;
 }
 
 export interface FinalizeResult {
@@ -126,6 +127,22 @@ export class RecordingFinalizer {
       else await this.#encode(job, partial, spool.size);
       const written = await lstat(partial).catch(() => null);
       if (!written?.isFile() || written.size === 0) throw new FinalizeError('encode_failed', 'The output is empty.');
+      if (job.verifyMix) {
+        if (job.format === 'wav') {
+          if (written.size !== spool.size) throw new FinalizeError('encode_failed', 'Incomplete PCM mix.');
+        } else {
+          const verify = await this.#runtime.run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mp3,mov,flac,ogg',
+            '-select_streams', 'a:0', '-show_entries', 'stream=channels:format=duration', '-of', 'json', 'file:' + partial],
+            { timeoutMs: 30000, stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal: job.signal });
+          if (verify.status !== 'closed' || verify.exitCode !== 0 || verify.aborted || verify.timedOut || verify.outputExceeded)
+            throw new FinalizeError('encode_failed', 'Unreadable mix.');
+          const info = JSON.parse(verify.stdout.toString('utf8'));
+          const duration = Number(info.format?.duration) * 1000;
+          if (info.streams?.[0]?.channels !== 2 || !Number.isFinite(duration) || Math.abs(duration - job.durationMs) > 150)
+            throw new FinalizeError('encode_failed', 'Unexpected mix format or duration.');
+        }
+        if (job.signal?.aborted) throw new FinalizeError('busy', 'The save was cancelled.');
+      }
       const target = await publishWithoutOverwrite(partial, job.outputDirectory, job.baseName, recordingExtension(job.format));
       const published = await stat(target);
       return { filePath: target, sizeBytes: published.size };

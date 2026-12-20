@@ -34,6 +34,7 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
   const mac = isMacRecorder();
   const locked = phase !== "idle" || !!snapshot?.testingInput;
   const input = phase === "idle" ? preferences.inputMode : snapshot?.inputLabel !== undefined;
+  const dual = phase === "idle" ? preferences.dual : !!snapshot?.mix;
   const lossy = isLossyFormat(preferences.format);
 
   const failed = (error: unknown) => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error");
@@ -76,9 +77,9 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
 
         <ToolField label={t("settings.channels_label")} hint={t("settings.channels_hint")}>
           <ToolRadioButtonGroup
-            value={preferences.channels === 1 ? "mono" : "stereo"}
+            value={!dual && preferences.channels === 1 ? "mono" : "stereo"}
             ariaLabel={t("settings.channels_label")}
-            disabled={locked}
+            disabled={locked || dual}
             options={[{ value: "stereo", label: t("spec.stereo"), testId: "recorder-channels-stereo" }, { value: "mono", label: t("spec.mono"), testId: "recorder-channels-mono" }]}
             onValueChange={value => preferences.setChannels(value === "mono" ? 1 : 2)}
           />
@@ -149,7 +150,7 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
 
         <ToolConfigDivider />
         {/* Windows leaves FusionKit out of the capture; macOS cannot, so there FusionKit itself goes quiet while it records. */}
-        {!input && <ToolSwitchRow
+        {(!input || dual) && <ToolSwitchRow
           id="recorder-exclude-own"
           testId="recorder-exclude-own"
           label={mac ? t("settings.mute_own") : t("settings.exclude_own")}

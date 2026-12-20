@@ -52,7 +52,7 @@ export const RECORDER_HOST_CHANNELS = {
   command: 'audio-recorder-host:command',
   /** host → main: capture is running; carries `{sampleRate, channels}`. */
   started: 'audio-recorder-host:started',
-  /** host → main: one block of interleaved float32 PCM, as an ArrayBuffer. */
+  /** host → main: interleaved float32 PCM or a sequenced pair of stereo blocks on one clock. */
   pcm: 'audio-recorder-host:pcm',
   /** host → main: the capture track ended; carries `{reason}`. */
   ended: 'audio-recorder-host:ended',

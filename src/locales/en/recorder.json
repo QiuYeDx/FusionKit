@@ -1,4 +1,19 @@
 {
+  "dual": {
+    "title": "Both",
+    "short": "Both",
+    "prefix": "Dual recording",
+    "keep": "Keep both original WAV tracks",
+    "peak": "Mix peak",
+    "space": "Two stereo originals use 1.38 GB/h plus the mix. Temporary files use 2.07 GB/h. Use headphones to prevent feedback.",
+    "only": "Mix only. You cannot adjust tracks separately later. Temporary files use 2.07 GB/h.",
+    "lost": "Disconnected · silence",
+    "gap": "Gaps (start and duration)",
+    "trash": "Select original tracks to remove too. Unchecked files are kept.",
+    "solo": "Solo",
+    "range": "Mute selection",
+    "clear": "Clear muted ranges"
+  },
   "editor": {
     "title": "Audio editor",
     "description": "Drag across the waveform to select a range. Preview and save a copy without changing the original.",
@@ -58,7 +73,7 @@
     "outputError": "Cannot open the exported file. Check its location."
   },
   "title": "Audio Recorder",
-  "description": "Record system sound or select a microphone or other audio input. Audio stays on this computer.",
+  "description": "Record system sound, an audio input or both. Save a mix and separate tracks locally.",
   "file_prefix": "System recording",
   "unsupported": {
     "title": "Not available on this platform",
