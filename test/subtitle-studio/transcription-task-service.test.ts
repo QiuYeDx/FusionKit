@@ -55,7 +55,8 @@ async function fixture(extra: Partial<TranscriptionTaskServiceOptions> = {}) {
       transcript, durationMs: 5000, cueSummary: { cueCount: 1, exceedsTargetCount: 0 } })), endBatchSlice: vi.fn() };
   const timers: { callback: () => void; cancelled: boolean }[] = [];
   const scheduleLeaseRenewal = vi.fn((callback: () => void) => { const timer = { callback, cancelled: false }; timers.push(timer); return () => { timer.cancelled = true; }; });
-  const options: TranscriptionTaskServiceOptions = { inputs, leases, repository, media, modelResolver, backendResolver, executor, scheduleLeaseRenewal, ...extra };
+  const options: TranscriptionTaskServiceOptions = { inputs, leases, repository, media, modelResolver, backendResolver, executor, scheduleLeaseRenewal,
+    probeRetry: async () => [{ ordinal: 1, streamId: 'fresh-0' }, { ordinal: 2, streamId: 'fresh-1' }], ...extra };
   const service = createTranscriptionTaskService(options);
   let sequence = 0;
   const request = async (owner = ownerA, count = 1, streams = false): Promise<EnqueueTranscriptionRequest> => {
@@ -681,7 +682,7 @@ it('reveals only the admitted unchanged source for the live owner, including aft
 });
 
 it('submits a failed or empty task again as a new task from the same file, with its own settings or the change asked for', async () => {
-  const f = await fixture();
+  const f = await fixture({ describeAudioTrack: (_owner, _file, stream) => ({ ordinal: stream?.endsWith('-1') ? 2 : 1 }) });
   const vad = { storage: 'managed' as const, id: LOCAL_SUBTITLE_PRODUCTION_CONTRACT.vad.id, absolutePath: path.join(path.dirname(f.model.absolutePath), 'vad.bin'),
     byteSize: 885_098, sha256: LOCAL_SUBTITLE_PRODUCTION_CONTRACT.vad.sha256 };
   f.modelResolver.resolveManagedVad.mockImplementation(async () => vad);
@@ -696,7 +697,7 @@ it('submits a failed or empty task again as a new task from the same file, with 
   expect(failed!.error).toEqual({ code: 'out_of_memory', stage: 'transcribing' });
   // The same settings and audio track, under a new authorization: the task's own token ended with it.
   const plain = await f.service.prepareRetry(ownerA, failed!.taskId);
-  expect(plain).toEqual({ files: [{ fileToken: expect.any(String), audioStreamId: 'audio-1' }], config: request.config });
+  expect(plain).toEqual({ files: [{ fileToken: expect.any(String), audioStreamId: 'fresh-1' }], config: request.config });
   expect(plain.files[0]!.fileToken).not.toBe(request.files[1]!.fileToken);
   expect((await f.inputs.resolveDraft(ownerA, plain.files[0]!.fileToken, 'transcribe')).filePath)
     .toBe((await f.inputs.resolveDraft(ownerA, plain.files[0]!.fileToken, 'probe')).filePath);
@@ -714,11 +715,12 @@ it('submits a failed or empty task again as a new task from the same file, with 
   expect(f.service.list(ownerA).map(task => [task.taskId, task.status])).toEqual([[empty!.taskId, 'no_content'], [failed!.taskId, 'failed'],
     [quietAdmission.tasks[0]!.taskId, 'completed'], [cpuAdmission.tasks[0]!.taskId, 'completed']]);
   const [, , quietContext, cpuContext] = f.executor.execute.mock.calls.map(([context]) => context);
+  expect([quietContext!.audioStreamId, cpuContext!.audioStreamId]).toEqual(['fresh-0', 'fresh-1']);
   expect(quietContext!.config).toMatchObject({ devicePreference: 'auto', language: 'ja',
     inference: { vad: { enabled: true }, advanced: { audioProfile: 'quiet_whisper_v1', initialPrompt: '人名', beamSize: 3 } } });
   expect(cpuContext!.config).toMatchObject({ devicePreference: 'cpu', resolvedBackend: 'cpu', inference: { vad: { enabled: false } } });
   expect(cpuContext!.config.inference.advanced).not.toHaveProperty('audioProfile');
-  expect(f.media.bindTaskMediaSelection.mock.calls.slice(2).map(([selection]) => selection.audioStreamId)).toEqual(['audio-0', 'audio-1']);
+  expect(f.media.bindTaskMediaSelection.mock.calls.slice(2).map(([selection]) => selection.audioStreamId)).toEqual(['fresh-0', 'fresh-1']);
   // A retried task can itself be retried once it fails or comes back empty; a completed one cannot.
   await expect(f.service.prepareRetry(ownerA, quietAdmission.tasks[0]!.taskId)).rejects.toMatchObject({ code: 'invalid_input' });
 });
@@ -747,12 +749,22 @@ it('refuses to retry a file moved or modified since, another owner\'s task, or o
   await expect(f.service.prepareRetry(ownerA, modified!.taskId)).rejects.toMatchObject({ code: 'access_denied' });
 });
 
+it('revokes a retry authorization when the selected audio track is no longer found', async () => {
+  const f = await fixture({ describeAudioTrack: () => ({ ordinal: 3 }) });
+  f.executor.execute.mockResolvedValueOnce({ status: 'no_content', durationMs: 5000 });
+  const { tasks: [task] } = await f.service.enqueue(ownerA, await f.request(ownerA, 1, true));
+  await f.service.waitForIdle();
+  const revoke = vi.spyOn(f.inputs, 'revokeDraft');
+  await expect(f.service.prepareRetry(ownerA, task!.taskId)).rejects.toMatchObject({ code: 'media_changed' });
+  expect(revoke).toHaveBeenCalledTimes(1);
+});
+
 it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partial subtitles (hold automatic steps: %s)', async hold => {
   const { ASMR_VAD_DEFINITION: timing } = await import('../../electron/main/speech-resources/engine/asmr-vad-definition');
   const modelId = 'anime-whisper-q8_0';
   const handoff = vi.fn();
   const exportDocument = vi.fn();
-  const f = await fixture({ automaticTranslation: { handoff }, automaticExport: { exportDocument } });
+  const f = await fixture({ automaticTranslation: { handoff }, automaticExport: { exportDocument }, describeAudioTrack: () => ({ ordinal: 2 }) });
   const voice = { ...f.model, id: modelId };
   const vad = { ...f.model, id: timing.resourceId, byteSize: timing.byteSize, sha256: timing.sha256 };
   f.modelResolver.resolveManagedModel.mockResolvedValue(voice);
@@ -800,5 +812,18 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
   expect(located.total).toBe(1);
   expect(located.ranges[0]).toMatchObject({ ...ranges[0], cue: { id: snapshot.document.cues[0]!.id, index: 0, text: 'こんにちは。' } });
   await expect(f.service.locateReview(ownerB, admitted.taskId, 0, 1)).rejects.toThrow(StudioError);
+  const read = vi.fn(async () => ({ kind: 'unavailable', reason: 'no_audio' } as const));
+  await expect(f.service.readReviewAudio(ownerB, admitted.taskId, 0, read)).rejects.toThrow(StudioError);
+  await expect(f.service.readReviewAudio(ownerA, admitted.taskId, 1, read)).rejects.toThrow(StudioError);
+  expect(read).not.toHaveBeenCalled();
+  await expect(f.service.readReviewAudio(ownerA, admitted.taskId, 0, read)).resolves.toMatchObject({ reason: 'no_audio' });
+  expect(read).toHaveBeenCalledWith(expect.any(String), 2, ranges[0]);
+  const changed = await f.service.readReviewAudio(ownerA, admitted.taskId, 0, async file => {
+    await writeFile(file, 'replacement audio');
+    return { kind: 'unavailable', reason: 'no_audio' };
+  });
+  expect(changed).toMatchObject({ reason: 'media_unavailable' });
+  await expect(f.service.readReviewAudio(ownerA, admitted.taskId, 0, read)).resolves.toMatchObject({ reason: 'media_unavailable' });
+  expect(read).toHaveBeenCalledTimes(1);
   expect(f.service.isResourceBusy(timing.resourceId)).toBe(false);
 });

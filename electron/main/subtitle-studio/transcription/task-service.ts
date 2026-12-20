@@ -15,7 +15,8 @@ import type { DocumentRepository } from '../document-repository';
 import type { AutomaticTranslationCoordinator } from '../automatic-translation';
 import type { AutomaticKnowledgeCapture } from '../automatic-knowledge';
 import type { AutomaticTranslationIntent } from '../../../../src/subtitle-studio/automatic-translation-contract';
-import { captureSourceInput } from '../source-location-service';
+import { captureSourceInput, verifySourceLocation } from '../source-location-service';
+import type { CueAudioResult } from '../../../../src/subtitle-studio/cue-audio';
 import { createTranscriptionDocumentSink } from './document-sink';
 import { createTranscriptionDocumentProducer } from './document-producer';
 import type { TranscriptionExecutor, TranscriptionBatchExecutionContext, TranscriptionTaskExecutionContext } from './transcript-executor';
@@ -75,6 +76,8 @@ export interface TranscriptionTaskServiceOptions {
   readonly automaticExport?: Pick<AutomaticExporter, 'exportDocument'>;
   /** The audio track a file will be transcribed from: the chosen stream, else the one chosen automatically. */
   readonly describeAudioTrack?: (owner: LocalSubtitleOwnerKey, fileToken: string, audioStreamId?: string) => AudioTrack | undefined;
+  readonly probeRetry: (owner: LocalSubtitleOwnerKey, fileToken: string, signal?: AbortSignal) =>
+    Promise<readonly { ordinal: number; streamId: string }[]>;
 }
 
 const ownerSchema = z.object({ webContentsId: z.number().int().positive().safe(),
@@ -505,9 +508,9 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
      * The request that submits a failed or empty task again as a new task: its own file under a new authorization
      * (the task's token was released when it ended) and the settings its batch was requested with, an audio type or
      * device instead when given. A file moved or modified since is refused with media_changed, to be added again.
-     * The new authorization is the caller's to probe and enqueue, or to revoke.
+     * The new authorization is probed here and is the caller's to enqueue or revoke.
      */
-    async prepareRetry(value: LocalSubtitleOwnerKey, taskId: string, overrides: TranscriptionRetryOverrides = {}): Promise<EnqueueTranscriptionRequest> {
+    async prepareRetry(value: LocalSubtitleOwnerKey, taskId: string, overrides: TranscriptionRetryOverrides = {}, signal?: AbortSignal): Promise<EnqueueTranscriptionRequest> {
       const record = owned(value, taskId);
       if (!['failed', 'no_content'].includes(record.summary.status) || record.cleanupPending) throw new StudioError('invalid_input');
       const changed = () => createLocalSubtitleError('media_changed', 'The transcribed file was moved or modified.', { stage: 'preflight' });
@@ -519,14 +522,23 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       } catch { throw changed(); }
       if (owned(value, taskId) !== record) throw new StudioError('access_denied');
       const media = await options.inputs.authorize(record.owner, inputPath, ['probe', 'transcribe', 'derive_source_output']);
+      let audioStreamId: string | undefined;
       try {
         // The authorization looked at the file again: it must still be the one transcribed.
         const input = await options.inputs.resolveDraft(record.owner, media.fileToken, 'transcribe');
         if (!sameLocalSubtitleInputFileIdentity(input.identity, record.inputIdentity)) throw changed();
         if (owned(value, taskId) !== record) throw new StudioError('access_denied');
+        // Stream IDs belong to one probe. Only the ordinal survives reauthorization
+        // of the same file. Never fall back to another track for an explicit choice.
+        const tracks = await options.probeRetry(record.owner, media.fileToken, signal);
+        if (owned(value, taskId) !== record) throw new StudioError('access_denied');
+        if (record.audioStreamId) {
+          audioStreamId = tracks.find(track => track.ordinal === record.audioTrack?.ordinal)?.streamId;
+          if (!audioStreamId) throw changed();
+        }
       } catch (error) { options.inputs.revokeDraft(record.owner, media.fileToken); throw error; }
       const requested = record.requestedConfig, { audioProfile, devicePreference } = overrides;
-      return { files: [{ fileToken: media.fileToken, ...(record.audioStreamId ? { audioStreamId: record.audioStreamId } : {}) }],
+      return { files: [{ fileToken: media.fileToken, ...(audioStreamId ? { audioStreamId } : {}) }],
         config: { ...requested, ...(devicePreference ? { devicePreference } : {}),
           // An audio type tunes voice detection, so it turns it on, as choosing one in the settings does.
           ...(audioProfile && requested.mode !== 'japanese_asmr' ? { vadEnabled: true, advanced: { ...requested.advanced, audioProfile } } : {}) } };
@@ -544,6 +556,21 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       if (!terminal(record) || record.running || record.cleanupPending) throw new StudioError('invalid_input');
       const failures = releaseBindings(record); if (failures.length) throw cleanupError();
       records.delete(taskId); sourceClaims.delete(sourceClaim(record.ownerKey, record.sourceKey));
+    },
+    /** Only the owning task can select the source, track and time range, even without a document. */
+    async readReviewAudio(value: LocalSubtitleOwnerKey, taskId: string, index: number,
+      read: (file: string, ordinal: number, range: JapaneseAsmrReviewRange) => Promise<CueAudioResult>): Promise<CueAudioResult> {
+      const record = owned(value, taskId);
+      const range = record.asmrReview?.[index];
+      if (!range || !['completed', 'no_content'].includes(record.summary.status)) throw new StudioError('invalid_input');
+      const unavailable = { kind: 'unavailable', reason: 'media_unavailable' } as const;
+      if (!record.audioTrack) return unavailable;
+      const capture = await captureSourceInput(record.inputPath, record.inputIdentity).catch(() => undefined);
+      if (owned(value, taskId) !== record || capture?.origin !== 'input') return unavailable;
+      const clip = await read(capture.inputPath, record.audioTrack.ordinal, range);
+      try { await verifySourceLocation(capture); } catch { return unavailable; }
+      if (owned(value, taskId) !== record) throw new StudioError('access_denied');
+      return clip;
     },
     review(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number) {
       const record = owned(value, taskId);

@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { CueAudioPadding, CueAudioTempo, CueMediaStatus } from '@/subtitle-studio/cue-audio';
-import { cueAudioPlayer, onCueMediaProblem, useCueAudio, type CueAudioFailure, type CueAudioRequest } from '@/services/subtitle-studio/cue-audio-player';
+import { cueAudioPlayer, onCueMediaProblem, useCueAudio, type CueAudioFailure, type CueAudioRequest, type ReviewAudioRequest } from '@/services/subtitle-studio/cue-audio-player';
 import { useStudioPreferences } from '@/store/tools/subtitle-studio/preferences';
 import { ToolRadioButtonGroup } from '../../_shared/ui/ToolRadioButtonGroup';
 import { StudioFileName } from './StudioControls';
@@ -79,7 +79,7 @@ const RING = 2 * Math.PI * 8.5;
  * label behind it, so playing does not change a selection or a checkbox.
  */
 export function CueAudioButton({ playKey, request, label, className, tabbable = true, disabled = false, tooltipSide, ...props }: Omit<HTMLAttributes<HTMLButtonElement>, 'onClick'> & {
-  playKey: string; request: CueAudioRequest; label: string; tabbable?: boolean; disabled?: boolean;
+  playKey: string; request: CueAudioRequest | ReviewAudioRequest; label: string; tabbable?: boolean; disabled?: boolean;
   /** Where the tooltip opens, when above would cover what is being listened to. */
   tooltipSide?: 'top' | 'bottom';
 }) {

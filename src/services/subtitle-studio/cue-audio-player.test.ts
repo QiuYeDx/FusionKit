@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createCueAudioPlayer, FOLLOW_CHUNK_MS, pcmPeaks, type AudioContextLike, type AudioSourceLike, type CueAudioPlayerDependencies, type CueAudioSettings } from './cue-audio-player';
+import { createCueAudioPlayer, FOLLOW_CHUNK_MS, pcmPeaks, reviewAudioScope, type AudioContextLike, type AudioSourceLike, type CueAudioPlayerDependencies, type CueAudioSettings } from './cue-audio-player';
 import type { CueAudioResult, CueAudioTempo, CueAudioUnavailable } from '@/subtitle-studio/cue-audio';
 import type { StudioResult } from '@/subtitle-studio/ipc-contract';
 
@@ -35,16 +35,36 @@ function harness(read: CueAudioPlayerDependencies['read'] = async request => 'ra
   const settings: CueAudioSettings = { padMs: 300, tempo: 1, loop: false };
   const problems: string[] = [];
   const reader = vi.fn(read);
-  const player = createCueAudioPlayer({ read: reader, settings: () => settings, createContext: () => context,
+  const readReview = vi.fn(async () => clip(100, 900));
+  const player = createCueAudioPlayer({ read: reader, readReview, settings: () => settings, createContext: () => context,
     frame: callback => frames.push(callback), cancelFrame: () => {}, onMediaProblem: id => problems.push(id) });
   const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
   /** Moves the audio clock and runs the frame callbacks queued so far. */
   const advance = async (seconds: number) => { context.currentTime += seconds; for (const run of frames.splice(0)) run(); await flush(); };
-  return { player, context, frames, settings, problems, reader, flush, advance };
+  return { player, context, frames, settings, problems, reader, readReview, flush, advance };
 }
 afterEach(() => { vi.useRealTimers(); });
 
 describe('playing one stretch', () => {
+  it('plays only the requested review index, without looping, caching or reviving a closed dialog', async () => {
+    const h = harness();
+    const request = { taskId: doc, index: 51 };
+    h.settings.loop = true;
+    h.player.toggle('review', request);
+    h.player.stopFor(reviewAudioScope(doc));
+    await h.flush();
+    expect(h.context.sources).toHaveLength(0);
+    h.player.toggle('review', request);
+    await h.flush();
+    expect(h.readReview).toHaveBeenCalledTimes(2);
+    expect(h.readReview).toHaveBeenCalledWith(request);
+    expect(h.reader).not.toHaveBeenCalled();
+    h.player.applySettings();
+    expect(h.context.sources[0].loop).toBe(false);
+    h.player.stopFor(reviewAudioScope(doc));
+    expect(h.context.sources[0].stopped).toBe(true);
+    expect(h.player.cachedClips()).toBe(0);
+  });
   it('plays, reports progress and media position, ends, and stops on a second toggle', async () => {
     const h = harness();
     h.player.toggle('a', { documentId: doc, target: { cueIds: [cue(1)] }, revision: 1, rows: [cue(1)] });

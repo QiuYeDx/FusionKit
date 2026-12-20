@@ -12,6 +12,8 @@ export type CueAudioRequest = {
   /** Cue ids the stretch covers, so lists can mark them while it plays. */
   rows?: readonly string[];
 };
+export type ReviewAudioRequest = { taskId: string; index: number };
+export const reviewAudioScope = (taskId: string) => `review:${taskId}`;
 /** Continuous playback from a point of the media to its end. */
 export type CueAudioFollowRequest = { documentId: string; fromMs: number;
   /** Where the media ends, when known (transcribed documents); otherwise the main process reports the end. */
@@ -43,6 +45,7 @@ export type AudioContextLike = {
   resume(): Promise<void>;
 };
 export type CueAudioPlayerDependencies = {
+  readReview?: (request: ReviewAudioRequest) => Promise<StudioResult<CueAudioResult>>;
   read: (request: { documentId: string; target: CueAudioTarget; padMs: CueAudioPadding; tempo: CueAudioTempo; purpose?: 'waveform' }) => Promise<StudioResult<CueAudioResult>>;
   settings: () => CueAudioSettings;
   createContext?: () => AudioContextLike;
@@ -245,24 +248,33 @@ export function createCueAudioPlayer(dependencies: CueAudioPlayerDependencies) {
     silence(session); session = null;
     if (state) publish(null);
   }
-  async function playClip(key: string, request: CueAudioRequest, settings = dependencies.settings()) {
-    const current = begin(key, request.documentId, request.rows ?? [], 'clip', settings.tempo);
-    const known = cacheKey(request, settings);
+  async function playClip(key: string, request: CueAudioRequest | ReviewAudioRequest, settings = dependencies.settings()) {
+    // Task playback has no document revision. Always revalidate it in main,
+    // with fixed padding and no looping, even if the editor is in loop mode.
+    const review = 'taskId' in request;
+    const current = review ? begin(key, reviewAudioScope(request.taskId), [], 'clip', 1)
+      : begin(key, request.documentId, request.rows ?? [], 'clip', settings.tempo);
+    const known = review ? undefined : cacheKey(request, settings);
     let clip = known ? cache.get(known) : undefined;
     if (clip && known) remember(known, clip);
     if (!clip) {
       let result: StudioResult<CueAudioResult>;
-      try { result = await dependencies.read({ documentId: request.documentId, target: request.target, padMs: settings.padMs, tempo: settings.tempo }); }
+      try {
+        if (review) {
+          if (!dependencies.readReview) return fail(current, 'failed');
+          result = await dependencies.readReview(request);
+        } else result = await dependencies.read({ documentId: request.documentId, target: request.target, padMs: settings.padMs, tempo: settings.tempo });
+      }
       catch { return fail(current, 'failed'); }
       if (current.serial !== serial) return;
       if (!result.ok) return fail(current, 'failed');
-      if (result.value.kind === 'unavailable') return unavailable(current, request.documentId, result.value.reason);
+      if (result.value.kind === 'unavailable') return review ? fail(current, result.value.reason) : unavailable(current, request.documentId, result.value.reason);
       clip = { buffer: buffer(result.value), meta: result.value };
-      const store = request.revision === result.value.revision ? cacheKey(request, settings, result.value.revision) : undefined;
+      const store = !review && request.revision === result.value.revision ? cacheKey(request, settings, result.value.revision) : undefined;
       if (store) remember(store, clip);
     }
     current.clipEndMs = clip.meta.clipEndMs;
-    schedule(current, clip, settings.loop);
+    schedule(current, clip, !review && settings.loop);
     publish({ ...state!, phase: 'playing', positionMs: position(current) });
     ticking = frame(() => tick(current));
   }
@@ -275,7 +287,7 @@ export function createCueAudioPlayer(dependencies: CueAudioPlayerDependencies) {
 
   return {
     /** Plays the request, or stops it when the same key is already loading or playing. */
-    toggle(key: string, request: CueAudioRequest) {
+    toggle(key: string, request: CueAudioRequest | ReviewAudioRequest) {
       if (state?.key === key && state.phase !== 'error') { stop(); return; }
       void playClip(key, request);
     },
@@ -324,7 +336,7 @@ export function createCueAudioPlayer(dependencies: CueAudioPlayerDependencies) {
     /** Applies changed settings to what plays: a new speed continues from the current position, looping turns on or off at once. */
     applySettings() {
       const current = session;
-      if (!current || !state) return;
+      if (!current || !state || current.documentId.startsWith('review:')) return;
       const settings = dependencies.settings();
       if (settings.tempo !== current.tempo) {
         const from = position(current);
@@ -353,6 +365,7 @@ const readSettings = (): CueAudioSettings => {
 };
 export const cueAudioPlayer = createCueAudioPlayer({
   read: request => window.subtitleStudio.readCueAudio(request),
+  readReview: request => window.subtitleStudio.readTranscriptionReviewAudio(request),
   settings: readSettings,
   onMediaProblem: documentId => { for (const listener of mediaProblemListeners) listener(documentId); },
 });

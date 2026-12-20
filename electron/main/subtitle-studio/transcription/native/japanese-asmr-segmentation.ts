@@ -127,8 +127,7 @@ export function planJapaneseAsmrDecoding(input: {
   track: JapaneseAsmrFrameTrack;
 }): JapaneseAsmrTimingPlan {
   const { totalFrames, track } = input;
-  const merged: Line[] = [...mergeShortPauses(input.detected, 'detected'), ...mergeShortPauses(input.possible ?? [], 'possible')]
-    .sort((left, right) => left.startFrame - right.startFrame);
+  const merged = mergeShortPauses(input.detected, input.possible ?? []);
   const unreliableCuts: JapaneseAsmrSpeechInterval[] = [];
   const lines: Line[] = [];
   for (const line of merged) {
@@ -242,13 +241,21 @@ function applyBoosts(samples: Float32Array, boosts: readonly Boost[], windowStar
   return boosted;
 }
 
-function mergeShortPauses(intervals: readonly JapaneseAsmrSpeechInterval[], evidence: Line['evidence']): Line[] {
+function mergeShortPauses(detected: readonly JapaneseAsmrSpeechInterval[], possible: readonly JapaneseAsmrSpeechInterval[]): Line[] {
+  // Keep both passes in time order. A short detected word and its two 100 ms guards
+  // can fit inside MERGE_GAP, but are never a pause between two weak candidates.
+  const intervals: Line[] = [
+    ...detected.map(interval => ({ ...interval, evidence: 'detected' as const })),
+    ...possible.map(interval => ({ ...interval, evidence: 'possible' as const })),
+  ];
+  intervals.sort((left, right) => left.startFrame - right.startFrame);
   const lines: Line[] = [];
-  for (const { startFrame, endFrame } of intervals) {
+  for (const line of intervals) {
+    const { startFrame, endFrame, evidence } = line;
     const previous = lines.at(-1);
-    if (previous && startFrame - previous.endFrame < MERGE_GAP && endFrame - previous.startFrame <= TARGET_SAMPLES)
+    if (previous?.evidence === evidence && startFrame - previous.endFrame < MERGE_GAP && endFrame - previous.startFrame <= TARGET_SAMPLES)
       lines[lines.length - 1] = { ...previous, endFrame };
-    else lines.push({ startFrame, endFrame, evidence });
+    else lines.push(line);
   }
   return lines;
 }

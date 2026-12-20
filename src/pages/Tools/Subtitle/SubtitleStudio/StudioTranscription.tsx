@@ -6,6 +6,9 @@ import { speechResourceIsBusy } from '@/speech-resources/events';
 import type { LocalSubtitleManagedResourceSummary } from '@/subtitle-studio/transcription/ipc-contract';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { CueAudioButton } from './StudioCueAudio';
+import { cueAudioPlayer, reviewAudioScope } from '@/services/subtitle-studio/cue-audio-player';
+import { CUE_AUDIO_LIMITS } from '@/subtitle-studio/cue-audio';
 import { AlertCircle, AudioLines, Check, CircleHelp, CircleMinus, Clock, Copy, CornerDownRight, Cpu, Download, Ear, Ellipsis, ExternalLink, FolderOpen, Globe, HardDrive, Languages, ListOrdered, LoaderCircle, Music, Play, RefreshCw, RotateCcw, Settings2, SlidersHorizontal, Square, Subtitles, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -269,7 +272,7 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
       page => { if (active) setReviewState(page); },
       () => { if (active) setReviewState('error'); },
     );
-    return () => { active = false; };
+    return () => { active = false; cueAudioPlayer.stopFor(reviewAudioScope(reviewPage.taskId)); };
   }, [controller, reviewPage]);
   const [numericDrafts, setNumericDrafts] = useState(() => Object.fromEntries(numericFields.map(([key]) => [key, String(state.config.advanced[key])])) as Record<NumericKey, string>);
   const asmr = state.mode === 'japanese_asmr';
@@ -495,9 +498,10 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
         {reviewState === 'error' ? <p role="alert" className="studio-transcription-row-warning studio-review-message">{t('studio:transcription.asmr_review_error')}</p>
           : !reviewState ? <div className="studio-review-message"><LoaderCircle className="studio-spin size-4" /></div> :
           <ul className="studio-review-list" data-testid="studio-transcription-review-ranges">{reviewState.ranges.map((range, index) => {
-            const key = `${range.startMs}-${range.endMs}`;
+            const absoluteIndex = (reviewPage?.offset ?? 0) + index;
+            const key = `${absoluteIndex}-${range.startMs}-${range.endMs}`;
             const body = <>
-              <span className="studio-review-index">{(reviewPage?.offset ?? 0) + index + 1}</span>
+              <span className="studio-review-index">{absoluteIndex + 1}</span>
               <span className="studio-review-main">
                 <span className="studio-review-line"><span className="studio-review-time">{reviewTime(range.startMs)} – {reviewTime(range.endMs)}</span>
                   <Badge variant="outline">{t(ASMR_REVIEW_REASON[range.reason])}</Badge></span>
@@ -505,7 +509,13 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
               </span>
               {reviewPage?.documentId && <span className="studio-review-go" aria-hidden="true">{opening === key ? <LoaderCircle className="studio-spin" /> : <CornerDownRight />}</span>}
             </>;
-            return <li key={key}>{reviewPage?.documentId
+            return <li key={key}>
+              {reviewPage && <CueAudioButton data-testid="studio-transcription-review-play"
+                playKey={`${reviewAudioScope(reviewPage.taskId)}:${absoluteIndex}`}
+                request={{ taskId: reviewPage.taskId, index: absoluteIndex }}
+                label={t(range.endMs - range.startMs > CUE_AUDIO_LIMITS.clipMs ? 'studio:transcription.asmr_review_preview' : 'studio:transcription.asmr_review_play',
+                  { time: reviewTime(range.startMs), seconds: CUE_AUDIO_LIMITS.clipMs / 1000 })} />}
+              {reviewPage?.documentId
               ? <button type="button" className="studio-review-row" data-testid="studio-transcription-review-range" disabled={opening !== null}
                 aria-label={t('studio:transcription.asmr_review_locate', { time: reviewTime(range.startMs) })}
                 onClick={() => { void openDocument(reviewPage.documentId!, range.cue && { cueId: range.cue.id, index: range.cue.index }, key).then(opened => { if (opened) setReviewPage(null); }); }}>{body}</button>

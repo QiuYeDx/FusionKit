@@ -112,6 +112,21 @@ describe('Japanese ASMR segmentation', () => {
       [3_000, 5_000, 'detected'], [10_000, 12_000, 'possible']]);
   });
 
+  it.each([100, 120, 260, 280])('keeps weak candidates on opposite sides of a %d ms detected word separate', async length => {
+    const { plan } = await scan(3_000, () => 0.1, (_, position) => inside(position, [1_400, 1_400 + length]) ? 0.9 : 0.3);
+    expect(plan.intervals.map(({ startFrame, endFrame, evidence }) => [startFrame / 16, endFrame / 16, evidence])).toEqual([
+      [0, 1_300, 'possible'], [1_400, 1_400 + length, 'detected'], [1_500 + length, 3_000, 'possible'],
+    ]);
+    for (const [i, line] of plan.intervals.entries()) {
+      if (i) expect(line.retryStartFrame).toBeGreaterThanOrEqual(plan.intervals[i - 1]!.retryEndFrame);
+    }
+  });
+
+  it('still merges nearby weak detections within one gap', async () => {
+    const { plan } = await scan(3_000, () => 0.1, (_, position) => inside(position, [1_400, 1_700]) ? 0.01 : 0.3);
+    expect(plan.intervals).toMatchObject([{ startFrame: 0, endFrame: samples(3_000), evidence: 'possible' }]);
+  });
+
   it('listens again to quiet gaps with more gain', async () => {
     // A whisper at about -54 dB between normal speech, which the model hears only once it is louder.
     const amplitude = (position: number) => inside(position, [2_000, 4_000]) ? 0.2 : inside(position, [10_000, 12_000]) ? 0.002 : 0;

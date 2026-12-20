@@ -60,6 +60,16 @@ afterEach(async () => {
 });
 
 describe('Subtitle Studio transcription application IPC', () => {
+  it('limits review audio to a task and index with no caller-provided paths or times', async () => {
+    const client = attach(), taskId = randomUUID();
+    const read = adapter.runtime.tasks.readReviewAudio = vi.fn(async () => ({ kind: 'unavailable', reason: 'media_unavailable' }));
+    for (const extra of [{ index: -1 }, { index: 1.5 }, { path: 'private.wav' }, { startMs: 0, endMs: 80_000 }]) {
+      expect(await client.invoke('readTranscriptionReviewAudio', { taskId, index: 0, ...extra })).toMatchObject({ ok: false });
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(await client.invoke('readTranscriptionReviewAudio', { taskId, index: 50 })).toMatchObject({ ok: true });
+    expect(read).toHaveBeenCalledWith(client.key, taskId, 50, expect.any(Function));
+  });
   it('prepares durable translation recovery only for opted-in enqueue, without blocking media or plain transcription', async () => {
     const client = attach();
     let finish!: () => void;

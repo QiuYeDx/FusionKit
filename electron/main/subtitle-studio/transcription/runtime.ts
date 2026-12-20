@@ -195,7 +195,8 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
       const executor = new TranscriptionExecutor({ media, supervisor: server, runtimeEnvironment: environment, resolveCudaAccelerator, openAsmrHost: openJapaneseAsmrHost });
       tasks = createTranscriptionTaskService({ repository, inputs, leases, media, modelResolver: models, backendResolver, executor,
         automaticTranslation: dependencies.automaticTranslation, automaticKnowledge: dependencies.automaticKnowledge, automaticExport: dependencies.automaticExport,
-        describeAudioTrack });
+        describeAudioTrack, probeRetry: async (owner, fileToken, signal) =>
+          rememberProbe(owner, await media.probeDraft({ owner, fileToken, signal })).audioTracks });
     } else {
       // Retain the resource-only T03 host contract; no legacy job API is exposed.
       const exporter = new LocalSubtitleExporter(artifacts);
@@ -389,10 +390,9 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
       async retry(value: LocalSubtitleOwnerKey, taskId: string, overrides?: TranscriptionRetryOverrides) {
         const { current, owner, signal } = requireOwner(value);
         if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
-        const request = await current.tasks.prepareRetry(owner, taskId, overrides);
+        const request = await current.tasks.prepareRetry(owner, taskId, overrides, signal);
         const { fileToken } = request.files[0]!;
         try {
-          rememberProbe(owner, await current.media.probeDraft({ owner, fileToken, signal }));
           return await enqueue(owner, request);
         } catch (error) { current.inputs.revokeDraft(owner, fileToken); throw error; }
       },
@@ -405,6 +405,11 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
         const { current, owner } = requireOwner(value);
         if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
         return current.tasks.review(owner, taskId, offset, limit);
+      },
+      readReviewAudio(value: LocalSubtitleOwnerKey, taskId: string, index: number, read: Parameters<TranscriptionTaskService['readReviewAudio']>[3]) {
+        const { current, owner } = requireOwner(value);
+        if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
+        return completeOwner(owner, current.tasks.readReviewAudio(owner, taskId, index, read));
       },
       locateReview(value: LocalSubtitleOwnerKey, taskId: string, offset: number, limit: number) {
         const { current, owner } = requireOwner(value);

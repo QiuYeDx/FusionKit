@@ -58,6 +58,7 @@ export function createSubtitleStudioApi(ipc: { sendSync(channel: string, payload
     cancelTranscriptionResourceJob: request => invoke(STUDIO_CHANNELS.cancelTranscriptionResourceJob, request),
     enqueueTranscription: request => invoke(STUDIO_CHANNELS.enqueueTranscription, request),
     listTranscriptionReview: request => invoke(STUDIO_CHANNELS.listTranscriptionReview, request),
+    readTranscriptionReviewAudio: request => invoke(STUDIO_CHANNELS.readTranscriptionReviewAudio, request),
     listTranscriptionTasks: request => invoke(STUDIO_CHANNELS.listTranscriptionTasks, request),
     cancelTranscriptionTask: request => invoke(STUDIO_CHANNELS.cancelTranscriptionTask, request),
     removeTranscriptionTask: request => invoke(STUDIO_CHANNELS.removeTranscriptionTask, request),

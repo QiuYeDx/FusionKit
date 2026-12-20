@@ -257,7 +257,7 @@ export function registerSubtitleStudio(sharedResources?: SpeechResourceService, 
             await automaticTranslation.initialize(); alive();
           }
           const current = await ensureRuntime(); alive();
-          const value = await handleTranscriptionRequest({ method, payload, sender: event.sender,
+          const value = await handleTranscriptionRequest({ method, payload, sender: event.sender, clipper: cueAudio,
             owner: { webContentsId: event.sender.id, ownerSessionId: owner.capability }, runtime: current, alive });
           alive();
           return { ok: true, value };

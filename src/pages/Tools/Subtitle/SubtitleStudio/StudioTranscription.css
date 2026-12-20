@@ -137,6 +137,9 @@
 .studio-transcription-review-dialog [data-dialog-body-measure] { padding: 6px; }
 .studio-review-header { display: grid; gap: 2px; padding: 12px 48px 10px 12px; }
 .studio-review-list { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.studio-review-list > li { display: flex; align-items: center; min-width: 0; gap: 2px; padding-left: 6px; }
+.studio-review-list .studio-cue-audio-button { flex: 0 0 26px; width: 26px; height: 26px; }
+.studio-review-list .studio-cue-audio-button > svg.studio-cue-audio-ring { inset: 3px; }
 .studio-review-message { display: flex; justify-content: center; margin: 0; padding: 18px 8px; }
 .studio-review-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; font: inherit; transition: background-color 150ms ease-out; }
 button.studio-review-row { cursor: pointer; }

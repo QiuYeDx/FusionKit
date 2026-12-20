@@ -107,6 +107,7 @@ export const STUDIO_CHANNELS = {
   enqueueTranscription: 'subtitle-studio:enqueue-transcription',
   listTranscriptionTasks: 'subtitle-studio:list-transcription-tasks',
   listTranscriptionReview: 'subtitle-studio:list-transcription-review',
+  readTranscriptionReviewAudio: 'subtitle-studio:read-transcription-review-audio',
   cancelTranscriptionTask: 'subtitle-studio:cancel-transcription-task',
   removeTranscriptionTask: 'subtitle-studio:remove-transcription-task',
   retryTranscriptionTask: 'subtitle-studio:retry-transcription-task',
@@ -131,6 +132,7 @@ export const transcriptionRequestSchemas = {
   enqueueTranscription: enqueueTranscriptionRequestSchema,
   listTranscriptionTasks: z.object({}).strict(),
   listTranscriptionReview: z.object({ taskId: idSchema, offset: z.number().int().min(0).max(200_000), limit: z.number().int().min(1).max(100) }).strict(),
+  readTranscriptionReviewAudio: z.object({ taskId: idSchema, index: z.number().int().min(0).max(200_000) }).strict(),
   cancelTranscriptionTask: z.object({ taskId: idSchema }).strict(),
   removeTranscriptionTask: z.object({ taskId: idSchema }).strict(),
   // A failed or empty task again, from its own file and settings; an audio type or device instead when given.
@@ -268,6 +270,7 @@ export interface SubtitleStudioApi {
   cancelTranscriptionResourceJob(request: z.infer<typeof requestSchemas.cancelTranscriptionResourceJob>): Promise<StudioResult<{ cancelled: boolean }>>;
   enqueueTranscription(request: z.infer<typeof requestSchemas.enqueueTranscription>): Promise<StudioResult<TranscriptionBatchAdmission>>;
   listTranscriptionReview(request: z.infer<typeof requestSchemas.listTranscriptionReview>): Promise<StudioResult<{ readonly total: number; readonly ranges: readonly JapaneseAsmrReviewItem[] }>>;
+  readTranscriptionReviewAudio(request: z.infer<typeof requestSchemas.readTranscriptionReviewAudio>): Promise<StudioResult<CueAudioResult>>;
   listTranscriptionTasks(request: z.infer<typeof requestSchemas.listTranscriptionTasks>): Promise<StudioResult<readonly TranscriptionTaskSummary[]>>;
   cancelTranscriptionTask(request: z.infer<typeof requestSchemas.cancelTranscriptionTask>): Promise<StudioResult<TranscriptionTaskSummary>>;
   removeTranscriptionTask(request: z.infer<typeof requestSchemas.removeTranscriptionTask>): Promise<StudioResult<null>>;

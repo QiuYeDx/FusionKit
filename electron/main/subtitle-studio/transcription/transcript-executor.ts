@@ -1398,15 +1398,41 @@ export class TranscriptionExecutor {
       } finally { await this.#media.disposeWindow(window); }
     };
 
+    const finish = (index: number, text: string) => {
+      const interval = plan.intervals[index]!;
+      bytes += Buffer.byteLength(text);
+      if (bytes > LOCAL_SUBTITLE_PRODUCTION_CONTRACT.transcript.maxServerResponseBytes || text.length > LOCAL_SUBTITLE_LIMITS.maxCueTextChars)
+        throw createLocalSubtitleError("limit_exceeded", "ASMR transcript text exceeds the allowed size.", { stage: "transcribing" });
+      if (text) segments.push({ id: `asmr-${index + 1}`, startMs: asmrMs(interval.startFrame), endMs: asmrMs(interval.endFrame), text });
+      done++;
+      context.updateAsmr?.({ stage: "recognizing", done, total }, 60 + 35 * done / total);
+    };
+
+    // Native decoding is stateful. Keep the primary requests in their original
+    // order, without inserting retries or new candidates between working lines.
+    const pending: number[] = [];
     context.updateAsmr?.({ stage: "recognizing", done, total }, 60);
     for (const [index, interval] of plan.intervals.entries()) {
       throwIfCancelled(context.signal);
+      if (interval.evidence === "detected") {
+        const { text } = await decode(interval, `asmr-${index + 1}`, "first");
+        // A bare ellipsis is common for quiet audio. Don't export or translate
+        // it as a successful line. Keep even single-syllable replies like うん.
+        if (/[\p{L}\p{N}]/u.test(text)) {
+          finish(index, text);
+          continue;
+        }
+      }
+      pending.push(index);
+    }
+    for (const index of pending) {
+      throwIfCancelled(context.signal);
+      const interval = plan.intervals[index]!;
       const windowKey = `asmr-${index + 1}`;
       const { evidence } = interval;
       let text = "";
-      const first = evidence === "possible" ? undefined : await decode(interval, windowKey, "first");
-      if (first?.text && evidence === "detected") text = first.text;
-      else if (first?.text) {
+      const first = evidence === "long_speech" ? await decode(interval, windowKey, "first") : undefined;
+      if (first && /[\p{L}\p{N}]/u.test(first.text)) {
         const verdict = judgeJapaneseAsmrReading(first, interval);
         if (verdict === "accepted") text = first.text;
         else if (verdict === "uncertain") review.push(reviewRange(interval, "uncertain"));
@@ -1423,13 +1449,9 @@ export class TranscriptionExecutor {
         else if (evidence !== "possible") review.push(reviewRange(interval, "empty"));
         else if (verdict === "uncertain") review.push(reviewRange(interval, "uncertain"));
       }
-      bytes += Buffer.byteLength(text);
-      if (bytes > LOCAL_SUBTITLE_PRODUCTION_CONTRACT.transcript.maxServerResponseBytes || text.length > LOCAL_SUBTITLE_LIMITS.maxCueTextChars)
-        throw createLocalSubtitleError("limit_exceeded", "ASMR transcript text exceeds the allowed size.", { stage: "transcribing" });
-      if (text) segments.push({ id: windowKey, startMs: asmrMs(interval.startFrame), endMs: asmrMs(interval.endFrame), text });
-      done++;
-      context.updateAsmr?.({ stage: "recognizing", done, total }, 60 + 35 * done / total);
+      finish(index, text);
     }
+    segments.sort((left, right) => left.startMs - right.startMs);
     review.sort((left, right) => left.startMs - right.startMs);
     return { segments, review };
   }

@@ -2578,6 +2578,12 @@ describe("Studio Japanese/ASMR recognition", () => {
     expect(review(result)).toEqual([{ startMs: 6_000, endMs: 8_000, reason: "empty" }, { startMs: 20_000, endMs: 50_000, reason: "too_long" }]);
   });
 
+  it("can publish both recovered lines around a very short detected word", async () => {
+    const { result } = await run(3_000, [speech(1_400, 1_520, 0.9), speech(0, 3_000, 0.3)],
+      window => heard(window.coreStartMs === 0 ? "おはよう" : window.coreStartMs === 1_400 ? "はい" : "お元気ですか"));
+    expect(cues(result)).toEqual([[0, 1_300, "おはよう"], [1_400, 1_520, "はい"], [1_620, 3_000, "お元気ですか"]]);
+  });
+
   it("drops a weak interval whose text changes between readings", async () => {
     const { result } = await run(12_000, [speech(5_000, 7_000, 0.35)], (_window, _retry, attempt) => heard(attempt === 1 ? "ご視聴ありがとう" : "そうだったんだね"));
     expect(result).toMatchObject({ status: "no_content", asmrReview: [] });
@@ -2586,6 +2592,26 @@ describe("Studio Japanese/ASMR recognition", () => {
   it("still reports a line that stays empty", async () => {
     const { result } = await run(12_000, [speech(1_000, 3_000, 0.9)], () => undefined);
     expect(result).toMatchObject({ status: "no_content", asmrReview: [{ startMs: 1_000, endMs: 3_000, reason: "empty" }] });
+  });
+
+  it("keeps primary request order stable and recovers only confirmed words from punctuation", async () => {
+    const order: number[] = [];
+    const { result, updateAsmr } = await run(12_000, [speech(0, 500, 0.3), speech(1_000, 2_000, 0.95),
+      speech(3_000, 4_000, 0.95), speech(5_000, 6_000, 0.95)], (window, retry) => {
+      order.push(window.coreStartMs);
+      if (!window.coreStartMs) return heard("おはよう");
+      if (window.coreStartMs === 1_000) return heard(retry ? "こんにちは" : "…");
+      return heard(window.coreStartMs === 3_000 ? "うん" : "…♡");
+    });
+    expect(order).toEqual([1_000, 3_000, 5_000, 0, 0, 1_000, 1_000, 5_000]);
+    expect(cues(result)).toEqual([[0, 500, "おはよう"], [1_000, 2_000, "こんにちは"], [3_000, 4_000, "うん"]]);
+    expect(review(result)).toEqual([{ startMs: 5_000, endMs: 6_000, reason: "empty" }]);
+    expect(updateAsmr.mock.lastCall).toEqual([{ stage: "recognizing", done: 4, total: 4 }, 95]);
+  });
+
+  it("returns review ranges without a document when only punctuation was heard", async () => {
+    const { result } = await run(3_000, [speech(1_000, 2_000, 0.9)], () => heard("…"));
+    expect(result).toMatchObject({ status: "no_content", asmrReview: [{ startMs: 1_000, endMs: 2_000, reason: "empty" }] });
   });
 });
 

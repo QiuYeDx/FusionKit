@@ -1,5 +1,7 @@
 import { BrowserWindow, dialog, type WebContents } from 'electron';
 import path from 'node:path';
+import { CUE_AUDIO_LIMITS, paddedCueAudioRange } from '../../../src/subtitle-studio/cue-audio';
+import type { CueAudioClipper } from './cue-audio-clip';
 import { StudioError, type ErrorCode } from '../../../src/subtitle-studio/domain';
 import { requestSchemas, type TranscriptionMediaSelection, type TranscriptionResourceJob, type TranscriptionRetryResult } from '../../../src/subtitle-studio/ipc-contract';
 import { STUDIO_TRANSCRIPTION_MAX_FILES } from '../../../src/subtitle-studio/transcription/task-contract';
@@ -62,6 +64,7 @@ export async function authorizeTranscriptionMedia(selections: readonly NativeInp
 
 /** Main-selected paths never become renderer inputs; every operation is owner-bound. */
 export async function handleTranscriptionRequest(input: {
+  clipper?: Pick<CueAudioClipper, 'claim' | 'decode'>;
   method: string; payload: unknown; sender: WebContents; owner: LocalSubtitleOwnerKey;
   runtime: TranscriptionRuntime; alive: () => void;
 }): Promise<unknown> {
@@ -116,6 +119,23 @@ export async function handleTranscriptionRequest(input: {
   if (method === 'deleteTranscriptionResource') return runtime.resources.delete(owner, requestSchemas.deleteTranscriptionResource.parse(payload).resourceId);
   if (method === 'cancelTranscriptionResourceJob') return runtime.resources.cancel(owner, requestSchemas.cancelTranscriptionResourceJob.parse(payload).jobId);
   if (method === 'enqueueTranscription') return runtime.tasks.enqueue(owner, requestSchemas.enqueueTranscription.parse(payload));
+  if (method === 'readTranscriptionReviewAudio') {
+    const { taskId, index } = requestSchemas.readTranscriptionReviewAudio.parse(payload);
+    const { clipper } = input;
+    if (!clipper) throw new StudioError('needs_configuration');
+    const lane = `${owner.webContentsId}:play`;
+    const ticket = clipper.claim(lane);
+    return runtime.tasks.readReviewAudio(owner, taskId, index, async (file, ordinal, range) => {
+      alive();
+      const startMs = range.startMs, endMs = Math.min(range.endMs, startMs + CUE_AUDIO_LIMITS.clipMs);
+      const truncated = endMs < range.endMs;
+      const { clipStartMs, clipEndMs } = paddedCueAudioRange({ startMs, endMs, truncated }, 1000);
+      const decoded = await clipper.decode(lane, ticket, file, clipStartMs, clipEndMs, 1, undefined, ordinal);
+      alive();
+      return decoded.kind === 'wav' ? { kind: 'clip', bytes: decoded.bytes, mimeType: 'audio/wav', revision: 1,
+        startMs, endMs, truncated, clipStartMs, clipEndMs, tempo: 1 } : decoded;
+    });
+  }
   if (method === 'listTranscriptionReview') {
     const { taskId, offset, limit } = requestSchemas.listTranscriptionReview.parse(payload);
     return runtime.tasks.locateReview(owner, taskId, offset, limit);

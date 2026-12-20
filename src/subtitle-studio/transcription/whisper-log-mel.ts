@@ -46,29 +46,56 @@ function createMelFilters() {
 
 const MEL_FILTERS = createMelFilters();
 const WINDOW = Float32Array.from({ length: WHISPER_N_FFT }, (_, index) => 0.5 - 0.5 * Math.cos(2 * Math.PI * index / WHISPER_N_FFT));
-const COSINES = new Float64Array(FFT_BINS * WHISPER_N_FFT);
-const SINES = new Float64Array(COSINES.length);
-for (let bin = 0; bin < FFT_BINS; bin += 1) {
-  for (let sample = 0; sample < WHISPER_N_FFT; sample += 1) {
-    const angle = 2 * Math.PI * bin * sample / WHISPER_N_FFT;
-    const index = bin * WHISPER_N_FFT + sample;
-    COSINES[index] = Math.cos(angle);
-    SINES[index] = Math.sin(angle);
+
+// Whisper uses exactly 400 samples. Padding to a power of two would move the
+// frequency bins. Combine interleaved subtransforms of length 5, 25, 100 and 400.
+function fftStage(size: number, radix: number) {
+  const stride = WHISPER_N_FFT / size;
+  const bins = size === WHISPER_N_FFT ? FFT_BINS : size;
+  const cos = new Float64Array(bins * radix);
+  const sin = new Float64Array(bins * radix);
+  for (let bin = 0; bin < bins; bin++) {
+    for (let j = 0; j < radix; j++) {
+      const angle = -2 * Math.PI * bin * j / size;
+      cos[bin * radix + j] = Math.cos(angle);
+      sin[bin * radix + j] = Math.sin(angle);
+    }
   }
+  return { stride, bins, radix, subSize: size / radix, cos, sin };
 }
 
-function powerSpectrum(frame: Float32Array, spectrum: Float32Array): void {
-  for (let bin = 0; bin < FFT_BINS; bin += 1) {
-    let real = 0;
-    let imaginary = 0;
-    const offset = bin * WHISPER_N_FFT;
-    for (let sample = 0; sample < WHISPER_N_FFT; sample += 1) {
-      const value = frame[sample]!;
-      real += value * COSINES[offset + sample]!;
-      imaginary -= value * SINES[offset + sample]!;
+const STAGES = [fftStage(5, 5), fftStage(25, 5), fftStage(100, 4), fftStage(400, 4)];
+
+/** Reuse both complex buffers for all 3,000 frames. The first stage reads only real samples. */
+function createPowerSpectrum() {
+  const real = new Float64Array(WHISPER_N_FFT), imag = new Float64Array(WHISPER_N_FFT);
+  const workReal = new Float64Array(WHISPER_N_FFT), workImag = new Float64Array(WHISPER_N_FFT);
+  return (frame: Float32Array, spectrum: Float32Array) => {
+    real.set(frame);
+    imag.fill(0);
+    let re = real, im = imag, outRe = workReal, outIm = workImag;
+    for (const { stride, bins, radix, subSize, cos, sin } of STAGES) {
+      for (let bin = 0; bin < bins; bin++) {
+        // Each lane is one transform. Its inputs are the same frequency
+        // (modulo the preceding transform length) from the radix child lanes.
+        const base = (bin % subSize) * radix * stride;
+        for (let lane = 0; lane < stride; lane++) {
+          let r = re[base + lane]!, i = im[base + lane]!;
+          for (let j = 1; j < radix; j++) {
+            const index = base + lane + j * stride;
+            const c = cos[bin * radix + j]!, s = sin[bin * radix + j]!;
+            r += re[index]! * c - im[index]! * s;
+            i += re[index]! * s + im[index]! * c;
+          }
+          outRe[bin * stride + lane] = r;
+          outIm[bin * stride + lane] = i;
+        }
+      }
+      [re, outRe] = [outRe, re];
+      [im, outIm] = [outIm, im];
     }
-    spectrum[bin] = real * real + imaginary * imaginary;
-  }
+    for (let bin = 0; bin < FFT_BINS; bin++) spectrum[bin] = re[bin]! ** 2 + im[bin]! ** 2;
+  };
 }
 
 /** Compute the CPU log-mel layout expected by the Whisper VAD ONNX graph. */
@@ -78,6 +105,7 @@ export function computeWhisperLogMel(audio: Float32Array, frameCount = WHISPER_M
   const mel = new Float32Array(WHISPER_FEATURE_SIZE * frameCount);
   const frame = new Float32Array(WHISPER_N_FFT);
   const spectrum = new Float32Array(FFT_BINS);
+  const powerSpectrum = createPowerSpectrum();
   const source = audio.subarray(0, SAMPLE_COUNT);
   for (let time = 0; time < frameCount; time += 1) {
     const start = time * WHISPER_HOP_LENGTH - WHISPER_N_FFT / 2;
