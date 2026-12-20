@@ -1,15 +1,17 @@
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { RecorderCommands } from '../../electron/main/audio-recorder/commands';
+import { defaultPreferences } from '../../electron/main/audio-recorder/settings';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RECORDER_LIMITS, type LevelEvent, type RecorderSnapshot, type ShortcutsState, type StartRequest } from '../../src/audio-recorder/contract';
+import { RECORDER_LIMITS, recorderSnapshotSchema, type LevelEvent, type RecorderSnapshot, type ShortcutsState, type StartRequest } from '../../src/audio-recorder/contract';
 import { FinalizeError, RecordingFinalizer, type FfmpegRunner } from '../../electron/main/audio-recorder/finalize';
 import type { PcmBlock } from '../../electron/main/audio-recorder/pcm';
 import { RecorderError, RecorderService, recordingBaseName } from '../../electron/main/audio-recorder/service';
 import { SourceStartError, type PcmFrameSource, type SourceEndReason, type SourceOrigin, type SourceStart } from '../../electron/main/audio-recorder/source';
 import { SessionStore } from '../../electron/main/audio-recorder/store';
 import { Spool } from '../../electron/main/audio-recorder/spool';
-import { parseWavHeader, WAV_HEADER_BYTES } from '../../electron/main/audio-recorder/wav';
+import { parseWavHeader, wavHeader, WAV_HEADER_BYTES } from '../../electron/main/audio-recorder/wav';
 
 class FakeSource implements PcmFrameSource {
   blockListener: ((block: PcmBlock) => void) | null = null;
@@ -61,14 +63,15 @@ const SHORTCUTS: ShortcutsState = {
   },
 };
 
-function createService(finalizer = new RecordingFinalizer({ run: (tool, args, limits) => ffmpeg.run(tool, args, limits) }), heartbeatMs?: number) {
+function createService(finalizer = new RecordingFinalizer({ run: (tool, args, limits) => ffmpeg.run(tool, args, limits) }), heartbeatMs?: number,
+  sleep: (ms: number) => Promise<void> = async () => undefined) {
   return new RecorderService({
     heartbeatMs, muteApp,
     source, store, finalizer, outputDirectory: () => ({ path: output, isDefault: false }),
     shortcuts: () => SHORTCUTS,
     power: { start: () => 7, stop: () => undefined },
     now: () => clock, epoch: () => new Date(2026, 11, 12, 16, 45, 12).getTime(),
-    freeDiskBytes: async () => free, newId: () => `rec-${++counter}`, sleep: async () => undefined,
+    freeDiskBytes: async () => free, newId: () => `rec-${++counter}`, sleep,
     emit: snapshot => snapshots.push(snapshot), emitLevel: level => levels.push(level), log: () => undefined,
   });
 }
@@ -378,9 +381,9 @@ describe('after a crash', () => {
     // A writer killed mid-recording: placeholder header, three seconds of data, journal still "recording".
     const id = 'crashed-1';
     await store.ensure(id);
-    const spool = await Spool.create(store.audioPath(id), { sampleRate: 48_000, channels: 2 });
-    spool.append(Buffer.alloc(48_000 * 4 * 3));
-    await spool.flush();
+    await writeFile(store.audioPath(id), Buffer.concat([
+      wavHeader({ sampleRate: 48_000, channels: 2 }, 0), Buffer.alloc(48_000 * 4 * 3),
+    ]));
     await store.write({
       version: 1, id, state: 'recording', createdAt: 5, format: 'wav', bitrateKbps: 192, sampleRate: 48_000, channels: 2, durationMs: 0,
       baseName: 'Recording crashed', outputDirectory: output, publishedPath: null, sizeBytes: null, failure: null, warning: null,
@@ -630,4 +633,404 @@ describe('keeping the application silent where the capture cannot leave it out',
     expect(windows.keepsAppSilent).toBe(true);
     await windows.discardActive();
   });
+});
+
+// Opt-in fault injection. No system capture, no changing real permissions and no filling the disk.
+describe.runIf(process.env.FUSIONKIT_RECORDER_STABILITY === '1')('recorder stability', () => {
+  const cutOff = async () => {
+    const service = createService();
+    await service.start(request());
+    feed(2);
+    await service.shutdown();
+    const id = 'rec-1';
+    const audio = await readFile(store.audioPath(id));
+    expect(audio.length).toBe(WAV_HEADER_BYTES + 384000);
+    return { id, audio };
+  };
+
+  const assertPreserved = async (id: string, original: Buffer) => {
+    const data = await readFile(store.audioPath(id));
+    expect(data.equals(original)).toBe(true);
+  };
+
+  it('retains valid PCM when the journal is malformed but a temporary copy survives', async () => {
+    const { id, audio } = await cutOff();
+    await writeFile(store.journalPath(id) + '.tmp', await readFile(store.journalPath(id)));
+    await writeFile(store.journalPath(id), '{"version":');
+    const next = createService();
+    await next.initialize();
+    expect(next.snapshot().recordings[0]).toMatchObject({ id, status: 'interrupted', durationMs: 2000, fileName: 'Recording 2026-12-12 16.45.12.wav' });
+    await assertPreserved(id, audio);
+  });
+
+  it('reconstructs an orphaned WAV even when neither journal is usable', async () => {
+    const { id, audio } = await cutOff();
+    const wrong = { ...await store.read(id), id: 'other', format: 'mp3' };
+    await writeFile(store.journalPath(id), JSON.stringify(wrong));
+    await writeFile(store.journalPath(id) + '.tmp', 'broken');
+    const next = createService();
+    await next.initialize();
+    expect(next.snapshot().recordings[0]).toMatchObject({ id, format: 'wav', status: 'interrupted' });
+    next.recover(id);
+    await settle(next, s => s.recordings[0]?.status === 'done');
+    expect((await readFile(next.publishedPath(id)!)).equals(audio)).toBe(true);
+  });
+
+  it('keeps the session for a later retry if the spool is temporarily inaccessible', async () => {
+    const { id, audio } = await cutOff();
+    const probe = await open(store.audioPath(id), 'r');
+    const proto = Object.getPrototypeOf(probe);
+    await probe.close();
+    const read = vi.spyOn(proto, 'read').mockRejectedValueOnce(Object.assign(new Error('I/O failure'), { code: 'EIO' }));
+    const next = createService();
+    try {
+      await next.initialize();
+      expect(read).toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+    await assertPreserved(id, audio);
+    expect(next.snapshot().recordings[0]).toMatchObject({ id, status: 'failed', failure: 'recovery_failed' });
+    next.recover(id);
+    await settle(next, s => s.recordings[0]?.status === 'done');
+    expect((await readFile(next.publishedPath(id)!)).equals(audio)).toBe(true);
+  });
+
+  it('keeps corrupt nonempty spools intact through a failed retry', async () => {
+    const { id, audio } = await cutOff();
+    audio.fill(0, 0, 4);
+    await writeFile(store.audioPath(id), audio);
+    const next = createService();
+    await next.initialize();
+    next.recover(id);
+    await settle(next, s => s.recordings[0]?.status === 'failed');
+    await assertPreserved(id, audio);
+    expect(next.publishedPath(id)).toBeNull();
+  });
+
+  it('exposes all unfinished sessions even if more than 100 must be recovered', async () => {
+    const { id, audio } = await cutOff();
+    const template = (await store.read(id))!;
+    for (let i = 0; i < 100; i++) {
+      const key = 'pending-' + i;
+      await store.ensure(key);
+      await store.write({ ...template, id: key });
+      await writeFile(store.audioPath(key), audio.subarray(0, 444));
+    }
+    const next = createService();
+    await next.initialize();
+    expect(recorderSnapshotSchema.parse(next.snapshot()).recordings).toHaveLength(101);
+    expect(await next.clearFinished()).toBe(0);
+  }, 15000);
+
+  it('keeps a still-recoverable item visible after 30 later finished recordings', async () => {
+    const { id } = await cutOff();
+    const old = (await store.read(id))!;
+    for (let i = 1; i <= RECORDER_LIMITS.historyItems; i++) {
+      const finished = { ...old, id: 'done-' + i, state: 'published' as const, createdAt: old.createdAt + i, publishedPath: path.join(output, i + '.wav') };
+      await store.ensure(finished.id);
+      await store.write(finished);
+    }
+    const next = createService();
+    await next.initialize();
+    const visible = next.snapshot().recordings.some(item => item.id === id);
+    expect(next.snapshot().recordings).toHaveLength(31);
+    expect(next.snapshot().recordings[0].id).toBe(id);
+    expect((await stat(store.audioPath(id))).size).toBeGreaterThan(44);
+    await next.clearFinished();
+    expect(next.snapshot().recordings[0]?.id).toBe(id);
+    expect(visible).toBe(true);
+  });
+
+  it('retains a just-recovered recording after a full history and another restart', async () => {
+    const { id } = await cutOff();
+    const saved = (await store.read(id))!;
+    const originalDate = saved.createdAt - 60_000;
+    await store.write({ ...saved, createdAt: originalDate });
+    for (let i = 1; i <= RECORDER_LIMITS.historyItems; i++) {
+      const key = 'history-' + i;
+      await store.ensure(key);
+      await store.write({ ...saved, id: key, state: 'published', createdAt: originalDate + 1000 * i, publishedPath: path.join(output, key + '.wav') });
+    }
+    const next = createService();
+    await next.initialize();
+    next.recover(id);
+    await settle(next, state => state.recordings[0]?.id === id && state.recordings[0].status === 'done');
+    const restarted = createService();
+    await restarted.initialize();
+    const { recordings } = restarted.snapshot();
+    expect(recordings).toHaveLength(RECORDER_LIMITS.historyItems);
+    expect(recordings[0]).toMatchObject({ id, status: 'done', createdAt: originalDate, fileAvailable: true });
+    expect(recordings.some(item => item.id === 'history-1')).toBe(false);
+  });
+
+  it('requires two discard presses for the current recording even if the previous one was armed', async () => {
+    const service = createService();
+    const commands = new RecorderCommands({ service, preferences: defaultPreferences, notify: () => {}, now: () => clock });
+    await service.start(request());
+    feed(1);
+    await commands.run('discard');
+    await service.stop();
+    await settle(service, s => s.recordings[0]?.status === 'done');
+    await service.start(request());
+    feed(1);
+    await commands.run('discard');
+    const after = service.snapshot();
+    await service.shutdown();
+    expect(after.phase).toBe('recording');
+  });
+
+  it('never pads time spent waiting for the first audible block across a frame gap', async () => {
+    const service = createService();
+    await service.start(request({ startOnSound: true }));
+    feed(0.3, 0);
+    clock += 30_000;
+    feed(1);
+    await service.stop();
+    const done = await settle(service, s => s.recordings[0]?.status === 'done');
+    expect(done.recordings[0].durationMs).toBeLessThanOrEqual(1300);
+  });
+
+  it('bounds pre-roll by frame count even if silent callbacks arrive in a burst', async () => {
+    const service = createService();
+    await service.start(request({ startOnSound: true }));
+    for (let i = 0; i < 20; i++) source.block(0);
+    feed(1);
+    await service.stop();
+    const saved = await settle(service, s => s.recordings[0]?.status === 'done');
+    expect(saved.recordings[0].durationMs).toBe(1300);
+  });
+
+  it('stops on the duration limit even if no first frame arrives, without publishing silence', async () => {
+    const service = createService(undefined, 10);
+    await service.start(request({ maxDurationMin: 5 }));
+    clock += 301000;
+    try {
+      const ended = await settle(service, s => s.phase === 'idle' && s.recordings[0]?.status === 'failed');
+      expect(ended.recordings[0]).toMatchObject({ failure: 'empty_recording', durationMs: 0 });
+      expect(service.publishedPath('rec-1')).toBeNull();
+    } finally { await service.shutdown(); }
+  });
+
+  it('excludes the wait for sound and paused time from the duration limit', async () => {
+    const service = createService(undefined, 10);
+    await service.start(request({ startOnSound: true, maxDurationMin: 5 }));
+    clock += 330000;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(service.snapshot().waitingForSound).toBe(true);
+    feed(1);
+    service.pause();
+    clock += 330000;
+    service.resume();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(service.snapshot().phase).toBe('recording');
+    feed(1);
+    await service.stop();
+    const done = await settle(service, s => s.recordings[0]?.status === 'done');
+    expect(done.recordings[0].durationMs).toBe(2000);
+  });
+
+  it('keeps one complete spool when a stop overlaps shutdown', async () => {
+    const service = createService();
+    await service.start(request());
+    feed(2);
+    await Promise.all([service.stop(), service.shutdown()]);
+    const next = createService();
+    await next.initialize();
+    expect(next.snapshot().recordings).toMatchObject([{ status: 'interrupted', durationMs: 2000 }]);
+  });
+
+  it('restarts a new recording that loses its source during the previous retry delay', async () => {
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const service = createService(undefined, undefined, () => waiting);
+    await service.start(request());
+    feed(1);
+    source.endListener!('track_ended');
+    await service.stop();
+    await service.start(request());
+    source.endListener!('track_ended');
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    const starts = source.starts;
+    await service.shutdown();
+    expect(starts).toBe(3);
+  });
+
+  it('respects the five minute cap when the source stops delivering frames without ending', async () => {
+    const service = createService(undefined, 25);
+    await service.start(request({ maxDurationMin: 5, channels: 1 }));
+    feed(1);
+    clock += 310_000;
+    await vi.waitFor(async () => expect((await store.read('rec-1'))?.durationMs).toBeGreaterThan(0));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const phase = service.snapshot().phase;
+    if (phase === 'recording') await service.discardActive();
+    else await service.shutdown();
+    expect(phase).toBe('idle');
+  });
+
+  it('finishes a short filesystem write before accepting the next PCM block', async () => {
+    const service = createService();
+    await service.start(request());
+    const probe = await open(store.audioPath('rec-1'), 'r');
+    const proto = Object.getPrototypeOf(probe);
+    await probe.close();
+    const original = proto.write;
+    const write = vi.spyOn(proto, 'write').mockImplementationOnce(function (this: typeof probe, data, offset, _length, position) {
+      return original.call(this, data, offset, 77, position);
+    });
+    try {
+      feed(1);
+      await service.stop();
+    } finally { write.mockRestore(); }
+    await settle(service, s => s.recordings[0]?.status === 'done');
+    const wav = await readFile(service.publishedPath('rec-1')!);
+    expect(wav.length).toBe(WAV_HEADER_BYTES + 192000);
+    expect(wav.subarray(WAV_HEADER_BYTES, WAV_HEADER_BYTES + 19200).equals(wav.subarray(WAV_HEADER_BYTES + 19200, WAV_HEADER_BYTES + 38400))).toBe(true);
+  });
+
+  it('never reports success for a header-only WAV when the first audio write hits ENOSPC', async () => {
+    const service = createService();
+    await service.start(request());
+    const probe = await open(store.audioPath('rec-1'), 'r');
+    const proto = Object.getPrototypeOf(probe);
+    await probe.close();
+    const write = vi.spyOn(proto, 'write').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+    try {
+      feed(1);
+      await service.stop();
+      expect(write).toHaveBeenCalled();
+    } finally { write.mockRestore(); }
+    const item = (await settle(service, s => s.recordings[0]?.status !== 'encoding')).recordings[0];
+    console.log('ENOSPC', item.status, item.sizeBytes, item.durationMs, item.warning);
+    expect(item).toMatchObject({ status: 'failed', failure: 'empty_recording', durationMs: 0, sizeBytes: null });
+    expect(service.publishedPath(item.id)).toBeNull();
+  });
+
+  it('saves once after an unusable destination is replaced, including across a restart', async () => {
+    await writeFile(output, 'occupied');
+    const service = createService();
+    await service.start(request());
+    feed(2);
+    await service.stop();
+    const id = (await settle(service, s => s.recordings[0]?.status === 'failed')).recordings[0].id;
+    expect(await readFile(output, 'utf8')).toBe('occupied');
+    const pcm = await readFile(store.audioPath(id));
+    output = path.join(root, 'another');
+    const next = createService();
+    await next.initialize();
+    next.recover(id);
+    expect(() => next.recover(id)).toThrow();
+    const item = (await settle(next, s => s.recordings[0]?.status === 'done')).recordings[0];
+    expect(await readdir(output)).toEqual([item.fileName]);
+    expect((await readFile(path.join(output, item.fileName))).equals(pcm)).toBe(true);
+  });
+
+  it('repairs the last good PCM frames before publishing after a mid-recording disk error', async () => {
+    const service = createService();
+    await service.start(request());
+    feed(2);
+    const file = store.audioPath('rec-1');
+    await vi.waitFor(async () => expect((await stat(file)).size).toBe(WAV_HEADER_BYTES + 384000));
+    const probe = await open(file, 'r');
+    const proto = Object.getPrototypeOf(probe);
+    await probe.close();
+    const write = vi.spyOn(proto, 'write').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+    try {
+      feed(1);
+      await service.stop();
+      expect(write).toHaveBeenCalled();
+    } finally { write.mockRestore(); }
+    const item = (await settle(service, s => s.recordings[0]?.status !== 'encoding')).recordings[0];
+    if (item.status === 'failed' || item.status === 'interrupted') {
+      expect((await stat(file)).size).toBe(WAV_HEADER_BYTES + 384000);
+      return;
+    }
+    const wav = await readFile(path.join(output, item.fileName));
+    const header = parseWavHeader(wav)!;
+    console.log('mid-write ENOSPC', JSON.stringify({ status: item.status, claimedMs: item.durationMs, actualMs: (wav.length - WAV_HEADER_BYTES) / 192, header: header.dataBytesInHeader }));
+    expect(header.dataBytesInHeader).toBe(wav.length - WAV_HEADER_BYTES);
+    expect(item.durationMs).toBe(2000);
+  });
+
+  it('interrupts a pending encode on shutdown and clears the partial before retrying', async () => {
+    const { partialFileName } = await import('../../electron/main/audio-recorder/finalize');
+    const first = createService(new RecordingFinalizer({ run: async (_tool, args, limits) => {
+      await writeFile(args.at(-1)!, 'unfinished');
+      if (!limits.signal?.aborted) await new Promise(resolve => limits.signal!.addEventListener('abort', resolve, { once: true }));
+      return { aborted: true } as never;
+    } }));
+    await first.start(request({ format: 'flac' }));
+    feed(2);
+    await first.stop();
+    const partial = path.join(output, partialFileName('rec-1'));
+    await vi.waitFor(async () => expect(await readFile(partial, 'utf8')).toBe('unfinished'));
+    await first.shutdown();
+    expect(await readdir(output)).toEqual([]);
+    // The next run may also find a partial left behind by a hard kill.
+    await writeFile(partial, 'stale');
+    const second = createService();
+    await second.initialize();
+    expect(second.snapshot().recordings[0]).toMatchObject({ status: 'interrupted', durationMs: 2000 });
+    expect(await readdir(output)).toEqual([]);
+    expect((await stat(store.audioPath('rec-1'))).size).toBe(384044);
+  });
+
+  it.runIf(process.platform === 'win32').each(['wav', 'mp3', 'flac', 'm4a', 'opus'] as const)('repairs and decodes %s using the real bundled tools', async format => {
+    const { MediaRuntime } = await import('../../electron/main/media-converter/engine/runtime');
+    const { spawnSync } = await import('node:child_process');
+    ffmpeg = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(root, 'work'), platform: process.platform });
+    const first = createService();
+    await first.start(request({ format, channels: 1 }));
+    const samples = Float32Array.from({ length: 9600 }, (_, i) => 0.25 * Math.sin(Math.floor(i / 2) * Math.PI / 24));
+    const tone = () => { for (let i = 0; i < 10; i++) { clock += 100; source.blockListener!({ samples, sampleRate: 48000, channels: 2 }); } };
+    tone();
+    first.pause(); clock += 60_000; first.resume();
+    tone();
+    await first.shutdown();
+    const original = (await readFile(store.audioPath('rec-1'))).subarray(WAV_HEADER_BYTES);
+    const second = createService();
+    await second.initialize();
+    second.recover('rec-1');
+    await vi.waitFor(() => expect(second.snapshot().recordings[0]?.status).toBe('done'), { timeout: 15000 });
+    const file = second.publishedPath('rec-1')!;
+    const result = spawnSync(path.resolve('build/subtitle-studio-resources/transcription/win-x64/media/ffmpeg.exe'),
+      ['-nostdin', '-loglevel', 'error', '-xerror', '-i', file, '-f', 's16le', '-'], { windowsHide: true });
+    expect(result.status, result.stderr?.toString()).toBe(0);
+    const ms = result.stdout.length / 96;
+    console.log('decoded', format, ms, 'ms');
+    expect(Math.abs(ms - 2000)).toBeLessThan(50);
+    expect(result.stdout.some(value => value !== 0)).toBe(true);
+    if (format === 'wav' || format === 'flac') expect(result.stdout.equals(original)).toBe(true);
+    expect(await readdir(output)).toEqual([path.basename(file)]);
+  }, 30000);
+
+  it('reconciles three hours of 100 ms blocks at the duration limit without multi-GB disk writes', async () => {
+    let bytes = 0;
+    const fake = {
+      get dataBytes() { return bytes; }, error: null,
+      append: (buf: Buffer) => { bytes += buf.length; return true; },
+      patchHeader: async () => {}, close: async () => {},
+    };
+    const create = vi.spyOn(Spool, 'create').mockResolvedValue(fake as unknown as Spool);
+    const fakeFinalizer = new RecordingFinalizer(ffmpeg);
+    vi.spyOn(fakeFinalizer, 'run').mockImplementation(async () => ({ filePath: path.join(output, 'test.wav'), sizeBytes: bytes + WAV_HEADER_BYTES }));
+    const service = createService(fakeFinalizer);
+    try {
+      await service.start(request({ maxDurationMin: 180 }));
+      const block = { samples: new Float32Array(9600).fill(0.125), sampleRate: 48000, channels: 2 };
+      for (let i = 1; i <= 108000; i++) {
+        clock += 100;
+        source.blockListener!(block);
+        if (i % 12000 === 0) {
+          expect(bytes).toBe(i * 19200);
+          expect(levels.at(-1)?.recordedMs).toBe(i * 100);
+          levels.length = 0;
+          if (i < 108000) { service.pause(); clock += 12500; service.resume(); }
+        }
+      }
+      const item = (await settle(service, s => s.recordings[0]?.status === 'done')).recordings[0];
+      expect(item).toMatchObject({ durationMs: 10800000, autoStop: 'duration' });
+      console.log('3h PCM bytes', bytes, 'duration', item.durationMs);
+    } finally { create.mockRestore(); await service.shutdown(); }
+  }, 90000);
 });

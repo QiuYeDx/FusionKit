@@ -221,7 +221,7 @@ describe('what a shortcut does', () => {
     const preferences = defaultPreferences();
     let clock = 1_000;
     const service = {
-      snapshot: () => ({ phase: state.phase }) as never,
+      snapshot: () => ({ phase: state.phase, activeId: state.phase === 'idle' ? null : 'current' }) as never,
       start: vi.fn(async () => { calls.push('start'); state.phase = 'recording'; }),
       pause: vi.fn(() => { calls.push('pause'); state.phase = 'paused'; }),
       resume: vi.fn(() => { calls.push('resume'); state.phase = 'recording'; }),

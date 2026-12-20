@@ -101,7 +101,7 @@
     "empty": "還沒有錄音。錄好的檔案會出現在這裡。",
     "clear": "清空紀錄",
     "clear_description": "只會移除清單中已儲存的紀錄，音訊檔案不會被刪除。",
-    "retention": "清單保留最近 {{count}} 筆紀錄，關閉軟體後仍在；移除紀錄不會刪除音訊檔案。"
+    "retention": "保留最近 {{count}} 筆已儲存紀錄。未完成的錄音另行保留，清空紀錄不會刪除已儲存的音訊。"
   },
   "spec": {
     "line": "{{rate}} · {{depth}} 位元 · {{channels}}",
@@ -172,6 +172,8 @@
     "runtime_unavailable": "編碼元件無法使用，請到設定檢查本機元件，或改用 WAV 格式。",
     "encode_failed": "編碼失敗，音訊已保留，可以稍後復原。",
     "publish_failed": "無法把檔案儲存到目標資料夾。",
+    "recovery_failed": "暫時無法讀取或修復錄音。暫存檔已保留，請檢查磁碟後重試。",
+    "empty_recording": "沒有音訊寫入磁碟，無法復原。請檢查可用空間後重新錄製。",
     "not_found": "找不到這段錄音，可能已被移除。",
     "unknown": "發生問題，請重試。",
     "shortcut_conflict": "這個快速鍵已經用於其他操作。",

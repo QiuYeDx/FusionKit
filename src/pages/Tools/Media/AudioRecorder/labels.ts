@@ -36,6 +36,8 @@ export const ERROR_LABELS = {
   runtime_unavailable: "errors.runtime_unavailable",
   encode_failed: "errors.encode_failed",
   publish_failed: "errors.publish_failed",
+  recovery_failed: "errors.recovery_failed",
+  empty_recording: "errors.empty_recording",
   not_found: "errors.not_found",
   unknown: "errors.unknown",
 } as const satisfies Record<RecorderErrorCode, string>;

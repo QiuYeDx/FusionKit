@@ -66,6 +66,8 @@ export const RECORDER_ERROR_CODES = [
   'runtime_unavailable',
   'encode_failed',
   'publish_failed',
+  'recovery_failed',
+  'empty_recording',
   'not_found',
   'unknown',
 ] as const;
@@ -189,7 +191,8 @@ export const recorderSnapshotSchema = z.object({
   lowDisk: z.boolean(),
   shortcuts: shortcutsStateSchema,
   outputDirectory: outputDirectorySummarySchema,
-  recordings: z.array(recordingItemSchema).max(100),
+  // The main process limits finished history. A backlog of unsaved recordings must remain actionable.
+  recordings: z.array(recordingItemSchema),
 }).strict();
 export type RecorderSnapshot = z.infer<typeof recorderSnapshotSchema>;
 

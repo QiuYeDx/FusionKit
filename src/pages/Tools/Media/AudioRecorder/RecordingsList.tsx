@@ -156,7 +156,7 @@ function RecordingRow({ item, language, onPlay, onTranscribe, onReveal, onTrash,
         </DropdownMenuContent>
       </DropdownMenu>
     </> : null}
-    {unfinished ? <StudioIconButton data-testid="recorder-item-recover" label={t("item.recover")} onClick={onRecover}><RefreshCw /></StudioIconButton> : null}
+    {unfinished && item.failure !== "empty_recording" ? <StudioIconButton data-testid="recorder-item-recover" label={t("item.recover")} onClick={onRecover}><RefreshCw /></StudioIconButton> : null}
     {item.status !== "encoding" && !(item.status === "done" && item.fileAvailable) ? (
       <StudioIconButton data-testid="recorder-item-remove" label={unfinished ? t("item.remove_unfinished") : t("item.remove")} onClick={onRemove}><X /></StudioIconButton>
     ) : null}

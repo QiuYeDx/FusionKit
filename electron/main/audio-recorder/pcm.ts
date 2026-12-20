@@ -98,6 +98,10 @@ export class Timeline {
   /** How far the file is ahead of the wall clock (positive) or behind it (negative) at the last block, in ms. */
   get driftMs(): number { return this.#driftMs; }
 
+  /** Start the clock before the first block unless the user asked to wait for sound. */
+  start(now: number) { this.#origin ??= now; }
+  elapsedFrames(now: number): number { return Math.max(this.#frames, this.#expectedFrames(now)); }
+
   pause(now: number) { if (this.#pausedAt === null) this.#pausedAt = now; }
   resume(now: number) {
     if (this.#pausedAt === null) return;

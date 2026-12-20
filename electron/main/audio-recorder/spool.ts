@@ -1,27 +1,39 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { dataBytesToMs, parseWavHeader, repairedDataBytes, wavHeader, WAV_HEADER_BYTES, type WavFormat } from './wav';
 
+/** A short write is possible even without a rejected promise. Never leave a hole before the next block. */
+async function writeAll(handle: FileHandle, bytes: Buffer, position: number) {
+  for (let offset = 0; offset < bytes.length;) {
+    const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset, position + offset);
+    if (!bytesWritten) throw new Error('Recording write made no progress.');
+    offset += bytesWritten;
+  }
+}
+
 /**
  * Sets the header sizes of a spool whose writer was killed from the file's real length, and says what
- * is in it. Null when the file is missing or is not a spool of this recorder.
+ * is in it. Null means an invalid header. I/O errors propagate so the caller can retry.
  */
 export async function repairSpoolFile(filePath: string): Promise<{ format: WavFormat; dataBytes: number; durationMs: number } | null> {
-  let handle: FileHandle;
-  try { handle = await open(filePath, 'r+'); }
-  catch { return null; }
+  const handle = await open(filePath, 'r+');
   try {
     const head = Buffer.alloc(WAV_HEADER_BYTES);
-    const { bytesRead } = await handle.read(head, 0, WAV_HEADER_BYTES, 0);
-    const parsed = bytesRead === WAV_HEADER_BYTES ? parseWavHeader(head) : null;
+    for (let offset = 0; offset < head.length;) {
+      const { bytesRead } = await handle.read(head, offset, head.length - offset, offset);
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    const parsed = parseWavHeader(head);
     if (!parsed) return null;
     const format = { sampleRate: parsed.sampleRate, channels: parsed.channels };
-    const dataBytes = repairedDataBytes(format, (await handle.stat()).size);
-    if (dataBytes !== parsed.dataBytesInHeader) await handle.write(wavHeader(format, dataBytes), 0, WAV_HEADER_BYTES, 0);
+    const { size } = await handle.stat();
+    const dataBytes = repairedDataBytes(format, size);
+    if (dataBytes !== parsed.dataBytesInHeader || head.readUInt32LE(4) !== dataBytes + 36) {
+      await writeAll(handle, wavHeader(format, dataBytes), 0);
+    }
     // A trailing partial sample frame is cut so the file is exactly what the header says.
-    if ((await handle.stat()).size !== WAV_HEADER_BYTES + dataBytes) await handle.truncate(WAV_HEADER_BYTES + dataBytes);
+    if (size !== WAV_HEADER_BYTES + dataBytes) await handle.truncate(WAV_HEADER_BYTES + dataBytes);
     return { format, dataBytes, durationMs: dataBytesToMs(format, dataBytes) };
-  } catch {
-    return null;
   } finally {
     await handle.close().catch(() => undefined);
   }
@@ -51,7 +63,7 @@ export class Spool {
     const handle = await open(filePath, 'wx');
     const spool = new Spool(handle, format);
     try {
-      await handle.write(wavHeader(format, 0), 0, WAV_HEADER_BYTES, 0);
+      await writeAll(handle, wavHeader(format, 0), 0);
     } catch (error) {
       await handle.close().catch(() => undefined);
       throw error;
@@ -68,7 +80,7 @@ export class Spool {
     if (this.#closed || this.#error || bytes.length === 0) return !this.#closed && !this.#error;
     const position = WAV_HEADER_BYTES + this.#dataBytes;
     this.#dataBytes += bytes.length;
-    this.#queue(async () => { await this.#handle.write(bytes, 0, bytes.length, position); });
+    this.#queue(() => writeAll(this.#handle, bytes, position));
     return true;
   }
 
@@ -76,7 +88,7 @@ export class Spool {
   patchHeader(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     const dataBytes = this.#dataBytes;
-    this.#queue(async () => { await this.#handle.write(wavHeader(this.#format, dataBytes), 0, WAV_HEADER_BYTES, 0); });
+    this.#queue(() => writeAll(this.#handle, wavHeader(this.#format, dataBytes), 0));
     return this.flush();
   }
 
@@ -95,7 +107,7 @@ export class Spool {
         this.#queue(async () => { await this.#handle.truncate(WAV_HEADER_BYTES + keepBytes); });
       }
       const dataBytes = this.#dataBytes;
-      this.#queue(async () => { await this.#handle.write(wavHeader(this.#format, dataBytes), 0, WAV_HEADER_BYTES, 0); });
+      this.#queue(() => writeAll(this.#handle, wavHeader(this.#format, dataBytes), 0));
       await this.#chain;
     } finally {
       this.#closed = true;

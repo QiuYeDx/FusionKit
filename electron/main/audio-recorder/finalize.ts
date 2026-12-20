@@ -3,6 +3,7 @@ import { copyFile, link, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises
 import path from 'node:path';
 import type { RecorderErrorCode, RecordingFormat } from '../../../src/audio-recorder/contract';
 import { numberedName } from '../media-converter/engine/output';
+import { WAV_HEADER_BYTES } from './wav';
 import { MediaRuntimeError, type MediaRunLimits, type MediaRunResult, type MediaTool } from '../media-converter/engine/runtime';
 
 /**
@@ -113,7 +114,7 @@ export class RecordingFinalizer {
     try {
       await mkdir(job.outputDirectory, { recursive: true });
       const spool = await stat(job.spoolPath).catch(() => null);
-      if (!spool?.isFile() || spool.size === 0) throw new FinalizeError('encode_failed', 'The recording has no audio.');
+      if (!spool?.isFile() || spool.size <= WAV_HEADER_BYTES) throw new FinalizeError('encode_failed', 'The recording has no audio.');
       if (job.signal?.aborted) throw new FinalizeError('busy', 'The save was cancelled.');
       if (job.format === 'wav') await copyFile(job.spoolPath, partial, constants.COPYFILE_EXCL).catch(async error => {
         // A partial left by an earlier attempt of this same recording is ours to replace.

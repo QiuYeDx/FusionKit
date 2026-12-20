@@ -101,7 +101,7 @@
     "empty": "No recordings yet. Finished files appear here.",
     "clear": "Clear list",
     "clear_description": "Only the saved entries leave the list. The audio files are not deleted.",
-    "retention": "The list keeps the latest {{count}} entries, also after the app restarts. Removing an entry never deletes the audio file."
+    "retention": "The last {{count}} saved recordings appear alongside all unfinished ones. Clearing history keeps your audio files."
   },
   "spec": {
     "line": "{{rate}} · {{depth}}-bit · {{channels}}",
@@ -172,6 +172,8 @@
     "runtime_unavailable": "The encoder is not available. Check the local components in Settings, or use WAV.",
     "encode_failed": "Encoding failed. The audio is kept and can be recovered later.",
     "publish_failed": "The file could not be saved to the folder.",
+    "recovery_failed": "Could not read or repair the recording. The temporary file is still available. Check the disk and try again.",
+    "empty_recording": "No audio reached the disk. Check the free space and record again.",
     "not_found": "That recording was not found; it may have been removed.",
     "unknown": "Something went wrong. Try again.",
     "shortcut_conflict": "These keys are already used for another action.",

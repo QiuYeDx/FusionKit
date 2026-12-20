@@ -176,8 +176,12 @@ export class HostFrameSource implements PcmFrameSource {
     return hostSession;
   }
 
-  async #ensureWindow(): Promise<void> {
-    if (this.#window && !this.#window.isDestroyed() && this.#ready) return this.#ready;
+  async #ensureWindow(): Promise<BrowserWindow> {
+    if (this.#window && !this.#window.isDestroyed() && this.#ready) {
+      const existing = this.#window;
+      await this.#ready;
+      return existing;
+    }
     this.#listen();
     const hostSession = this.#secureSession();
     const window = new BrowserWindow({
@@ -206,28 +210,32 @@ export class HostFrameSource implements PcmFrameSource {
       const timer = setTimeout(() => reject(new Error('The capture window did not become ready.')), READY_TIMEOUT_MS);
       this.#readyResolve = () => { clearTimeout(timer); resolve(); };
     });
-    this.#ready.catch(() => undefined);
+    const ready = this.#ready;
+    ready.catch(() => undefined);
     try {
       await this.#options.loadPage(window);
-      await this.#ready;
+      await ready;
+      return window;
     } catch (error) {
-      await this.#destroyWindow();
+      if (this.#window === window) await this.#destroyWindow();
       throw error;
     }
   }
 
   async start(options: { excludeOwnAudio: boolean }): Promise<SourceStart> {
     this.#stopping = false;
-    await this.#ensureWindow();
-    const window = this.#window;
-    if (!window || window.isDestroyed()) throw new Error('The capture window is gone.');
+    const window = await this.#ensureWindow();
+    if (this.#window !== window || window.isDestroyed()) throw new Error('The capture window is gone.');
     if (this.#pending) throw new Error('A capture is already starting.');
     const format = await new Promise<SourceStart>((resolve, reject) => {
       const timer = setTimeout(() => { if (this.#pending) this.#settle(this.#pending, new Error('Capture did not start in time.')); }, this.#options.platform === 'darwin' ? MAC_START_TIMEOUT_MS : START_TIMEOUT_MS);
       this.#pending = { resolve, reject, timer };
       this.#awaitingDisplayRequest = !this.#options.synthetic;
       window.webContents.send(C.command, { type: 'start', restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });
-    }).catch(async error => { await this.stop(); throw error; });
+    }).catch(async error => {
+      if (this.#window === window) await this.stop();
+      throw error;
+    });
     return format;
   }
 
@@ -243,6 +251,7 @@ export class HostFrameSource implements PcmFrameSource {
   async #destroyWindow(): Promise<void> {
     const window = this.#window;
     this.#window = null;
+    this.#readyResolve?.();
     this.#ready = null;
     this.#readyResolve = null;
     if (!window || window.isDestroyed()) return;

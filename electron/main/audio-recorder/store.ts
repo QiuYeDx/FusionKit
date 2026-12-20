@@ -16,6 +16,8 @@ export const journalSchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9-]{1,80}$/),
   state: z.enum(JOURNAL_STATES),
   createdAt: z.number().int().nonnegative(),
+  /** A recovered recording joins the saved history now, regardless of its original recording date. */
+  savedAt: z.number().int().nonnegative().optional(),
   format: z.enum(RECORDING_FORMATS),
   bitrateKbps: z.number().int().positive(),
   sampleRate: z.number().int().positive(),
@@ -25,7 +27,7 @@ export const journalSchema = z.object({
   sourceChannels: z.number().int().min(1).max(8).nullable().optional(),
   durationMs: z.number().int().nonnegative(),
   /** The name the file gets, without extension. */
-  baseName: z.string().min(1).max(200),
+  baseName: z.string().min(1).max(200).regex(/^[^\\/]+$/),
   /** Where it is published; only the main process ever sees this path. */
   outputDirectory: z.string().min(1).max(32_767),
   publishedPath: z.string().max(32_767).nullable(),
@@ -72,25 +74,25 @@ export class SessionStore {
   }
 
   async read(id: string): Promise<Journal | null> {
-    try {
-      const parsed = journalSchema.safeParse(JSON.parse(await readFile(this.journalPath(id), 'utf8')));
-      return parsed.success ? parsed.data : null;
-    } catch {
-      return null;
+    const target = this.journalPath(id);
+    for (const file of [target, target + '.tmp']) {
+      try {
+        const parsed = journalSchema.safeParse(JSON.parse(await readFile(file, 'utf8')));
+        if (parsed.success && parsed.data.id === id) return parsed.data;
+      } catch (error) {
+        if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
     }
+    return null;
   }
 
-  /** The ids of the session folders; a folder without a readable journal is reported as `null` journal. */
-  async list(): Promise<{ id: string; journal: Journal | null }[]> {
-    let names: string[];
-    try { names = await readdir(this.#root); }
-    catch { return []; }
-    const result: { id: string; journal: Journal | null }[] = [];
-    for (const name of names) {
-      if (!/^[A-Za-z0-9-]{1,80}$/.test(name)) continue;
-      result.push({ id: name, journal: await this.read(name) });
-    }
-    return result;
+  /** Read each journal independently so one inaccessible session cannot hide all the others. */
+  async list(): Promise<string[]> {
+    const entries = await readdir(this.#root, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    return entries.filter(entry => entry.isDirectory() && /^[A-Za-z0-9-]{1,80}$/.test(entry.name)).map(entry => entry.name);
   }
 
   async removeAudio(id: string): Promise<void> {

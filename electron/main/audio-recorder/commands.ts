@@ -23,7 +23,7 @@ export interface RecorderCommandsOptions {
 
 export class RecorderCommands {
   readonly #options: RecorderCommandsOptions;
-  #discardArmedUntil = 0;
+  #discard: { id: string; until: number } | null = null;
 
   constructor(options: RecorderCommandsOptions) {
     this.#options = options;
@@ -32,8 +32,8 @@ export class RecorderCommands {
   async run(action: ShortcutAction): Promise<void> {
     const { service, notify, now } = this.#options;
     const { notices, start } = this.#options.preferences();
-    const phase = service.snapshot().phase;
-    if (action !== 'discard') this.#discardArmedUntil = 0;
+    const { phase, activeId } = service.snapshot();
+    if (action !== 'discard' || activeId !== this.#discard?.id) this.#discard = null;
 
     switch (action) {
       case 'start':
@@ -56,14 +56,14 @@ export class RecorderCommands {
         notify(notices.stopped);
         return;
       case 'discard': {
-        if (phase === 'idle') return;
+        if (phase === 'idle' || !activeId) return;
         const at = now();
-        if (at > this.#discardArmedUntil) {
-          this.#discardArmedUntil = at + DISCARD_CONFIRM_WINDOW_MS;
+        if (!this.#discard || at > this.#discard.until) {
+          this.#discard = { id: activeId, until: at + DISCARD_CONFIRM_WINDOW_MS };
           notify(notices.discardArm);
           return;
         }
-        this.#discardArmedUntil = 0;
+        this.#discard = null;
         await service.discardActive();
         notify(notices.discarded);
         return;

@@ -8,7 +8,7 @@ import { AUDIO_RECORDER_ROUTE } from "@/constants/router";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { formatClock } from "@/pages/Tools/Media/AudioRecorder/clock";
-import { ERROR_LABELS, shortcutNotices } from "@/pages/Tools/Media/AudioRecorder/labels";
+import { ERROR_LABELS, shortcutNotices, warningLabel } from "@/pages/Tools/Media/AudioRecorder/labels";
 import { isAudioRecorderSupported } from "@/pages/Tools/_shared/toolMeta";
 import { getRecorderController, recorderErrorCodeOf, useRecorderLevel, useRecorderState, type RecorderController } from "@/services/audio-recorder/controller";
 import { startRequestOf, useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
@@ -26,9 +26,14 @@ function useRecordingOutcomes(snapshot: RecorderSnapshot | null) {
       next.set(item.id, item.status);
       if (!previous) continue;
       const before = previous.get(item.id);
-      if (before === "encoding" && item.status === "done") showToast(t("toast.saved", { name: item.fileName }), "success");
-      else if (before === "encoding" && item.status === "failed") showToast(t("toast.failed", { reason: t(ERROR_LABELS[item.failure ?? "unknown"]) }), "error");
-      else if (before === "interrupted" && item.status === "done") showToast(t("toast.recovered", { name: item.fileName }), "success");
+      if (item.status === "done" && (before === "encoding" || before === "interrupted")) {
+        const warning = warningLabel(item.warning);
+        const message = t(before === "interrupted" ? "toast.recovered" : "toast.saved", { name: item.fileName });
+        if (warning) showToast(message, "warning", { description: t(warning) });
+        else showToast(message, "success");
+      } else if (item.status === "failed" && (before === "encoding" || !previous.has(item.id))) {
+        showToast(t("toast.failed", { reason: t(ERROR_LABELS[item.failure ?? "unknown"]) }), "error");
+      }
     }
     seen.current = next;
   }, [snapshot, t]);
