@@ -187,12 +187,13 @@ export class RecorderController {
   start = async (request: StartRequest): Promise<void> => { await this.#invoke(api => api.start(request)); };
   pause = async (): Promise<void> => { await this.#invoke(api => api.pause()); };
   resume = async (): Promise<void> => { await this.#invoke(api => api.resume()); };
+  cancelStart = async (): Promise<void> => { await this.#invoke(api => api.stop({ startingOnly: true })); };
   stop = async (): Promise<void> => { await this.#invoke(api => api.stop()); };
   discardActive = async (): Promise<void> => { await this.#invoke(api => api.discardActive()); };
   /** False when the dialog was cancelled. */
   pickOutputDirectory = async (): Promise<boolean> => (await this.#invoke(api => api.pickOutputDirectory())).changed;
   resetOutputDirectory = async (): Promise<void> => { await this.#invoke(api => api.resetOutputDirectory()); };
-  recover = async (id: string): Promise<void> => { await this.#invoke(api => api.recover({ id })); };
+  recover = async (id: string, keepTracks?: boolean): Promise<void> => { await this.#invoke(api => api.recover(keepTracks === undefined ? { id } : { id, keepTracks })); };
   remove = async (id: string): Promise<void> => { await this.#invoke(api => api.remove({ id })); };
   reveal = async (id: string, role?: import("@/audio-recorder/contract").Role): Promise<void> => { await this.#invoke(api => api.reveal({ id, role })); };
   open = async (id: string): Promise<void> => { await this.#invoke(api => api.open({ id })); };

@@ -72,6 +72,18 @@ export class HostFrameSource implements PcmFrameSource {
   #awaitingDisplayRequest = false;
   #inputId?: string;
   #dual = false;
+  #epoch = 0;
+  #paused = false;
+
+  setPaused(paused: boolean) {
+    this.#paused = paused;
+    const epoch = ++this.#epoch;
+    const window = this.#window;
+    if (window && !window.isDestroyed()) {
+      try { window.webContents.send(C.command, { type: 'gate', paused, epoch }); }
+      catch (error) { this.#log('Capture gate unavailable.', error); }
+    }
+  }
   #listing?: { resolve: (devices: InputDevice[]) => void; reject: (error: Error) => void };
   #stopping = false;
   #onBlock: ((block: PcmBlock) => void) | null = null;
@@ -126,6 +138,9 @@ export class HostFrameSource implements PcmFrameSource {
 
   readonly #onPcm = (event: IpcMainEvent, payload: unknown) => {
     if (!isFromWindow(event, this.#window) || !this.#format || this.#stopping) return;
+    // Only the audio thread can label a block. Old messages may arrive after a rapid resume.
+    const block = payload as { epoch?: unknown; system?: unknown } | null;
+    if (this.#paused || block?.epoch !== this.#epoch) return;
     if (this.#dual) {
       const pair = payload as { system?: unknown; input?: unknown; sequence: number; missing: number };
       if (!pair || !Number.isSafeInteger(pair.sequence) || pair.sequence < 0 || ![0, 1, 2, 3].includes(pair.missing)) return;
@@ -135,7 +150,7 @@ export class HostFrameSource implements PcmFrameSource {
       }
       return;
     }
-    const samples = pcmFromIpc(payload);
+    const samples = pcmFromIpc(block.system);
     if (samples) this.#onBlock?.({ samples, sampleRate: this.#format.sampleRate, channels: this.#format.channels });
   };
 
@@ -268,8 +283,9 @@ export class HostFrameSource implements PcmFrameSource {
     const ready = this.#ready;
     ready.catch(() => undefined);
     try {
-      await this.#options.loadPage(window);
-      await ready;
+      // Destroying the window must also interrupt a load that has not resolved yet.
+      const closed = new Promise<never>((_, reject) => window.once('closed', () => reject(new Error('Capture closed.'))));
+      await Promise.race([Promise.all([this.#options.loadPage(window), ready]), closed]);
       return window;
     } catch (error) {
       if (this.#window === window) await this.#destroyWindow();
@@ -296,7 +312,9 @@ export class HostFrameSource implements PcmFrameSource {
     }
   }
 
-  async start(options: { excludeOwnAudio: boolean; inputId?: string; dual?: boolean }): Promise<SourceStart> {
+  async start(options: { excludeOwnAudio: boolean; inputId?: string; dual?: boolean; paused?: boolean }): Promise<SourceStart> {
+    this.#paused = !!options.paused;
+    ++this.#epoch;
     this.#stopping = false;
     const window = await this.#ensureWindow();
     if (this.#window !== window || window.isDestroyed()) throw new Error('The capture window is gone.');
@@ -307,7 +325,7 @@ export class HostFrameSource implements PcmFrameSource {
       this.#inputId = options.inputId;
       this.#dual = !!options.dual && !!options.inputId;
       this.#awaitingDisplayRequest = (!options.inputId || this.#dual) && !this.#options.synthetic;
-      window.webContents.send(C.command, { type: 'start', inputId: options.inputId, ...(this.#dual ? { dual: true } : {}), restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });
+      window.webContents.send(C.command, { type: 'start', epoch: this.#epoch, paused: this.#paused, inputId: options.inputId, ...(this.#dual ? { dual: true } : {}), restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });
     }).catch(async error => {
       if (this.#window === window) await this.stop();
       throw error;

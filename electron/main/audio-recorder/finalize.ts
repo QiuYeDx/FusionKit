@@ -1,3 +1,4 @@
+import { recordingIdentity } from './ownership';
 import { constants } from 'node:fs';
 import { copyFile, link, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -40,6 +41,7 @@ export interface FinalizeJob {
 }
 
 export interface FinalizeResult {
+  identity?: string;
   filePath: string;
   sizeBytes: number;
 }
@@ -145,7 +147,7 @@ export class RecordingFinalizer {
       }
       const target = await publishWithoutOverwrite(partial, job.outputDirectory, job.baseName, recordingExtension(job.format));
       const published = await stat(target);
-      return { filePath: target, sizeBytes: published.size };
+      return { filePath: target, sizeBytes: published.size, identity: await recordingIdentity(target).catch(() => undefined) };
     } catch (error) {
       await rm(partial, { force: true }).catch(() => undefined);
       throw mapFilesystemError(error, job.format === 'wav' ? 'publish_failed' : 'encode_failed');

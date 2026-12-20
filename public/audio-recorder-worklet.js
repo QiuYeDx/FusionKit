@@ -10,12 +10,22 @@ class RecorderCapture extends AudioWorkletProcessor {
     this.missing = 0;
     if (options?.processorOptions?.dual) {
       this.input = new Float32Array(this.buffer.length);
-      this.port.onmessage = event => { this.missing = event.data & 3; };
     }
+    this.epoch = options?.processorOptions?.epoch || 0;
+    this.paused = !!options?.processorOptions?.paused;
+    this.port.onmessage = ({ data }) => {
+      if (typeof data === 'number') { this.missing = data & 3; return; }
+      if (!Number.isSafeInteger(data?.epoch) || data.epoch <= this.epoch) return;
+      this.epoch = data.epoch;
+      this.paused = data.paused;
+      // Drop the partial block on BOTH edges. Every sample is overwritten before posting.
+      this.filled = this.blockMask = this.sequence = 0;
+    };
     this.blockMask = 0;
   }
 
   process(inputs) {
+    if (this.paused) return true;
     const input = inputs[0];
     const left = input && input.length > 0 ? input[0] : null;
     // No channel at all (the source is not delivering): the audio clock still runs, so keep the
@@ -34,10 +44,10 @@ class RecorderCapture extends AudioWorkletProcessor {
       if (this.filled === this.buffer.length) {
         if (this.input) {
           const system = this.buffer.buffer, input = this.input.buffer;
-          this.port.postMessage({ system, input, sequence: this.sequence++, missing: this.blockMask }, [system, input]);
+          this.port.postMessage({ epoch: this.epoch, system, input, sequence: this.sequence++, missing: this.blockMask }, [system, input]);
           this.blockMask = 0;
           this.input = new Float32Array(this.blockFrames * 2);
-        } else this.port.postMessage(this.buffer.buffer, [this.buffer.buffer]);
+        } else this.port.postMessage({ epoch: this.epoch, system: this.buffer.buffer }, [this.buffer.buffer]);
         this.buffer = new Float32Array(this.blockFrames * 2);
         this.filled = 0;
       }

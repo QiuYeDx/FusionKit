@@ -40,7 +40,7 @@ export class RecorderCommands {
         if (phase !== 'idle') return;
         try {
           await service.start(start);
-          notify(notices.started);
+          if (service.snapshot().phase === 'recording') notify(notices.started);
         } catch (error) {
           this.#options.log?.('A recording could not be started from a shortcut.', error);
           notify(notices.failed);
@@ -53,7 +53,7 @@ export class RecorderCommands {
       case 'stop':
         if (phase === 'idle') return;
         await service.stop();
-        notify(notices.stopped);
+        if (phase !== 'starting') notify(notices.stopped);
         return;
       case 'discard': {
         if (phase === 'idle' || !activeId) return;

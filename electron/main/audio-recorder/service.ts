@@ -1,5 +1,6 @@
 import { lstat, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { recordingIdentity } from './ownership';
 import { Stems, mixBlock, assetPath, repairPair, recoverMix, publishTracks, clearSpools, type Pair } from './dual';
 import { INPUT_TEST_MS, type Role, type InputDevice } from '../../../src/audio-recorder/contract';
 import {
@@ -127,12 +128,13 @@ export class RecorderService {
   readonly #deps: RecorderDependencies;
   readonly #journals = new Map<string, Journal>();
   readonly #fileAvailable = new Map<string, boolean>();
+  readonly #trashing = new Set<string>();
   #phase: RecorderPhase = 'idle';
   #active: ActiveRecording | null = null;
   #starting: Promise<void> | null = null;
   #stopping: Promise<void> | null = null;
   /** A stop or discard was asked while the recording was still starting. */
-  #cancelStart = false;
+  #startAbort?: AbortController;
   #lowDisk = false;
   #appMuted = false;
   #revision = 0;
@@ -161,7 +163,10 @@ export class RecorderService {
       let journal: Journal | null = null;
       try {
         journal = await store.read(id);
-        if (journal?.state === 'published') { this.#journals.set(id, journal); continue; }
+        if (journal?.state === 'published') {
+          this.#journals.set(id, journal.cleanupPending ? await this.#finishCleanup(journal) : journal);
+          continue;
+        }
         if (!journal) {
           const raw = await Promise.all(['system.wav', 'input.wav'].map(name =>
             lstat(path.join(store.directory(id), name)).catch(error => {
@@ -171,10 +176,11 @@ export class RecorderService {
           const survivor = raw.find(file => file?.isFile() && file.size > WAV_HEADER_BYTES);
           if (survivor) {
             const createdAt = Math.floor(survivor.mtimeMs);
+            const policy = await store.readPolicy(id);
             journal = { version: 1, id, state: 'interrupted', createdAt, format: 'wav', bitrateKbps: DEFAULT_BITRATE_KBPS,
               ...SESSION_FORMAT, durationMs: 0, baseName: recordingBaseName('Recording', createdAt),
               outputDirectory: this.#deps.outputDirectory().path, publishedPath: null, sizeBytes: null, failure: null, warning: null,
-              mix: { system: 50, input: 50, keepTracks: true } };
+              needsMixChoice: !policy, mix: policy ?? { system: 50, input: 50, keepTracks: false } };
           }
         }
         if (journal?.mix) {
@@ -271,6 +277,9 @@ export class RecorderService {
     return {
       id: journal.id,
       inputLabel: journal.inputLabel,
+      needsMixChoice: journal.needsMixChoice,
+      cleanupPending: journal.cleanupPending,
+      canTrash: !!journal.identities?.mix && !journal.cleanupPending,
       mix: journal.mix, tracks: journal.state === 'published' ? journal.tracks : undefined, gaps: journal.gaps,
       status: STATUS_OF[journal.state],
       format: journal.format,
@@ -372,8 +381,7 @@ export class RecorderService {
   }
 
   async start(request: StartRequest): Promise<void> {
-    if (this.#listing) await this.#listing.catch(() => undefined);
-    if (this.#test || this.#listing) throw new RecorderError('busy', 'Input test or enumeration in progress.');
+    if (this.#test) throw new RecorderError('busy', 'Input test in progress.');
     if (this.#disposed) throw new RecorderError('busy', 'The recorder is shutting down.');
     if (this.#phase !== 'idle' || this.#stopping) throw new RecorderError('already_recording', 'A recording is already running.');
     if (this.#deps.formats && !this.#deps.formats.includes(request.format)) throw new RecorderError('invalid_request', 'This format cannot be saved here.');
@@ -381,15 +389,26 @@ export class RecorderService {
     if (request.mix && (!request.inputId || (!request.mix.system && !request.mix.input))) throw new RecorderError('invalid_request', 'Choose an input and enable at least one source.');
     if (request.inputId && !request.mix) request = { ...request, excludeOwnAudio: false };
     this.#phase = 'starting';
-    this.#cancelStart = false;
-    this.#publish();
-    const starting = this.#begin(request);
+    this.#startAbort = new AbortController();
+    const starting = this.#begin(request, this.#startAbort.signal);
     this.#starting = starting;
+    this.#publish();
     try { await starting; }
-    finally { if (this.#starting === starting) this.#starting = null; }
+    finally {
+      if (this.#starting === starting) {
+        this.#starting = null;
+        this.#startAbort = undefined;
+      }
+    }
   }
 
-  async #begin(request: StartRequest): Promise<void> {
+  async #begin(request: StartRequest, signal: AbortSignal): Promise<void> {
+    if (this.#listing) await this.#listing.catch(() => undefined);
+    if (signal.aborted || this.#disposed) {
+      this.#phase = 'idle';
+      this.#publish();
+      return;
+    }
     const { store } = this.#deps;
     const id = this.#deps.newId();
     const createdAt = this.#deps.epoch();
@@ -406,28 +425,29 @@ export class RecorderService {
     let stems: Stems | undefined;
     try {
       await store.ensure(id);
+      signal.throwIfAborted();
       if (request.mix) {
         const free = await Promise.all([store.directory(id), directory].map(dir => this.#deps.freeDiskBytes(dir).catch(() => null)));
+        signal.throwIfAborted();
         if (free.some(bytes => bytes !== null && bytes < RECORDER_LIMITS.stopDiskBytes)) throw new RecorderError('disk_space_low', 'Insufficient space.');
+        await store.savePolicy(id, request.mix);
+        signal.throwIfAborted();
         stems = await Stems.create(store, id);
+        signal.throwIfAborted();
       }
       spool = await Spool.create(store.audioPath(id), format);
+      signal.throwIfAborted();
       await store.write(journal);
+      signal.throwIfAborted();
     } catch (error) {
       await stems?.close().catch(() => undefined);
       await spool?.close().catch(() => undefined);
       await store.remove(id).catch(() => undefined);
       this.#phase = 'idle';
       this.#publish();
+      if (signal.aborted || this.#disposed) return;
       if (error instanceof RecorderError) throw error;
       throw new RecorderError('capture_failed', 'The recording could not be prepared.', { cause: error });
-    }
-    if (this.#disposed) {
-      await stems?.close().catch(() => undefined);
-      await spool.close().catch(() => undefined);
-      await store.remove(id).catch(() => undefined);
-      this.#phase = 'idle';
-      return;
     }
     const active: ActiveRecording = {
       id, journal, spool, stems, timeline: new Timeline(SESSION_FORMAT.sampleRate), request, format, powerId: null, heartbeat: null,
@@ -440,18 +460,20 @@ export class RecorderService {
     // Before the capture starts, so its first moment is already without it.
     this.#syncMute();
     try {
+      signal.throwIfAborted();
       this.#noteOrigin(active, await this.#deps.source.start({ excludeOwnAudio: request.excludeOwnAudio, inputId: request.inputId, ...(request.mix ? { dual: true } : {}) }));
     } catch (error) {
       this.#active = null;
-      this.#deps.log?.('Capture could not be started.', error);
+      if (!signal.aborted) this.#deps.log?.('Capture could not be started.', error);
       await stems?.close().catch(() => undefined);
       await spool.close().catch(() => undefined);
       await store.remove(id).catch(() => undefined);
       this.#phase = 'idle';
       this.#publish();
+      if (signal.aborted || this.#disposed) return;
       throw new RecorderError(error instanceof SourceStartError ? error.code : request.inputId ? 'input_failed' : 'capture_failed', 'Capture could not be started.', { cause: error });
     }
-    if (this.#cancelStart || this.#disposed) {
+    if (signal.aborted || this.#disposed) {
       await this.#deps.source.stop().catch(() => undefined);
       this.#active = null;
       await stems?.close().catch(() => undefined);
@@ -629,6 +651,7 @@ export class RecorderService {
   pause(): void {
     const active = this.#active;
     if (!active || this.#phase !== 'recording') throw new RecorderError('not_recording', 'Nothing is being recorded.');
+    this.#deps.source.setPaused?.(true);
     active.timeline.pause(this.#deps.now());
     active.stems?.pauses.push(active.timeline.frames);
     if (active.preRoll) active.preRoll = [];
@@ -639,6 +662,7 @@ export class RecorderService {
   resume(): void {
     const active = this.#active;
     if (!active || this.#phase !== 'paused') throw new RecorderError('not_recording', 'The recording is not paused.');
+    this.#deps.source.setPaused?.(false);
     active.timeline.resume(this.#deps.now());
     if (active.stems) active.stems.sequence = undefined;
     active.lastAudibleAt = this.#deps.now();
@@ -646,20 +670,27 @@ export class RecorderService {
     this.#publish();
   }
 
-  /** Stops and saves. During `starting` it cancels the start instead and nothing is saved. */
-  async stop(): Promise<void> {
-    if (this.#phase === 'starting') {
-      this.#cancelStart = true;
-      await this.#starting?.catch(() => undefined);
-      return;
+  async cancelStart(): Promise<void> {
+    if (this.#phase !== 'starting') return;
+    const starting = this.#starting;
+    if (!this.#startAbort?.signal.aborted) {
+      this.#startAbort?.abort();
+      // Interrupt permission waits and enumeration. Keep the slot until late results are cleaned up.
+      if (this.#active || this.#listing) await this.#deps.source.stop().catch(() => undefined);
     }
+    await starting?.catch(() => undefined);
+  }
+
+  /** Stops and saves. During startup cancellation never creates a recording. */
+  async stop(): Promise<void> {
+    if (this.#phase === 'starting') return this.cancelStart();
     if (!this.#active) throw new RecorderError('not_recording', 'Nothing is being recorded.');
     await this.#stopRecording(this.#active, null);
   }
 
   /** Stops and throws the recording away. */
   async discardActive(): Promise<void> {
-    if (this.#phase === 'starting') { this.#cancelStart = true; await this.#starting?.catch(() => undefined); return; }
+    if (this.#phase === 'starting') return this.cancelStart();
     const active = this.#active;
     if (!active) throw new RecorderError('not_recording', 'Nothing is being recorded.');
     await this.#stopRecording(active, 'discard');
@@ -761,15 +792,16 @@ export class RecorderService {
         id, spoolPath, verifyMix: !!working.mix, format: working.format, bitrateKbps: working.bitrateKbps, durationMs: working.durationMs, channels: working.channels,
         outputDirectory: working.outputDirectory, baseName: working.baseName, signal: this.#saveAbort.signal,
       });
-      const tracks = working.mix ? await publishTracks(this.#deps.store, working, result.filePath) : undefined;
-      const done: Journal = { ...working, tracks, state: 'published', savedAt: this.#deps.epoch(), publishedPath: result.filePath, sizeBytes: result.sizeBytes, failure: null };
-      if (working.mix) {
-        await this.#deps.store.write(done);
-        await clearSpools(this.#deps.store, id).catch(error => this.#deps.log('Stem cleanup failed.', error));
-      } else await this.#deps.store.write(done).catch(error => this.#deps.log('The journal could not be written.', error));
-      await this.#deps.store.removeAudio(id).catch(error => this.#deps.log('The spool could not be removed.', error));
-      // Seen as saved only once the audio it came from is gone.
-      this.#journals.set(id, done);
+      const identities: NonNullable<Journal['identities']> = { mix: result.identity };
+      const tracks = working.mix ? await publishTracks(this.#deps.store, working, result.filePath, identities) : undefined;
+      const done: Journal = { ...working, tracks, identities, cleanupPending: !!working.mix, state: 'published',
+        savedAt: this.#deps.epoch(), publishedPath: result.filePath, sizeBytes: result.sizeBytes, failure: null };
+      await this.#deps.store.write(done);
+      if (working.mix) this.#journals.set(id, await this.#finishCleanup(done));
+      else {
+        await this.#deps.store.removeAudio(id).catch(error => this.#deps.log('The spool could not be removed.', error));
+        this.#journals.set(id, done);
+      }
       this.#fileAvailable.set(id, true);
       await this.#trimHistory();
     } catch (error) {
@@ -784,12 +816,70 @@ export class RecorderService {
     this.#publish();
   }
 
+  async #verifiedPath(journal: Journal, role?: Role): Promise<string> {
+    const expected = journal.identities?.[role ?? 'mix'];
+    const file = journal.publishedPath;
+    if (!file || journal.state !== 'published' || (role && !journal.tracks?.includes(role))) {
+      throw new RecorderError('not_found', 'Unknown recording or track.');
+    }
+    const target = role ? assetPath(file, role) : file;
+    if (!expected || await recordingIdentity(target, !!role).catch(() => null) !== expected) {
+      throw new RecorderError('file_changed', 'Cannot verify the original recording.');
+    }
+    return target;
+  }
+
+  async #finishCleanup(journal: Journal): Promise<Journal> {
+    const { store } = this.#deps;
+    try {
+      if (!(await lstat(store.directory(journal.id))).isDirectory()) throw new Error('Invalid session directory.');
+      await this.#verifiedPath(journal);
+      for (const role of journal.tracks ?? []) await this.#verifiedPath(journal, role);
+      await clearSpools(store, journal.id);
+      const clean = { ...journal, cleanupPending: false };
+      await store.write(clean);
+      return clean;
+    } catch (error) {
+      this.#deps.log('Private recording cleanup deferred.', error);
+      return journal;
+    }
+  }
+
+  /** Validate the entire selection first. Recheck each file after every asynchronous shell operation. */
+  async trashRecording(id: string, tracks: Role[], trash: (file: string) => Promise<void>) {
+    let journal = this.#journals.get(id);
+    if (!journal) throw new RecorderError('not_found', 'Unknown recording.');
+    if (this.#trashing.has(id) || journal.cleanupPending) throw new RecorderError('busy', 'Recording is busy.');
+    this.#trashing.add(id);
+    try {
+      const selected = new Set(tracks);
+      await this.#verifiedPath(journal);
+      for (const role of selected) await this.#verifiedPath(journal, role);
+      for (const role of selected) {
+        await trash(await this.#verifiedPath(journal, role));
+        journal = { ...journal, tracks: journal.tracks?.filter(item => item !== role),
+          identities: { ...journal.identities, [role]: undefined } };
+        this.#journals.set(id, journal);
+        this.#publish();
+        await this.#deps.store.write(journal);
+      }
+      await trash(await this.#verifiedPath(journal));
+      await this.#forget(id);
+    } catch (error) {
+      if (error instanceof RecorderError) throw error;
+      this.#deps.log('Cannot finish moving the recording.', error);
+      throw new RecorderError('trash_failed', 'Cannot move all selected files.', { cause: error });
+    } finally { this.#trashing.delete(id); }
+  }
+
   /** Tries again to save a recording that failed or was interrupted, into the folder chosen now. */
-  recover(id: string): void {
+  recover(id: string, keepTracks?: boolean): void {
     const journal = this.#journals.get(id);
     if (!journal) throw new RecorderError('not_found', 'The recording is unknown.');
     if (journal.state !== 'failed' && journal.state !== 'interrupted') throw new RecorderError('busy', 'The recording cannot be recovered now.');
-    const moved: Journal = { ...journal, state: 'finalizing', failure: null, outputDirectory: this.#deps.outputDirectory().path };
+    if (journal.needsMixChoice && keepTracks === undefined) throw new RecorderError('invalid_request', 'Confirm the recovery mix first.');
+    const mix = journal.needsMixChoice ? { system: 50, input: 50, keepTracks: !!keepTracks } : journal.mix;
+    const moved: Journal = { ...journal, mix, needsMixChoice: false, state: 'finalizing', failure: null, outputDirectory: this.#deps.outputDirectory().path };
     this.#journals.set(id, moved);
     void this.#deps.store.write(moved).catch(() => undefined);
     this.#publish();
@@ -800,7 +890,11 @@ export class RecorderService {
   async remove(id: string): Promise<void> {
     const journal = this.#journals.get(id);
     if (!journal) throw new RecorderError('not_found', 'The recording is unknown.');
-    if (journal.state === 'finalizing' || journal.state === 'recording') throw new RecorderError('busy', 'The recording is being saved.');
+    if (this.#trashing.has(id) || journal.cleanupPending || journal.state === 'finalizing' || journal.state === 'recording') throw new RecorderError('busy', 'The recording is being saved.');
+    await this.#forget(id);
+  }
+
+  async #forget(id: string) {
     this.#journals.delete(id);
     this.#fileAvailable.delete(id);
     await this.#deps.store.remove(id).catch(error => this.#deps.log('A recording could not be removed.', error));
@@ -809,7 +903,7 @@ export class RecorderService {
 
   /** Drops every finished record at once: their files stay where they are. Recordings that are not finished are kept. */
   async clearFinished(): Promise<number> {
-    const finished = [...this.#journals.values()].filter(journal => journal.state === 'published');
+    const finished = [...this.#journals.values()].filter(journal => journal.state === 'published' && !journal.cleanupPending && !this.#trashing.has(journal.id));
     for (const journal of finished) {
       this.#journals.delete(journal.id);
       this.#fileAvailable.delete(journal.id);
@@ -821,8 +915,9 @@ export class RecorderService {
 
   /** The list keeps the newest records only; the oldest finished ones go (never their files). */
   async #trimHistory(): Promise<void> {
-    const finished = [...this.#journals.values()].filter(journal => journal.state === 'published').sort(newestFirst);
+    const finished = [...this.#journals.values()].filter(journal => journal.state === 'published' && !journal.cleanupPending && !this.#trashing.has(journal.id)).sort(newestFirst);
     for (const old of finished.slice(RECORDER_LIMITS.historyItems)) {
+      if (this.#trashing.has(old.id)) continue;
       this.#journals.delete(old.id);
       this.#fileAvailable.delete(old.id);
       await this.#deps.store.remove(old.id).catch(() => undefined);
@@ -845,7 +940,7 @@ export class RecorderService {
         await this.#deps.sleep(SERVICE_POLICY.restartDelayMs * attempt);
         if (this.#active !== active || this.#stopping || this.#disposed) return;
         try {
-          const started = await this.#deps.source.start({ excludeOwnAudio: active.request.excludeOwnAudio, inputId: active.inputId, ...(active.stems ? { dual: true } : {}) });
+          const started = await this.#deps.source.start({ paused: this.#phase === 'paused', excludeOwnAudio: active.request.excludeOwnAudio, inputId: active.inputId, ...(active.stems ? { dual: true } : {}) });
           if (this.#active === active && !this.#stopping && !this.#disposed) {
             if (active.stems) active.stems.sequence = undefined;
             this.#noteOrigin(active, started);
@@ -867,8 +962,8 @@ export class RecorderService {
   async shutdown(): Promise<void> {
     this.#disposed = true;
     this.#saveAbort.abort();
+    await this.cancelStart();
     await this.stopInputTest();
-    if (this.#starting && this.#active) await this.#deps.source.stop().catch(() => undefined);
     await this.#starting?.catch(() => undefined);
     await this.#stopping?.catch(() => undefined);
     const active = this.#active;

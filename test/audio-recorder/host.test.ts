@@ -24,6 +24,42 @@ vi.mock('electron', async () => {
   return { BrowserWindow: Window, ipcMain, session };
 });
 
+it('ignores stale, untagged and paused blocks across double toggles and a paused restart', async () => {
+  const messages: { type: string; epoch: number; paused: boolean }[] = [];
+  let sender!: { sender: BrowserWindow['webContents']; senderFrame: BrowserWindow['webContents']['mainFrame'] };
+  const host = new HostFrameSource({
+    preloadPath: 'test', synthetic: true,
+    loadPage: async win => {
+      sender = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+      win.webContents.send = (_channel, message) => {
+        messages.push(message);
+        if (message.type === 'start') ipcMain.emit(channels.started, sender, { sampleRate: 48000, channels: 2 });
+      };
+      ipcMain.emit(channels.ready, sender);
+    },
+  });
+  const listener = vi.fn();
+  host.setBlockListener(listener);
+  const send = (epoch?: number) => ipcMain.emit(channels.pcm, sender, { epoch, system: new ArrayBuffer(8) });
+  try {
+    await host.start({ excludeOwnAudio: true });
+    send(messages[0].epoch);
+    host.setPaused(true);
+    send(messages.at(-1)!.epoch);
+    host.setPaused(false);
+    host.setPaused(true);
+    await host.start({ excludeOwnAudio: true, paused: true });
+    expect(messages.at(-1)).toMatchObject({ type: 'start', paused: true });
+    send(messages.at(-1)!.epoch);
+    host.setPaused(false);
+    for (const previous of messages.slice(0, -1)) send(previous.epoch);
+    send();
+    expect(listener).toHaveBeenCalledTimes(1);
+    send(messages.at(-1)!.epoch);
+    expect(listener).toHaveBeenCalledTimes(2);
+  } finally { await host.stop(); }
+});
+
 it.each(['resolve', 'reject'])('a delayed page load from an old recording cannot close or start the new host (%s)', async result => {
   let finish!: () => void;
   const previous = new Promise<void>((resolve, reject) => {

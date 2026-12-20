@@ -108,6 +108,7 @@ describe('audio recorder handlers for the list', () => {
     const calls: string[] = [];
     const service = {
       publishedPath: (id: string) => published[id] ?? null,
+      trashRecording: vi.fn(async (_id: string, _tracks: string[], _trash: (file: string) => Promise<void>) => {}),
       remove: vi.fn(async (id: string) => { calls.push(`remove ${id}`); }),
       clearFinished: vi.fn(async () => 3),
     };
@@ -141,21 +142,18 @@ describe('audio recorder handlers for the list', () => {
     }
   });
 
-  it('moves the file of a recording to the recycle bin and then drops its record', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'fk-ipc-'));
-    try {
-      const file = path.join(dir, 'a.mp3');
-      await writeFile(file, 'x');
-      const { handlers, calls } = await setup({ one: file });
-      await handlers.trashRecording({ id: 'one' });
-      expect(calls).toEqual(['trash a.mp3', 'remove one']);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+  it('delegates the entire selection to the service and never accepts a renderer path', async () => {
+    const { handlers, service, shell } = await setup({});
+    await handlers.trashRecording({ id: 'one', tracks: ['input'] });
+    expect(service.trashRecording).toHaveBeenCalledWith('one', ['input'], expect.any(Function));
+    expect(shell.trashItem).not.toHaveBeenCalled();
+    await service.trashRecording.mock.calls[0][2]('verified.wav');
+    expect(shell.trashItem).toHaveBeenCalledWith('verified.wav');
   });
 
   it('trashes nothing for an unknown recording or a file that is gone, and keeps the record', async () => {
     const { handlers, shell, service } = await setup({ gone: path.join(os.tmpdir(), 'fk-never-there.mp3') });
+    service.trashRecording.mockRejectedValue(new RecorderError('not_found', 'missing'));
     await expect(handlers.trashRecording({ id: 'nope' })).rejects.toMatchObject({ code: 'not_found' });
     await expect(handlers.trashRecording({ id: 'gone' })).rejects.toMatchObject({ code: 'not_found' });
     expect(shell.trashItem).not.toHaveBeenCalled();

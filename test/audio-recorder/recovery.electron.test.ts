@@ -1,8 +1,8 @@
 import { once } from 'node:events';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { launchMediaApp, openRoute, setAppearance, settle, stubDialogs, waitForApp } from '../media-converter/helpers/media-ui';
+import { launchMediaApp, openRoute, setAppearance, settle, shellCalls, stubDialogs, stubShell, waitForApp } from '../media-converter/helpers/media-ui';
 import { createTestRun } from '../support/testRun';
 import { parseWavHeader, wavHeader, WAV_HEADER_BYTES } from '../../electron/main/audio-recorder/wav';
 import { SessionStore } from '../../electron/main/audio-recorder/store';
@@ -11,6 +11,75 @@ import { SessionStore } from '../../electron/main/audio-recorder/store';
 const enabled = process.platform === 'win32' && process.env.FUSIONKIT_RECORDER_RECOVERY_E2E === '1';
 const route = '/tools/media/recorder';
 describe.runIf(enabled)('recorder process recovery', () => {
+  it('cancels a pending capture and requires a decision before recovering unknown stems', async () => {
+    process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
+    const run = await createTestRun(path.resolve('test-results/audio-recorder'), 'choice-');
+    const output = path.join(run, 'out');
+    await mkdir(output);
+    const store = new SessionStore(path.join(run, 'profile', 'audio-recorder', 'sessions'));
+    const id = 'orphan';
+    await store.ensure(id);
+    const input = path.join(store.directory(id), 'input.wav');
+    const bytes = Buffer.concat([wavHeader({ sampleRate: 48000, channels: 2 }, 192000), Buffer.alloc(192000, 4)]);
+    await writeFile(input, bytes);
+    const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
+    try {
+      const { page, app } = media;
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await stubDialogs(app, { directory: output });
+      await page.waitForSelector('[data-testid=audio-recorder][data-load=ready]');
+      await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
+      await page.waitForFunction(() => (document.querySelector('[data-slot=tool-config-panel] input') as HTMLInputElement)?.value === 'out');
+      // Simulate a pending permission request by withholding just the start command in this isolated process.
+      await app.evaluate(({ app }) => {
+        app.on('web-contents-created', (_event, contents) => {
+          const send = contents.send.bind(contents);
+          contents.send = (channel, ...args) => {
+            if (channel === 'audio-recorder-host:command' && args[0]?.type === 'start') return;
+            send(channel, ...args);
+          };
+        });
+      });
+      await page.getByTestId('recorder-start').click();
+      await page.getByTestId('recorder-cancel-start').waitFor({ timeout: 6000 });
+      await page.getByTestId('recorder-panel').screenshot({ path: path.join(run, 'cancel.png'), animations: 'disabled' });
+      await page.getByTestId('recorder-cancel-start').click();
+      await page.waitForSelector('[data-testid=recorder-panel][data-phase=idle]', { timeout: 3000 });
+      expect(await store.list()).toEqual([id]);
+      await page.getByTestId('recorder-item-recover').click();
+      const choice = page.getByTestId('recover-keep-tracks');
+      expect(await choice.isChecked()).toBe(false);
+      await page.getByRole('dialog').screenshot({ path: path.join(run, 'choice.png'), animations: 'disabled' });
+      await choice.check();
+      await page.getByRole('button', { name: '取消', exact: true }).click();
+      expect(await readdir(output)).toEqual([]);
+      expect((await readFile(input)).equals(bytes)).toBe(true);
+      await page.getByTestId('recorder-item-recover').click();
+      expect(await choice.isChecked()).toBe(false);
+      await page.getByRole('dialog').getByRole('button', { name: '恢复并保存' }).click();
+      await page.waitForSelector('[data-testid=recorder-item][data-status=done]', { timeout: 8000 });
+      const files = await readdir(output);
+      expect(files).toEqual([expect.stringMatching(/\.wav$/)]);
+      const mix = await readFile(path.join(output, files[0]));
+      expect(mix.readInt16LE(44)).toBe(514);
+      expect(await readdir(store.directory(id))).toEqual(['journal.json']);
+
+      // The same name, size and bytes are insufficient proof that the file still belongs to us.
+      await stubShell(app, run);
+      const target = path.join(output, files[0]);
+      await rename(target, target + '.original');
+      await writeFile(target, mix);
+      await page.getByTestId('recorder-item-more').click();
+      await page.getByTestId('recorder-item-trash').click();
+      await page.getByRole('dialog').getByRole('button', { name: '移到回收站' }).click();
+      await page.locator('[data-sonner-toast]', { hasText: '无法确认这是原来保存的文件' }).waitFor({ timeout: 6000 });
+      expect((await shellCalls(app)).filter(call => call.kind === 'trashItem')).toEqual([]);
+      expect((await readFile(target)).equals(mix)).toBe(true);
+      expect(await page.getByTestId('recorder-item').count()).toBe(1);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 60000);
+
   it('keeps a failed recovery ahead of a full history and lets the user retry in place', async () => {
     process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
     const run = await createTestRun(path.resolve('test-results/audio-recorder'), 'history-');

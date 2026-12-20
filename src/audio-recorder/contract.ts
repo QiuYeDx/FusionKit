@@ -73,6 +73,8 @@ export const RECORDER_ERROR_CODES = [
   'recovery_failed',
   'empty_recording',
   'not_found',
+  'file_changed',
+  'trash_failed',
   'unknown',
 ] as const;
 export const recorderErrorCodeSchema = z.enum(RECORDER_ERROR_CODES);
@@ -128,6 +130,9 @@ export const gapSchema = z.object({
 }).strict();
 export type Gap = z.infer<typeof gapSchema>;
 export const recordingItemSchema = z.object({
+  needsMixChoice: z.boolean().optional(),
+  canTrash: z.boolean().optional(),
+  cleanupPending: z.boolean().optional(),
   mix: mixSchema.optional(),
   tracks: z.array(z.enum(roles)).optional(),
   gaps: z.array(gapSchema).optional(),
@@ -280,11 +285,11 @@ export const recorderRequestSchemas = {
   start: startRequestSchema,
   pause: emptyRequestSchema,
   resume: emptyRequestSchema,
-  stop: emptyRequestSchema,
+  stop: emptyRequestSchema.extend({ startingOnly: z.literal(true).optional() }),
   discardActive: emptyRequestSchema,
   pickOutputDirectory: emptyRequestSchema,
   resetOutputDirectory: emptyRequestSchema,
-  recover: idRequestSchema,
+  recover: idRequestSchema.extend({ keepTracks: z.boolean().optional() }),
   remove: idRequestSchema,
   reveal: idRequestSchema.extend({ role: z.enum(roles).optional() }),
   open: idRequestSchema,
@@ -346,11 +351,11 @@ export interface RecorderApi {
   start(request: StartRequest): Promise<RecorderResult<RecorderValues['start']>>;
   pause(): Promise<RecorderResult<RecorderValues['pause']>>;
   resume(): Promise<RecorderResult<RecorderValues['resume']>>;
-  stop(): Promise<RecorderResult<RecorderValues['stop']>>;
+  stop(request?: { startingOnly: true }): Promise<RecorderResult<RecorderValues['stop']>>;
   discardActive(): Promise<RecorderResult<RecorderValues['discardActive']>>;
   pickOutputDirectory(): Promise<RecorderResult<RecorderValues['pickOutputDirectory']>>;
   resetOutputDirectory(): Promise<RecorderResult<RecorderValues['resetOutputDirectory']>>;
-  recover(request: { id: string }): Promise<RecorderResult<RecorderValues['recover']>>;
+  recover(request: { id: string; keepTracks?: boolean }): Promise<RecorderResult<RecorderValues['recover']>>;
   remove(request: { id: string }): Promise<RecorderResult<RecorderValues['remove']>>;
   reveal(request: { id: string; role?: Role }): Promise<RecorderResult<RecorderValues['reveal']>>;
   /** Plays the file in the system's default player. */

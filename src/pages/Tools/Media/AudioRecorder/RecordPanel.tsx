@@ -37,13 +37,15 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const active = phase === "recording" || phase === "paused";
   const busy = pending !== null;
   const testing = !!snapshot?.testingInput;
-  const dual = phase === "idle" ? preferences.dual : !!snapshot?.mix;
-  const input = testing || (phase === "idle" ? preferences.inputMode : snapshot?.inputLabel !== undefined);
+  const preparing = phase === "idle" || (phase === "starting" && !snapshot?.activeId);
+  const dual = preparing ? preferences.dual : !!snapshot?.mix;
+  const input = testing || (preparing ? preferences.inputMode : snapshot?.inputLabel !== undefined);
   const [listing, setListing] = useState(false);
   const [testNote, setTestNote] = useState<"heard" | "silent" | null>(null);
   const [inputError, setInputError] = useState<ReturnType<typeof recorderErrorCodeOf> | null>(null);
   const heard = useRef(false);
   const wasTesting = useRef(false);
+  const startingHere = useRef(false);
   useEffect(() => {
     if (testing && Math.max(...level.peak) > 0.008) heard.current = true;
     if (!testing && wasTesting.current) setTestNote(heard.current ? "heard" : "silent");
@@ -55,7 +57,10 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
     setRefused(false);
   }, [preferences.inputMode, preferences.inputId, preferences.dual]);
   useEffect(() => {
-    const release = () => { void controller.stopInputTest().catch(() => undefined); };
+    const release = () => {
+      if (startingHere.current) void controller.cancelStart().catch(() => undefined);
+      void controller.stopInputTest().catch(() => undefined);
+    };
     window.addEventListener("pagehide", release);
     return () => { window.removeEventListener("pagehide", release); release(); };
   }, [controller]);
@@ -72,6 +77,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const run = async (action: NonNullable<typeof pending>, work: () => Promise<void>) => {
     if (busy) return;
     setPending(action);
+    startingHere.current = action === "start";
     try {
       await work();
       if (action === "start") setRefused(false);
@@ -80,7 +86,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
       if (input && action === "start") setInputError(code);
       else if (code === "permission_denied") setRefused(true);
       else showToast(t(ERROR_LABELS[code]), "error");
-    } finally { setPending(null); }
+    } finally { startingHere.current = false; setPending(null); }
   };
   const start = () => run("start", () => {
     setTestNote(null);
@@ -193,10 +199,15 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
             onClick={() => testing ? void controller.stopInputTest().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")) : void tryInput()}>
             {testing ? <Square /> : <Mic />}{t(testing ? "input.stop_test" : "input.test")}
           </Button>}
-          {testing ? null : phase === "idle" || phase === "starting" ? (
+          {testing ? null : phase === "starting" ? (
+            <Button data-testid="recorder-cancel-start" size="lg" variant="outline" className="min-w-40"
+              onClick={() => void controller.cancelStart().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"))}>
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" />{t("common:action.cancel")}
+            </Button>
+          ) : phase === "idle" ? (
             <ShortcutTip label={t("record.start")} keys={input ? null : keysOf("start")}>
-              <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={listing || busy || phase === "starting" || !snapshot || (dual && !preferences.mix.system && !preferences.mix.input)} onClick={() => void start()}>
-                {pending === "start" || phase === "starting" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Circle className="fill-current text-red-500" />}
+              <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={listing || busy || !snapshot || (dual && !preferences.mix.system && !preferences.mix.input)} onClick={() => void start()}>
+                {pending === "start" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Circle className="fill-current text-red-500" />}
                 {t("record.start")}
               </Button>
             </ShortcutTip>

@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, open, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CAPTURE_SAMPLE_RATE as rate, roles, type Mix, type Role, type Gap } from '../../../src/audio-recorder/contract';
+import { recordingIdentity } from './ownership';
 import { FinalizeError } from './finalize';
 import { measureBlock } from './pcm';
 import { repairSpoolFile, Spool } from './spool';
@@ -117,7 +118,8 @@ export async function recoverMix(store: SessionStore, journal: Journal, signal: 
       const mixed = Buffer.alloc(size);
       const sums = new Float64Array(size / 2);
       for (const [role, handle] of handles) {
-        const gain = handles.size === 1 ? 1 : journal.mix![role] / 100;
+        const mix = journal.mix!;
+        const gain = handles.size === 1 && mix.keepTracks && mix[role] > 0 ? 1 : mix[role] / 100;
         const chunk = Buffer.alloc(size);
         const count = Math.max(0, Math.min(size, (lengths[role] - start) * 4));
         const { bytesRead } = await handle.read(chunk, 0, count, WAV_HEADER_BYTES + start * 4);
@@ -131,7 +133,7 @@ export async function recoverMix(store: SessionStore, journal: Journal, signal: 
   } finally { await Promise.all([output.close(), ...Array.from(handles.values(), h => h.close())]); }
 }
 
-export async function publishTracks(store: SessionStore, journal: Journal, mix: string) {
+export async function publishTracks(store: SessionStore, journal: Journal, mix: string, identities: NonNullable<Journal['identities']>) {
   const tracks = journal.mix?.keepTracks ? journal.tracks ?? [] : [];
   if (!tracks.length) return [];
   const dir = assetDirectory(mix);
@@ -143,6 +145,7 @@ export async function publishTracks(store: SessionStore, journal: Journal, mix: 
       await copyFile(spoolPath(store, journal.id, role), target, constants.COPYFILE_EXCL);
       created.push(target);
       if ((await stat(target)).size !== WAV_HEADER_BYTES + journal.trackFrames![role] * 4) throw new Error('Incomplete track');
+      identities[role] = await recordingIdentity(target, true).catch(() => undefined);
     }
     await writeFile(path.join(dir, 'tracks.json'), JSON.stringify({ version: 1, sampleRate: rate, channels: 2, tracks,
       mix: journal.mix, frames: journal.trackFrames, gaps: journal.gaps, pauses: journal.pauses }, null, 2), { flag: 'wx' });
@@ -155,6 +158,7 @@ export async function publishTracks(store: SessionStore, journal: Journal, mix: 
 }
 
 export async function clearSpools(store: SessionStore, id: string) {
-  await Promise.all([...roles.map(role => spoolPath(store, id, role)), path.join(store.directory(id), 'recovered.wav')]
-    .map(file => rm(file, { force: true })));
+  for (const name of ['system.wav', 'input.wav', 'recovered.wav', 'audio.wav', 'policy.json']) {
+    await rm(path.join(store.directory(id), name), { force: true });
+  }
 }

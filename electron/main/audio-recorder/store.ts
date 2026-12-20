@@ -11,9 +11,15 @@ import { mixSchema, gapSchema, roles, RECORDING_FORMATS, autoStopSchema, recorde
 
 export const JOURNAL_STATES = ['recording', 'finalizing', 'failed', 'interrupted', 'published'] as const;
 
+const identity = z.string().regex(/^[0-9a-f]{64}$/);
+const recoveryPolicy = z.object({ version: z.literal(1), id: z.string(), mix: mixSchema }).strict();
+
 export const journalSchema = z.object({
   version: z.literal(1),
   mix: mixSchema.optional(),
+  needsMixChoice: z.boolean().optional(),
+  cleanupPending: z.boolean().optional(),
+  identities: z.object({ mix: identity.optional(), system: identity.optional(), input: identity.optional() }).strict().optional(),
   gaps: z.array(gapSchema).optional(),
   tracks: z.array(z.enum(roles)).optional(),
   pauses: z.array(z.number().int().nonnegative()).optional(),
@@ -64,6 +70,23 @@ export class SessionStore {
     await mkdir(this.directory(id), { recursive: true });
   }
 
+  /** Independent of both journal generations. Written before opening either capture device. */
+  async savePolicy(id: string, mix: NonNullable<Journal['mix']>) {
+    const policy = recoveryPolicy.parse({ version: 1, id, mix });
+    await writeFile(path.join(this.directory(id), 'policy.json'), JSON.stringify(policy), { flag: 'wx', flush: true });
+  }
+
+  async readPolicy(id: string) {
+    const file = path.join(this.directory(id), 'policy.json');
+    try {
+      const result = recoveryPolicy.safeParse(JSON.parse(await readFile(file, 'utf8')));
+      if (result.success && result.data.id === id) return result.data.mix;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    return undefined;
+  }
+
   /** Written whole to a temporary name and renamed, so a crash leaves the old journal or the new one. */
   /** Writes one after another: two at once would take each other's temporary file, and the recording would stop. */
   write(journal: Journal): Promise<void> {
@@ -102,7 +125,7 @@ export class SessionStore {
   }
 
   async removeAudio(id: string): Promise<void> {
-    await rm(this.audioPath(id), RM_OPTIONS);
+    await rm(this.audioPath(id), { force: true });
   }
 
   async remove(id: string): Promise<void> {

@@ -136,7 +136,7 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
   return {
     listInputs: () => service.listInputs(),
     testInput: async ({ inputId }) => {
-      // A renderer crash bypasses React cleanup. Only a level check is tied to the page.
+      // A renderer crash bypasses React cleanup.
       const owner = getWindow()?.webContents;
       const release = () => { void service.stopInputTest(); };
       const cleanup = () => {
@@ -151,10 +151,21 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
     },
     stopInputTest: async () => { await service.stopInputTest(); return {}; },
     getSnapshot: async () => { await service.refreshAvailability(); return service.snapshot(); },
-    start: async request => { await service.start(request); return {}; },
+    start: async request => {
+      // Once running, capture continues in the background. A pending user request belongs to its page.
+      const owner = getWindow()?.webContents;
+      const cancel = () => { void service.cancelStart(); };
+      owner?.once('destroyed', cancel);
+      owner?.once('render-process-gone', cancel);
+      try { await service.start(request); return {}; }
+      finally {
+        owner?.removeListener('destroyed', cancel);
+        owner?.removeListener('render-process-gone', cancel);
+      }
+    },
     pause: async () => { service.pause(); return {}; },
     resume: async () => { service.resume(); return {}; },
-    stop: async () => { await service.stop(); return {}; },
+    stop: async ({ startingOnly }) => { await (startingOnly ? service.cancelStart() : service.stop()); return {}; },
     discardActive: async () => { await service.discardActive(); return {}; },
     pickOutputDirectory: async () => {
       const window = getWindow();
@@ -167,7 +178,7 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
       return { changed: true };
     },
     resetOutputDirectory: async () => { await settings.reset(); service.notify(); return {}; },
-    recover: async ({ id }) => { service.recover(id); return {}; },
+    recover: async ({ id, keepTracks }) => { service.recover(id, keepTracks); return {}; },
     remove: async ({ id }) => { await service.remove(id); return {}; },
     reveal: async ({ id, role }) => { shell.showItemInFolder(await existingFile(id, role)); return {}; },
     open: async ({ id }) => {
@@ -187,12 +198,7 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
       return result;
     },
     trashRecording: async ({ id, tracks }) => {
-      // Only a file this tool published, still a regular file, goes to the recycle bin; then its record goes.
-      const mix = await existingFile(id);
-      const originals = await Promise.all([...new Set(tracks)].map(role => existingFile(id, role)));
-      for (const file of originals) await shell.trashItem(file);
-      await shell.trashItem(mix);
-      await service.remove(id);
+      await service.trashRecording(id, tracks ?? [], file => shell.trashItem(file));
       return {};
     },
     clearFinished: async () => ({ removed: await service.clearFinished() }),

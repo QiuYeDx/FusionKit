@@ -43,6 +43,8 @@ export const ERROR_LABELS = {
   recovery_failed: "errors.recovery_failed",
   empty_recording: "errors.empty_recording",
   not_found: "errors.not_found",
+  file_changed: "errors.file_changed",
+  trash_failed: "errors.trash_failed",
   unknown: "errors.unknown",
 } as const satisfies Record<RecorderErrorCode, string>;
 

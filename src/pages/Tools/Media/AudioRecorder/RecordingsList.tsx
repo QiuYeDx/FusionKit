@@ -27,11 +27,13 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   const navigate = useNavigate();
   const mac = isMacRecorder();
   const [removing, setRemoving] = useState<RecordingItem | null>(null);
+  const [recovering, setRecovering] = useState<RecordingItem | null>(null);
+  const [keepTracks, setKeepTracks] = useState(false);
   const [trashing, setTrashing] = useState<RecordingItem | null>(null);
   const [trashTracks, setTrashTracks] = useState<Role[]>([]);
   const [clearing, setClearing] = useState(false);
   const items = snapshot?.recordings ?? [];
-  const finished = items.filter(item => item.status === "done").length;
+  const finished = items.filter(item => item.status === "done" && !item.cleanupPending).length;
 
   const perform = (work: () => Promise<void>, success?: string) => {
     work().then(() => { if (success) showToast(success, "success"); }, error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"));
@@ -99,12 +101,30 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               onTrack={role => perform(() => controller.reveal(item.id, role))}
               onTrash={() => { setTrashTracks([]); setTrashing(item); }}
               onConvert={() => void convert(item)}
-              onRecover={() => perform(() => controller.recover(item.id))}
+              onRecover={() => {
+                if (item.needsMixChoice) { setKeepTracks(false); setRecovering(item); }
+                else perform(() => controller.recover(item.id));
+              }}
               onRemove={() => (item.status === "done" || item.status === "encoding" ? perform(() => controller.remove(item.id)) : setRemoving(item))}
             />
           ))}
         </StudioTaskQueue>
       )}
+      <ConfirmDialog
+        variant="default"
+        open={recovering !== null}
+        onOpenChange={open => { if (!open) setRecovering(null); }}
+        title={t("item.recover")}
+        description={<>
+          {t("item.mix_choice")}
+          <label className="mt-3 flex items-center gap-2">
+            <input type="checkbox" data-testid="recover-keep-tracks" checked={keepTracks} onChange={event => setKeepTracks(event.target.checked)} />
+            {t("item.recover_tracks")}
+          </label>
+        </>}
+        confirmText={t("item.recover")}
+        onConfirm={() => { if (recovering) perform(() => controller.recover(recovering.id, keepTracks)); }}
+      />
       <ConfirmDialog
         open={trashing !== null}
         onOpenChange={open => { if (!open) setTrashing(null); }}
@@ -150,6 +170,7 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
   const warning = warningLabel(item.warning);
   const note = item.status === "failed" && item.failure ? t(ERROR_LABELS[item.failure])
     : item.status === "interrupted" ? t("item.recover_hint")
+    : item.cleanupPending ? t("item.cleanup_pending")
     : item.status === "done" && !item.fileAvailable ? t("item.file_missing")
     : item.mix && item.warning === "source_ended" && item.gaps?.length ? null
     : warning ? t(warning) : item.autoStop ? t(AUTO_STOP_LABELS[item.autoStop]) : null;
@@ -167,13 +188,13 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {isMediaConverterSupported() ? <DropdownMenuItem data-testid="recorder-item-convert" onSelect={onConvert}><Shuffle />{t("item.convert")}</DropdownMenuItem> : null}
-          <DropdownMenuItem data-testid="recorder-item-remove" onSelect={onRemove}><X />{t("item.remove")}</DropdownMenuItem>
-          <DropdownMenuItem data-testid="recorder-item-trash" variant="destructive" onSelect={onTrash}><Trash2 />{isMacRecorder() ? t("item.trash_mac") : t("item.trash")}</DropdownMenuItem>
+          <DropdownMenuItem disabled={item.cleanupPending} data-testid="recorder-item-remove" onSelect={onRemove}><X />{t("item.remove")}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!item.canTrash} data-testid="recorder-item-trash" variant="destructive" onSelect={onTrash}><Trash2 />{isMacRecorder() ? t("item.trash_mac") : t("item.trash")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </> : null}
     {unfinished && item.failure !== "empty_recording" ? <StudioIconButton data-testid="recorder-item-recover" label={t("item.recover")} onClick={onRecover}><RefreshCw /></StudioIconButton> : null}
-    {item.status !== "encoding" && !(item.status === "done" && item.fileAvailable) ? (
+    {!item.cleanupPending && item.status !== "encoding" && !(item.status === "done" && item.fileAvailable) ? (
       <StudioIconButton data-testid="recorder-item-remove" label={unfinished ? t("item.remove_unfinished") : t("item.remove")} onClick={onRemove}><X /></StudioIconButton>
     ) : null}
   </>;

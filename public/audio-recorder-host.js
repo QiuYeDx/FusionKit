@@ -10,9 +10,12 @@
   var paired = [];
   var nodes = [];
   var generation = 0;
+  var captureNode;
+  var gate;
   var watchInputs = null;
 
   function release() {
+    captureNode = null;
     generation += 1;
     if (watchInputs) { navigator.mediaDevices.removeEventListener('devicechange', watchInputs); watchInputs = null; }
     nodes.forEach(function (node) { try { node.disconnect(); } catch (error) { /* already gone */ } });
@@ -123,8 +126,9 @@
     if (track.readyState === 'ended' || loopback.readyState === 'ended') throw new Error('Source ended before recording');
     worklet = new AudioWorkletNode(ctx, 'recorder-capture', {
       numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 2, channelCountMode: 'explicit',
-      processorOptions: { dual: true },
+      processorOptions: { ...gate, dual: true },
     });
+    captureNode = worklet;
     worklet.port.onmessage = e => { if (mine === generation) bridge.pcm(e.data); };
     install(0, loopback);
     install(1, track);
@@ -148,6 +152,7 @@
 
   async function start(command) {
     release();
+    gate = { paused: !!command.paused, epoch: command.epoch || 0 };
     var mine = generation;
     try {
       context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
@@ -210,8 +215,10 @@
       if (mine !== generation) return;
       var source = context.createMediaStreamSource(new MediaStream([track]));
       var worklet = new AudioWorkletNode(context, 'recorder-capture', {
+        processorOptions: gate,
         numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 2, channelCountMode: 'explicit',
       });
+      captureNode = worklet;
       worklet.port.onmessage = function (message) { if (mine === generation) bridge.pcm(message.data); };
       // A node nobody pulls is not processed: send it to the output at zero volume.
       var silent = context.createGain();
@@ -239,6 +246,13 @@
   }
 
   bridge.onCommand(function (command) {
+    if (command && command.type === 'gate') {
+      if (gate && command.epoch > gate.epoch) {
+        gate = { paused: command.paused, epoch: command.epoch };
+        captureNode?.port.postMessage(gate);
+      }
+      return;
+    }
     if (command && command.type === 'list') {
       inputs(command.synthetic).then(bridge.inputs, function () { bridge.failed('Cannot enumerate inputs'); });
       return;

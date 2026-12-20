@@ -64,6 +64,15 @@ async function capture(denySystem = false) {
   return { bridge, tracks, masks, video, pins, command, timers, replace(id: string) { replacement = id; } };
 }
 
+it('forwards both gate boundaries to the connected worklet and ignores a delayed gate', async () => {
+  const session = await capture();
+  session.command({ type: 'gate', paused: true, epoch: 1 });
+  session.command({ type: 'gate', paused: false, epoch: 2 });
+  session.command({ type: 'gate', paused: true, epoch: 1 });
+  expect(session.masks.slice(-2)).toEqual([{ paused: true, epoch: 1 }, { paused: false, epoch: 2 }]);
+  session.command({ type: 'stop' });
+});
+
 it('reconnects the pinned input only, leaves system capture alive and releases both on stop', async () => {
   const session = await capture();
   expect(session.video.readyState).toBe('ended');

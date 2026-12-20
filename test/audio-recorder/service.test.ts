@@ -1,4 +1,8 @@
-import { mkdtemp, mkdir, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { EventEmitter } from 'node:events';
+import { createRecorderHandlers } from '../../electron/main/audio-recorder/ipc';
+import { mkdtemp, mkdir, open, rename, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { RecorderCommands } from '../../electron/main/audio-recorder/commands';
 import { defaultPreferences } from '../../electron/main/audio-recorder/settings';
 import os from 'node:os';
@@ -16,6 +20,7 @@ import { parseWavHeader, wavHeader, WAV_HEADER_BYTES } from '../../electron/main
 class FakeSource implements PcmFrameSource {
   blockListener: ((block: PcmBlock) => void) | null = null;
   endListener: ((reason: SourceEndReason) => void) | null = null;
+  setPaused = vi.fn((_paused: boolean) => {});
   starts = 0;
   stops = 0;
   failStarts = 0;
@@ -120,6 +125,51 @@ describe('paired capture uses one timeline and recoverable stereo stems', () => 
       sampleRate: 48000, channels: 2, missing });
   }
   const done = (s: RecorderSnapshot) => s.recordings[0]?.status === 'done';
+  it.each(['input', 'system', 'dual', 'pre-roll'])('discards all paused worklet samples in %s capture, including incomplete blocks', async mode => {
+    const paired = mode === 'dual' || mode === 'pre-roll';
+    const service = createService();
+    type Block = { epoch: number; system: ArrayBuffer; input?: ArrayBuffer; missing?: number; sequence?: number };
+    type Processor = { process(inputs: Float32Array[][]): void; port: { onmessage(event: { data: { paused: boolean; epoch: number } }): void } };
+    let processor!: Processor;
+    let epoch = 0;
+    const postMessage = (block: Block) => {
+      expect(block.epoch).toBe(epoch);
+      source.blockListener?.({ samples: new Float32Array(block.system), input: block.input && new Float32Array(block.input),
+        sampleRate: 48000, channels: 2, sequence: block.sequence, missing: block.missing });
+    };
+    runInNewContext(readFileSync(new URL('../../public/audio-recorder-worklet.js', import.meta.url), 'utf8'), {
+      sampleRate: 48000, Float32Array, AudioWorkletProcessor: class { port = { postMessage }; },
+      registerProcessor: (_name: string, Worklet: new (options: unknown) => Processor) => {
+        processor = new Worklet({ processorOptions: { dual: paired } });
+      },
+    });
+    source.setPaused.mockImplementation(paused => processor.port.onmessage({ data: { paused, epoch: ++epoch } }));
+    const step = (count: number, value: number) => {
+      const samples = new Float32Array(128).fill(value);
+      for (let i = 0; i < count; i++) {
+        clock += 128000 / 48000;
+        processor.process([[samples], [samples]]);
+      }
+    };
+    await service.start(paired ? pairRequest({ startOnSound: mode === 'pre-roll' }) : request(mode === 'input' ? { inputId: 'usb' } : {}));
+    step(225, 0);
+    service.pause(); step(18, 0.75); service.resume(); step(57, 0);
+    for (const count of [1, 37, 86]) {
+      service.pause(); step(count, 0.75); service.resume(); step(3, 0);
+    }
+    if (mode === 'pre-roll') expect(service.snapshot().waitingForSound).toBe(true);
+    step(225, 0.125);
+    await service.stop();
+    const item = (await settle(service, done)).recordings[0];
+    for (const role of paired ? [undefined, 'system', 'input'] as const : [undefined]) {
+      const file = await readFile(service.publishedPath(item.id, role)!);
+      const samples = new Int16Array(file.buffer, file.byteOffset + WAV_HEADER_BYTES, (file.length - WAV_HEADER_BYTES) / 2);
+      expect(samples.some(value => value > 0)).toBe(true);
+      expect(samples.filter(value => value > 4100)).toHaveLength(0);
+    }
+    await service.shutdown();
+  });
+
   it('rejects invalid pairs before opening devices and releases spools on a denied start', async () => {
     const service = createService();
     await expect(service.start(pairRequest({ inputId: undefined }))).rejects.toMatchObject({ code: 'invalid_request' });
@@ -200,6 +250,203 @@ describe('paired capture uses one timeline and recoverable stereo stems', () => 
     expect((await readFile(next.publishedPath(id)!)).equals(survivor)).toBe(true);
     await next.shutdown();
   });
+  async function recordPair(keepTracks = true, interrupt = false) {
+    const service = createService();
+    await service.start(pairRequest({ mix: { system: 80, input: 0, keepTracks } }));
+    const id = service.snapshot().activeId!;
+    for (let i = 0; i < 10; i++) emit(i);
+    if (interrupt) await service.shutdown();
+    else {
+      await service.stop();
+      await settle(service, done);
+    }
+    return { service, id };
+  }
+
+  it.each(['copy', 'overwrite', 'directory', 'missing', 'mix', 'legacy'] as const)('refuses to trash any file after %s substitution', async kind => {
+    const { id, service } = await recordPair();
+    const target = service.publishedPath(id, kind === 'mix' ? undefined : 'input')!;
+    const original = await readFile(target);
+    await service.shutdown();
+    if (kind === 'legacy') {
+      const journal = (await store.read(id))!;
+      delete journal.identities;
+      await store.write(journal);
+    } else if (kind === 'overwrite') await writeFile(target, Buffer.alloc(original.length, 9));
+    else {
+      await rename(target, target + '.real');
+      if (kind === 'directory') await mkdir(target);
+      if (kind === 'mix' || kind === 'copy') await writeFile(target, original);
+    }
+    const next = createService();
+    await next.initialize();
+    const trash = vi.fn();
+    await expect(next.trashRecording(id, ['system', 'input'], trash)).rejects.toMatchObject({ code: 'file_changed' });
+    expect(trash).not.toHaveBeenCalled();
+    expect(next.snapshot().recordings).toHaveLength(1);
+    if (kind === 'legacy') expect(next.snapshot().recordings[0].canTrash).toBe(false);
+    await next.remove(id);
+    expect(await readdir(output)).not.toHaveLength(0);
+  });
+
+  it('checks single-source files too and never exposes identity data in snapshots', async () => {
+    const service = createService();
+    await service.start(request({ inputId: 'usb' }));
+    feed(1);
+    await service.stop();
+    const item = (await settle(service, done)).recordings[0];
+    expect(item.canTrash).toBe(true);
+    expect(item).not.toHaveProperty('identities');
+    const file = service.publishedPath(item.id)!;
+    await rename(file, file + '.old');
+    await writeFile(file, 'UNRELATED');
+    const trash = vi.fn();
+    await expect(service.trashRecording(item.id, [], trash)).rejects.toMatchObject({ code: 'file_changed' });
+    expect(trash).not.toHaveBeenCalled();
+    expect(await readFile(file, 'utf8')).toBe('UNRELATED');
+  });
+
+  it('persists each successful move, excludes concurrent operations and retries only what remains', async () => {
+    const { id, service } = await recordPair();
+    const sys = service.publishedPath(id, 'system')!, mic = service.publishedPath(id, 'input')!, mix = service.publishedPath(id)!;
+    const moved: string[] = [];
+    const move = async (file: string) => {
+      await rename(file, file + '.moved');
+      moved.push(file);
+    };
+    await expect(service.trashRecording(id, ['system', 'input'], async file => {
+      if (file === mic) throw new Error('shell refused');
+      await expect(service.trashRecording(id, [], move)).rejects.toMatchObject({ code: 'busy' });
+      await expect(service.remove(id)).rejects.toMatchObject({ code: 'busy' });
+      expect(await service.clearFinished()).toBe(0);
+      await move(file);
+    })).rejects.toMatchObject({ code: 'trash_failed' });
+    expect(service.snapshot().recordings[0].tracks).toEqual(['input']);
+    expect(service.publishedPath(id, 'system')).toBeNull();
+    expect(service.publishedMix(id)).toBeUndefined();
+    expect((await store.read(id))?.tracks).toEqual(['input']);
+    await service.shutdown();
+    const next = createService();
+    await next.initialize();
+    await next.trashRecording(id, ['input'], move);
+    expect(moved).toEqual([sys, mic, mix]);
+    expect(await store.list()).toEqual([]);
+    expect(next.snapshot().recordings).toEqual([]);
+  });
+
+  it('revalidates a later selection if replaced while the first shell call is pending', async () => {
+    const { id, service } = await recordPair();
+    const mic = service.publishedPath(id, 'input')!;
+    const trash = vi.fn(async (file: string) => {
+      await rename(file, file + '.moved');
+      await writeFile(mic, 'UNRELATED');
+    });
+    await expect(service.trashRecording(id, ['system', 'input'], trash)).rejects.toMatchObject({ code: 'file_changed' });
+    expect(trash).toHaveBeenCalledTimes(1);
+    expect(await readFile(mic, 'utf8')).toBe('UNRELATED');
+    expect(service.snapshot().recordings[0].tracks).toEqual(['input']);
+  });
+
+  it.each([true, false])('uses independent policy with both journal copies gone, mix intact=%s', async intact => {
+    const { id } = await recordPair(false, true);
+    const mix = await readFile(store.audioPath(id));
+    await writeFile(store.journalPath(id), '{');
+    await writeFile(store.journalPath(id) + '.tmp', '{');
+    if (!intact) await rm(store.audioPath(id));
+    const next = createService();
+    await next.initialize();
+    expect(next.snapshot().recordings[0].mix).toEqual({ system: 80, input: 0, keepTracks: false });
+    next.recover(id, true); // renderer cannot override a known policy
+    const item = (await settle(next, done)).recordings[0];
+    const result = await readFile(next.publishedPath(id)!);
+    expect(await readdir(output)).toEqual([item.fileName]);
+    expect(result.readInt16LE(44)).toBe(mix.readInt16LE(44));
+    expect(item.tracks).toEqual([]);
+    expect(await readdir(store.directory(id))).toEqual(['journal.json']);
+  });
+
+  it('never promotes a surviving muted mic to full gain', async () => {
+    const { id } = await recordPair(false, true);
+    await rm(store.audioPath(id));
+    await rm(path.join(store.directory(id), 'system.wav'));
+    const next = createService();
+    await next.initialize();
+    next.recover(id);
+    await settle(next, done);
+    const mix = await readFile(next.publishedPath(id)!);
+    expect(mix.subarray(44).some(value => value !== 0)).toBe(false);
+    expect(await readdir(output)).toHaveLength(1);
+  });
+
+  it.each([true, false])('retains orphan stems until the user chooses keepTracks=%s, including across restarts', async keep => {
+    const { id } = await recordPair(false, true);
+    await rm(store.journalPath(id));
+    await writeFile(path.join(store.directory(id), 'policy.json'), JSON.stringify({
+      version: 1, id: 'other-session', mix: { system: 100, input: 100, keepTracks: true },
+    }));
+    for (let i = 0; i < 2; i++) {
+      const service = createService();
+      await service.initialize();
+      expect(service.snapshot().recordings[0]).toMatchObject({ needsMixChoice: true, mix: { keepTracks: false } });
+      expect(() => service.recover(id)).toThrow(RecorderError);
+      expect(await readdir(store.directory(id))).toContain('input.wav');
+      await service.shutdown();
+    }
+    const next = createService();
+    await next.initialize();
+    next.recover(id, keep);
+    const item = (await settle(next, done)).recordings[0];
+    expect(item.tracks?.length).toBe(keep ? 2 : 0);
+    expect((await readdir(output)).some(file => file.endsWith('.tracks'))).toBe(keep);
+  });
+
+  it('marks a real cleanup failure, retains private spools and completes cleanup on next startup', async () => {
+    const write = store.write.bind(store);
+    let interrupted = false;
+    vi.spyOn(store, 'write').mockImplementation(async journal => {
+      await write(journal);
+      if (journal.state === 'published' && journal.cleanupPending && !interrupted) {
+        interrupted = true;
+        // A directory must never be recursively removed in place of a private audio file.
+        const file = path.join(store.directory(journal.id), 'input.wav');
+        await rename(file, file + '.held');
+        await mkdir(file);
+      }
+    });
+    const { service, id } = await recordPair(false);
+    expect(service.snapshot().recordings[0]).toMatchObject({ cleanupPending: true, canTrash: false });
+    const file = path.join(store.directory(id), 'input.wav');
+    expect((await stat(file)).isDirectory()).toBe(true);
+    expect((await store.read(id))?.cleanupPending).toBe(true);
+    await service.shutdown();
+    await rm(file, { recursive: true });
+    await rename(file + '.held', file);
+    const next = createService();
+    await next.initialize();
+    expect(next.snapshot().recordings[0]).toMatchObject({ cleanupPending: false, canTrash: true });
+    expect(await readdir(store.directory(id))).toEqual(['journal.json']);
+    expect(await readdir(output)).toHaveLength(1);
+  });
+
+  it.each([true, false])('retries interrupted cleanup only if published audio still matches, unchanged=%s', async unchanged => {
+    const { service, id } = await recordPair(false);
+    const mix = service.publishedPath(id)!;
+    await service.shutdown();
+    const file = path.join(store.directory(id), 'input.wav');
+    await writeFile(file, 'temporary');
+    await store.write({ ...(await store.read(id))!, cleanupPending: true });
+    if (!unchanged) await writeFile(mix, 'replacement');
+    const next = createService();
+    await next.initialize();
+    expect((await store.read(id))?.cleanupPending).toBe(!unchanged);
+    expect((await readdir(store.directory(id))).includes('input.wav')).toBe(!unchanged);
+    if (!unchanged) {
+      expect(await next.clearFinished()).toBe(0);
+      await expect(next.remove(id)).rejects.toMatchObject({ code: 'busy' });
+      expect(await readFile(file, 'utf8')).toBe('temporary');
+    }
+  });
+
   it('keeps all temporary sources through a failed mix-only encode', async () => {
     const service = createService();
     await service.start(pairRequest({ format: 'mp3', mix: { system: 100, input: 100, keepTracks: false } }));
@@ -517,12 +764,75 @@ describe('starting', () => {
     expect(await readdir(store.root)).toEqual([]);
   });
 
+  it.each(['stop', 'discardActive', 'shutdown'] as const)('does not open either device if %s arrives during preparation', async action => {
+    const service = createService();
+    const pending = service.start(request({ inputId: 'usb', mix: { system: 50, input: 50, keepTracks: true } }));
+    await Promise.all([pending, service[action]()]);
+    expect(source.starts).toBe(0);
+    expect(service.snapshot()).toMatchObject({ phase: 'idle', recordings: [] });
+    expect(await store.list()).toEqual([]);
+  });
+
+  it('cancels after spool creation while the initial journal is still being written', async () => {
+    const service = createService();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const writing = vi.spyOn(store, 'write').mockImplementationOnce(() => gate);
+    const starting = service.start(request({ inputId: 'usb' }));
+    await vi.waitFor(() => expect(writing).toHaveBeenCalledOnce());
+    const stopping = service.stop();
+    release();
+    await Promise.all([starting, stopping]);
+    expect(source.starts).toBe(0);
+    expect(await store.list()).toEqual([]);
+    expect(service.snapshot().phase).toBe('idle');
+  });
+
+  it('cancels shortcut startup during enumeration without a late started notice', async () => {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    Object.assign(source, { listInputs: async () => { await wait; return []; } });
+    const service = createService();
+    const listing = service.listInputs();
+    const notify = vi.fn();
+    const keys = new RecorderCommands({ service, preferences: () => defaultPreferences(), notify, now: () => clock });
+    const starting = keys.run('start');
+    const stopping = keys.run('stop');
+    release();
+    await Promise.all([listing, starting, stopping]);
+    expect(notify).not.toHaveBeenCalled();
+    expect(source.starts).toBe(0);
+    expect(service.snapshot().phase).toBe('idle');
+  });
+
+  it.each(['destroyed', 'render-process-gone'])('interrupts permission wait when the requesting page emits %s', async event => {
+    const service = createService();
+    const owner = new EventEmitter();
+    let deny!: () => void;
+    source.startGate = new Promise((_, reject) => { deny = () => reject(new Error('prompt closed')); });
+    vi.spyOn(source, 'stop').mockImplementationOnce(async () => deny());
+    const handlers = createRecorderHandlers({ service, getWindow: () => ({ webContents: owner }) } as never);
+    const starting = handlers.start(request({ inputId: 'usb' }));
+    await vi.waitFor(() => expect(source.starts).toBe(1));
+    owner.emit(event);
+    expect(source.stop).toHaveBeenCalledOnce();
+    await starting;
+    expect(owner.eventNames()).toEqual([]);
+    expect(service.snapshot()).toMatchObject({ phase: 'idle', recordings: [] });
+    expect(await store.list()).toEqual([]);
+    source.startGate = null;
+    await service.start(request());
+    await handlers.stop({ startingOnly: true });
+    expect(service.snapshot().phase).toBe('recording');
+    await service.discardActive();
+  });
+
   it('a stop while starting cancels the start and saves nothing', async () => {
     let release!: () => void;
     source.startGate = new Promise<void>(resolve => { release = resolve; });
     const service = createService();
     const starting = service.start(request());
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(source.starts).toBe(1));
     expect(service.snapshot().phase).toBe('starting');
     const stopping = service.stop();
     release();

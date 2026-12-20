@@ -19,7 +19,8 @@ const C = {
   failed: 'audio-recorder-host:failed',
 } as const
 
-type Command = { type: 'start'; restrictOwnAudio: boolean; synthetic: boolean; inputId?: string; dual?: boolean } | { type: 'stop' } | { type: 'list'; synthetic: boolean }
+type Gate = { epoch: number; paused: boolean }
+type Command = (Gate & { type: 'gate' }) | (Gate & { type: 'start'; restrictOwnAudio: boolean; synthetic: boolean; inputId?: string; dual?: boolean }) | { type: 'stop' } | { type: 'list'; synthetic: boolean }
 
 contextBridge.exposeInMainWorld('recorderHost', {
   ready: () => ipcRenderer.send(C.ready),
@@ -33,7 +34,7 @@ contextBridge.exposeInMainWorld('recorderHost', {
       inputId: format.inputId, inputLabel: format.inputLabel,
       originSampleRate: format.originSampleRate ?? null, originChannels: format.originChannels ?? null,
     }),
-  pcm: (block: ArrayBuffer | { system: ArrayBuffer; input: ArrayBuffer; sequence: number; missing: number }) => ipcRenderer.send(C.pcm, block),
+  pcm: (block: { epoch: number; system: ArrayBuffer; input?: ArrayBuffer; sequence?: number; missing?: number }) => ipcRenderer.send(C.pcm, block),
   ended: (reason: string) => ipcRenderer.send(C.ended, { reason }),
   failed: (message: string) => ipcRenderer.send(C.failed, { message: String(message).slice(0, 500) }),
 })
