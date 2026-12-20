@@ -13,6 +13,7 @@ export const JOURNAL_STATES = ['recording', 'finalizing', 'failed', 'interrupted
 
 export const journalSchema = z.object({
   version: z.literal(1),
+  inputLabel: z.string().max(256).optional(),
   id: z.string().regex(/^[A-Za-z0-9-]{1,80}$/),
   state: z.enum(JOURNAL_STATES),
   createdAt: z.number().int().nonnegative(),

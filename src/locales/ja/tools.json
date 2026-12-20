@@ -22,7 +22,7 @@
     "name_translator": "ファイル/フォルダ名翻訳",
     "text_translator": "長文翻訳",
     "media_converter": "音声・動画変換",
-    "audio_recorder": "システム音声録音"
+    "audio_recorder": "録音"
   },
   "field_desc": {
     "subtitle_translator": "AIモデルで字幕ファイルを翻訳",
@@ -32,7 +32,7 @@
     "name_translator": "ファイルやフォルダー（中身を含む）を選んで AI で名前を翻訳し、確認・編集してから一括で名前を変更。元に戻すこともできます",
     "text_translator": "TXT・Markdown のインポートや貼り付けに対応。原文と訳文を段落ごとに対照し、試訳、一時停止と再開、見直し後の書き出しができます",
     "media_converter": "動画の圧縮、音声・動画の形式変換、音声の抽出をこのパソコン上で行います。ファイルはアップロードされません",
-    "audio_recorder": "パソコンが再生するシステム音（マイクなし）を一般的な音声形式で録音します。処理はこのパソコン上で完結します",
+    "audio_recorder": "システム音声またはマイクなどの入力デバイスを録音します。音声はこのパソコンにのみ保存されます。",
     "subtitle_studio": "音声・動画の文字起こし、AI 字幕翻訳、対訳字幕の一括出力"
   },
   "chips": {
@@ -42,7 +42,7 @@
     "text_translator_markdown": "Markdown",
     "media_converter_tasks": "圧縮 · 変換 · 音声抽出",
     "media_converter_local": "ローカル処理 · アップロードなし",
-    "audio_recorder_source": "システム音 · マイクなし",
+    "audio_recorder_source": "システム音声 · マイク · ライン入力",
     "audio_recorder_formats": "M4A · FLAC · WAV",
     "local_offline": "オフライン文字起こし",
     "local_batch_formats": "一括 · SRT/LRC",

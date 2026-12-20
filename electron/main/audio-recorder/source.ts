@@ -1,5 +1,5 @@
 import { CAPTURE_CHANNELS, CAPTURE_SAMPLE_RATE } from '../../../src/audio-recorder/contract';
-import type { RecorderErrorCode } from '../../../src/audio-recorder/contract';
+import type { InputDevice, RecorderErrorCode } from '../../../src/audio-recorder/contract';
 import type { PcmBlock } from './pcm';
 
 /**
@@ -29,12 +29,14 @@ export interface SourceOrigin {
 }
 
 export interface SourceStart extends SourceFormat {
+  input?: InputDevice;
   origin?: SourceOrigin;
 }
 
 export interface PcmFrameSource {
   /** Starts capture; resolves with what the source delivers, rejects when capture cannot start. Starting again after `onEnded` is allowed. */
-  start(options: { excludeOwnAudio: boolean }): Promise<SourceStart>;
+  listInputs?(): Promise<InputDevice[]>;
+  start(options: { excludeOwnAudio: boolean; inputId?: string }): Promise<SourceStart>;
   /** Stops capture and releases everything; safe to call when nothing runs. */
   stop(): Promise<void>;
   /** Blocks of about 100 ms. One listener; setting it replaces the last. */

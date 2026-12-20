@@ -10,6 +10,7 @@ import { contextBridge, ipcRenderer } from 'electron'
  * `src/audio-recorder/channels.ts` by `test/audio-recorder/host-preload.test.ts`.
  */
 const C = {
+  inputs: 'audio-recorder-host:inputs',
   ready: 'audio-recorder-host:ready',
   command: 'audio-recorder-host:command',
   started: 'audio-recorder-host:started',
@@ -18,16 +19,18 @@ const C = {
   failed: 'audio-recorder-host:failed',
 } as const
 
-type Command = { type: 'start'; restrictOwnAudio: boolean; synthetic: boolean } | { type: 'stop' }
+type Command = { type: 'start'; restrictOwnAudio: boolean; synthetic: boolean; inputId?: string } | { type: 'stop' } | { type: 'list'; synthetic: boolean }
 
 contextBridge.exposeInMainWorld('recorderHost', {
   ready: () => ipcRenderer.send(C.ready),
+  inputs: (devices: { id: string; label: string }[]) => ipcRenderer.send(C.inputs, devices),
   onCommand: (listener: (command: Command) => void) => {
     ipcRenderer.on(C.command, (_event, command: Command) => listener(command))
   },
-  started: (format: { sampleRate: number; channels: number; originSampleRate?: number | null; originChannels?: number | null }) =>
+  started: (format: { sampleRate: number; channels: number; originSampleRate?: number | null; originChannels?: number | null; inputId?: string; inputLabel?: string }) =>
     ipcRenderer.send(C.started, {
       sampleRate: format.sampleRate, channels: format.channels,
+      inputId: format.inputId, inputLabel: format.inputLabel,
       originSampleRate: format.originSampleRate ?? null, originChannels: format.originChannels ?? null,
     }),
   pcm: (block: ArrayBuffer) => ipcRenderer.send(C.pcm, block),

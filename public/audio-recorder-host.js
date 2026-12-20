@@ -9,9 +9,11 @@
   var track = null;
   var nodes = [];
   var generation = 0;
+  var watchInputs = null;
 
   function release() {
     generation += 1;
+    if (watchInputs) { navigator.mediaDevices.removeEventListener('devicechange', watchInputs); watchInputs = null; }
     nodes.forEach(function (node) { try { node.disconnect(); } catch (error) { /* already gone */ } });
     nodes = [];
     if (track) { try { track.stop(); } catch (error) { /* already stopped */ } track = null; }
@@ -32,13 +34,60 @@
     return destination.stream.getAudioTracks()[0];
   }
 
+  // The list never opens a stream. Names can be unavailable until audio access is granted.
+  async function inputs(synthetic) {
+    if (synthetic) return [{ id: 'mic-test', label: 'USB Microphone' }, { id: 'line-test', label: 'Line In' }];
+    var devices = await navigator.mediaDevices.enumerateDevices();
+    return devices.filter(function (device) {
+      return device.kind === 'audioinput' && device.deviceId && !['default', 'communications'].includes(device.deviceId);
+    }).slice(0, 256).map(function (device) { return { id: device.deviceId, label: device.label.slice(0, 256) }; });
+  }
+
   async function start(command) {
     release();
     var mine = generation;
     try {
       context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+      var inputId = command.inputId;
+      var inputLabel;
       if (command.synthetic) {
+        if (inputId) {
+          var fake = await inputs(true);
+          var chosen = inputId === 'default' ? fake[0] : fake.find(function (d) { return d.id === inputId; });
+          if (!chosen) throw new DOMException('Input missing', 'NotFoundError');
+          inputId = chosen.id;
+          inputLabel = chosen.label;
+        }
         track = syntheticTrack(context);
+      } else if (inputId) {
+        // Pin the current default to its actual endpoint when Chromium exposes the group.
+        if (inputId === 'default') {
+          var devices = (await navigator.mediaDevices.enumerateDevices()).filter(function (d) { return d.kind === 'audioinput'; });
+          var alias = devices.find(function (d) { return d.deviceId === 'default'; });
+          var endpoint = devices.find(function (d) {
+            return alias && alias.groupId && d.groupId === alias.groupId && d.deviceId !== 'default' && d.deviceId !== 'communications';
+          });
+          if (endpoint) inputId = endpoint.deviceId;
+        }
+        if (mine !== generation) return;
+        var constraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } };
+        if (inputId !== 'default') constraints.deviceId = { exact: inputId };
+        var mic = await navigator.mediaDevices.getUserMedia({ video: false, audio: constraints });
+        if (mine !== generation) { mic.getTracks().forEach(function (t) { t.stop(); }); return; }
+        track = mic.getAudioTracks()[0];
+        var actual = track.getSettings().deviceId;
+        if (inputId !== 'default' && actual !== inputId) throw new DOMException('Input changed', 'NotFoundError');
+        inputId = actual || inputId;
+        inputLabel = track.label.slice(0, 256);
+        watchInputs = async function () {
+          var current = await inputs(false).catch(function () { return null; });
+          if (mine !== generation || !current) return;
+          if (inputId === 'default' || !current.some(function (d) { return d.id === inputId; })) {
+            release();
+            bridge.ended('track_ended');
+          }
+        };
+        navigator.mediaDevices.addEventListener('devicechange', watchInputs);
       } else {
         // Chromium needs a video track to answer; the main process hands this very page over as the
         // video source (no screen is captured) and the track is dropped at once.
@@ -46,6 +95,7 @@
           video: true,
           audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: !!command.restrictOwnAudio },
         });
+        if (mine !== generation) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
         stream.getVideoTracks().forEach(function (videoTrack) { videoTrack.stop(); });
         track = stream.getAudioTracks()[0] || null;
       }
@@ -72,6 +122,7 @@
       // What the system says it delivers (may be missing); the recording itself is what the context runs at.
       var settings = typeof track.getSettings === 'function' ? track.getSettings() : {};
       bridge.started({
+        inputId: inputId, inputLabel: inputLabel,
         sampleRate: context.sampleRate, channels: 2,
         originSampleRate: typeof settings.sampleRate === 'number' ? settings.sampleRate : null,
         originChannels: typeof settings.channelCount === 'number' ? settings.channelCount : null,
@@ -84,6 +135,10 @@
   }
 
   bridge.onCommand(function (command) {
+    if (command && command.type === 'list') {
+      inputs(command.synthetic).then(bridge.inputs, function () { bridge.failed('Cannot enumerate inputs'); });
+      return;
+    }
     if (command && command.type === 'start') { void start(command); }
     else if (command && command.type === 'stop') { release(); }
   });

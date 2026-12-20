@@ -6,6 +6,9 @@ import { levelEventSchema, recorderSnapshotSchema } from './contract';
  */
 export const RECORDER_CHANNEL_PREFIX = 'audio-recorder:';
 export const RECORDER_CHANNELS = {
+  listInputs: 'audio-recorder:list-inputs',
+  testInput: 'audio-recorder:test-input',
+  stopInputTest: 'audio-recorder:stop-input-test',
   getSnapshot: 'audio-recorder:get-snapshot',
   start: 'audio-recorder:start',
   pause: 'audio-recorder:pause',
@@ -42,6 +45,7 @@ export const recorderLevelEventSchema = levelEventSchema;
  * public bridge and the legacy `ipcRenderer` bridge never reach them (FK-PIT-0007).
  */
 export const RECORDER_HOST_CHANNELS = {
+  inputs: 'audio-recorder-host:inputs',
   /** host → main: the page is loaded and listens. */
   ready: 'audio-recorder-host:ready',
   /** main → host: `{type:'start', restrictOwnAudio, synthetic}` or `{type:'stop'}`. */

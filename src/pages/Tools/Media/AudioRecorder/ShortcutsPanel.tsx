@@ -61,7 +61,7 @@ export function ShortcutsPanel({ snapshot, controller }: { snapshot: RecorderSna
             />
           ))}
         </ul>
-        <p className={HINT}>{t("shortcuts.discard_hint")}</p>
+        <p className={HINT}>{t("input.shortcut")} {t("shortcuts.discard_hint")}</p>
       </ToolConfigPanel>
     </div>
   );

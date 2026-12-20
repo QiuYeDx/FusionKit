@@ -58,6 +58,10 @@ export const RECORDER_ERROR_CODES = [
   'already_recording',
   'not_recording',
   'capture_failed',
+  'input_denied',
+  'input_missing',
+  'input_busy',
+  'input_failed',
   'source_ended',
   'output_dir_unwritable',
   'disk_space_low',
@@ -107,7 +111,13 @@ export type CaptureSpec = z.infer<typeof captureSpecSchema>;
 export const CAPTURE_SAMPLE_RATE = 48_000;
 export const CAPTURE_CHANNELS = 2;
 
+export const inputIdSchema = z.string().min(1).max(512).regex(/^[^\u0000-\u001f]+$/);
+export const inputDeviceSchema = z.object({ id: inputIdSchema, label: z.string().max(256) }).strict();
+export type InputDevice = z.infer<typeof inputDeviceSchema>;
+export const INPUT_TEST_MS = 10_000;
+
 export const recordingItemSchema = z.object({
+  inputLabel: z.string().max(256).optional(),
   id: z.string().min(1).max(80),
   status: recordingStatusSchema,
   format: z.enum(RECORDING_FORMATS),
@@ -176,6 +186,8 @@ export const shortcutsStateSchema = z.object({
 export type ShortcutsState = z.infer<typeof shortcutsStateSchema>;
 
 export const recorderSnapshotSchema = z.object({
+  testingInput: z.boolean().optional(),
+  inputLabel: z.string().max(256).optional(),
   /** Strictly increasing; a snapshot older than the one already applied is dropped. */
   revision: z.number().int().nonnegative(),
   phase: recorderPhaseSchema,
@@ -206,6 +218,8 @@ export const levelEventSchema = z.object({
 export type LevelEvent = z.infer<typeof levelEventSchema>;
 
 export const startRequestSchema = z.object({
+  /** Absent for system loopback. */
+  inputId: inputIdSchema.optional(),
   format: z.enum(RECORDING_FORMATS),
   bitrateKbps: z.literal(BITRATES_KBPS),
   excludeOwnAudio: z.boolean(),
@@ -221,7 +235,7 @@ export const startRequestSchema = z.object({
   /** The localized start of the file name (`Recording`, `录音`); the main process adds the time and removes unsafe characters. */
   namePrefix: z.string().min(1).max(40),
 }).strict();
-export type StartRequest = { format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string;
+export type StartRequest = { inputId?: string; format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string;
   channels?: 1 | 2; startOnSound?: boolean; silenceStopSec?: SilenceStopSeconds | null; maxDurationMin?: MaxDurationMinutes | null };
 
 /**
@@ -233,7 +247,7 @@ export const shortcutNoticesSchema = z.object({
   started: notice, paused: notice, resumed: notice, stopped: notice, discardArm: notice, discarded: notice, failed: notice,
 }).strict();
 export type ShortcutNotices = z.infer<typeof shortcutNoticesSchema>;
-export const preferencesRequestSchema = z.object({ start: startRequestSchema, notices: shortcutNoticesSchema }).strict();
+export const preferencesRequestSchema = z.object({ start: startRequestSchema.omit({ inputId: true }), notices: shortcutNoticesSchema }).strict();
 export type PreferencesRequest = { start: StartRequest; notices: ShortcutNotices };
 
 const idRequestSchema = z.object({ id: z.string().min(1).max(80) }).strict();
@@ -241,6 +255,9 @@ const emptyRequestSchema = z.object({}).strict();
 
 /** Every request and the value it answers with; the schemas are what the main process validates. */
 export const recorderRequestSchemas = {
+  listInputs: emptyRequestSchema,
+  testInput: z.object({ inputId: inputIdSchema }).strict(),
+  stopInputTest: emptyRequestSchema,
   getSnapshot: emptyRequestSchema,
   start: startRequestSchema,
   pause: emptyRequestSchema,
@@ -267,6 +284,9 @@ export const recorderRequestSchemas = {
 export type RecorderMethod = keyof typeof recorderRequestSchemas;
 
 export interface RecorderValues {
+  listInputs: InputDevice[];
+  testInput: Record<string, never>;
+  stopInputTest: Record<string, never>;
   getSnapshot: RecorderSnapshot;
   start: Record<string, never>;
   pause: Record<string, never>;
@@ -301,6 +321,9 @@ export interface RecorderApi {
   readonly supported: boolean;
   readonly platform: RecorderPlatform;
   readonly formats: readonly RecordingFormat[];
+  listInputs(): Promise<RecorderResult<InputDevice[]>>;
+  testInput(request: { inputId: string }): Promise<RecorderResult<RecorderValues['testInput']>>;
+  stopInputTest(): Promise<RecorderResult<RecorderValues['stopInputTest']>>;
   getSnapshot(): Promise<RecorderResult<RecorderSnapshot>>;
   start(request: StartRequest): Promise<RecorderResult<RecorderValues['start']>>;
   pause(): Promise<RecorderResult<RecorderValues['pause']>>;

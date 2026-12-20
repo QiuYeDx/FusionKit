@@ -13,7 +13,7 @@ import { RecordingsList } from "./RecordingsList";
 import { ShortcutsPanel } from "./ShortcutsPanel";
 
 /**
- * 录音 (audio recorder): records what the computer plays, not the microphone, in the main process
+ * 录音 (audio recorder): records loopback or one explicitly selected audio input
  * (docs/features/audio-recorder/design.md). The route exists on every platform; where the recorder
  * does not run the page keeps its header and explains, without a redirect, so Escape and Back work
  * as on any tool page.

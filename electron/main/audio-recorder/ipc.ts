@@ -132,6 +132,22 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
   };
 
   return {
+    listInputs: () => service.listInputs(),
+    testInput: async ({ inputId }) => {
+      // A renderer crash bypasses React cleanup. Only a level check is tied to the page.
+      const owner = getWindow()?.webContents;
+      const release = () => { void service.stopInputTest(); };
+      const cleanup = () => {
+        owner?.removeListener('render-process-gone', release);
+        owner?.removeListener('destroyed', release);
+      };
+      owner?.once('render-process-gone', release);
+      owner?.once('destroyed', release);
+      try { await service.testInput(inputId, cleanup); }
+      catch (error) { cleanup(); throw error; }
+      return {};
+    },
+    stopInputTest: async () => { await service.stopInputTest(); return {}; },
     getSnapshot: async () => { await service.refreshAvailability(); return service.snapshot(); },
     start: async request => { await service.start(request); return {}; },
     pause: async () => { service.pause(); return {}; },

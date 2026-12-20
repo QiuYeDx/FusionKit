@@ -91,6 +91,8 @@ export interface MediaApp {
 
 export interface LaunchOptions {
   run: string;
+  /** Chromium virtual input only. Avoid touching the user's devices in recorder tests. */
+  fakeAudioInput?: boolean;
   /** The profile folder in the run (`--user-data-dir`); launching again with the same one keeps the queue. */
   profile?: string;
   switches?: MediaSwitches;
@@ -110,7 +112,8 @@ Object.defineProperty(process, "platform", { value: "linux", configurable: true,
 
 export async function launchMediaApp(options: LaunchOptions): Promise<MediaApp> {
   const app = await electron.launch({
-    args: ['.', `--user-data-dir=${path.join(options.run, options.profile ?? 'profile')}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
+    args: ['.', `--user-data-dir=${path.join(options.run, options.profile ?? 'profile')}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+      ...(options.fakeAudioInput ? ['--use-fake-device-for-media-stream'] : [])],
     cwd: process.cwd(),
     env: mediaEnv(options.switches),
   });

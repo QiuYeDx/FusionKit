@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { Square, VolumeX } from "lucide-react";
+import { Mic, Monitor, Square, VolumeX } from "lucide-react";
 import type { RecorderSnapshot, RecordingItem } from "@/audio-recorder/contract";
 import { AUDIO_RECORDER_ROUTE } from "@/constants/router";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
@@ -87,7 +87,7 @@ function Capsule() {
           className="app-region-no-drag flex h-7 items-center overflow-hidden rounded-full border border-border/40 bg-background/60 text-xs backdrop-blur-md transition-colors duration-200 hover:border-border/80"
           initial={reduceMotion ? false : { opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={reduceMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.9 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}>
-          <ClockButton controller={controller} paused={phase === "paused"} waiting={snapshot?.waitingForSound === true} muted={snapshot?.appMuted === true} onOpen={() => navigate(AUDIO_RECORDER_ROUTE)} />
+          <ClockButton controller={controller} input={snapshot?.inputLabel !== undefined} paused={phase === "paused"} waiting={snapshot?.waitingForSound === true} muted={snapshot?.appMuted === true} onOpen={() => navigate(AUDIO_RECORDER_ROUTE)} />
           <button type="button" data-testid="titlebar-recorder-stop" aria-label={t("titlebar.stop")} title={t("titlebar.stop")} disabled={stopping}
             className="flex h-full w-7 items-center justify-center rounded-r-full text-foreground/70 outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50"
             onClick={stop}><Square className="size-2.5 fill-current" /></button>
@@ -98,14 +98,15 @@ function Capsule() {
 }
 
 /** Of its own, because the clock re-renders fifteen times a second. */
-function ClockButton({ controller, paused, waiting, muted, onOpen }: { controller: RecorderController; paused: boolean; waiting: boolean; muted: boolean; onOpen: () => void }) {
+function ClockButton({ controller, input, paused, waiting, muted, onOpen }: { controller: RecorderController; input: boolean; paused: boolean; waiting: boolean; muted: boolean; onOpen: () => void }) {
   const { t } = useTranslation("recorder");
   const time = formatClock(useRecorderLevel(controller).recordedMs);
   const label = `${waiting ? t("record.status.waiting") : paused ? t("titlebar.paused", { time }) : t("titlebar.recording", { time })}${muted ? ` · ${t("titlebar.muted")}` : ""} · ${t("titlebar.open")}`;
   return (
-    <button type="button" data-testid="titlebar-recorder-open" aria-label={label} title={label} onClick={onOpen}
+    <button type="button" data-testid="titlebar-recorder-open" aria-label={t(input ? "input.source" : "input.system") + " · " + label} title={label} onClick={onOpen}
       className="flex h-full items-center gap-1.5 rounded-l-full pl-2.5 pr-1.5 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
       <span aria-hidden className={cn("size-2 rounded-full", paused || waiting ? "bg-amber-500" : "animate-pulse bg-red-500 motion-reduce:animate-none")} />
+      {input ? <Mic data-testid="titlebar-input" className="size-3.5" /> : <Monitor className="size-3.5" />}
       <span className="tabular-nums">{time}</span>
       {muted ? <VolumeX aria-hidden data-testid="titlebar-recorder-muted" className="size-3 text-muted-foreground" /> : null}
     </button>

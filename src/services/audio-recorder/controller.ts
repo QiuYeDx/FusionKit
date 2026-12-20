@@ -124,7 +124,7 @@ export class RecorderController {
     const current = this.#state.snapshot;
     if (current && snapshot.revision <= current.revision) return;
     // The meter is only meaningful while a recording runs.
-    if (snapshot.phase === 'idle' && (this.#level !== NO_LEVEL || this.#peaks.length > 0)) { this.#peaks = []; this.#heard = false; this.#emitLevel(NO_LEVEL); }
+    if (snapshot.phase === 'idle' && !snapshot.testingInput && (this.#level !== NO_LEVEL || this.#peaks.length > 0)) { this.#peaks = []; this.#heard = false; this.#emitLevel(NO_LEVEL); }
     this.#emit({ phase: 'ready', error: null, snapshot });
   }
 
@@ -159,10 +159,10 @@ export class RecorderController {
   };
 
   #onLevel(event: LevelEvent) {
-    if (this.#state.snapshot?.phase !== 'recording') return;
+    if (this.#state.snapshot?.phase !== 'recording' && !this.#state.snapshot?.testingInput) return;
     this.#peaks.push(event.peak);
     if (this.#peaks.length > WAVEFORM_POINTS) this.#peaks.splice(0, this.#peaks.length - WAVEFORM_POINTS);
-    if (event.silentMs === 0) this.#heard = true;
+    if (this.#state.snapshot.testingInput ? Math.max(...event.peak) >= 0.008 : event.silentMs === 0) this.#heard = true;
     this.#emitLevel({ recordedMs: event.recordedMs, peak: event.peak, silentMs: event.silentMs });
   }
 
@@ -174,6 +174,9 @@ export class RecorderController {
     return unwrapRecorderResult(pending);
   }
 
+  listInputs = () => this.#invoke(api => api.listInputs());
+  testInput = async (inputId: string): Promise<void> => { await this.#invoke(api => api.testInput({ inputId })); };
+  stopInputTest = async (): Promise<void> => { await this.#invoke(api => api.stopInputTest()); };
   start = async (request: StartRequest): Promise<void> => { await this.#invoke(api => api.start(request)); };
   pause = async (): Promise<void> => { await this.#invoke(api => api.pause()); };
   resume = async (): Promise<void> => { await this.#invoke(api => api.resume()); };

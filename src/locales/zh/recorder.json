@@ -1,10 +1,10 @@
 {
-  "title": "系统录音",
-  "description": "录制电脑正在播放的声音，不是麦克风；全程在本机完成，不上传。",
+  "title": "录音",
+  "description": "录制系统声音，或选择麦克风、声卡等输入设备。音频仅保存在本机。",
   "file_prefix": "系统录音",
   "unsupported": {
     "title": "暂不支持此平台",
-    "body": "系统录音需要 Windows，或 macOS 14.2 及以上版本。"
+    "body": "录音需要 Windows，或 macOS 14.2 及以上版本。"
   },
   "settings": {
     "title": "录音设置",
@@ -177,7 +177,11 @@
     "not_found": "找不到这段录音，可能已被移除。",
     "unknown": "出了点问题，请重试。",
     "shortcut_conflict": "这个快捷键已经用于其他操作。",
-    "permission_denied": "没有录制系统音频的权限，请在系统设置中允许。"
+    "permission_denied": "没有录制系统音频的权限，请在系统设置中允许。",
+    "input_denied": "无法访问输入设备，请在系统隐私设置中允许麦克风访问。",
+    "input_missing": "所选输入设备不可用，请重新连接或选择其他设备。",
+    "input_busy": "无法打开输入设备，可能正由其他应用占用。",
+    "input_failed": "无法连接音频输入，请检查设备并重试。"
   },
   "notice": {
     "started": "录音已开始",
@@ -193,10 +197,32 @@
     "duration": "达到设定的最长时间，已自动停止。"
   },
   "titlebar": {
-    "open": "打开系统录音",
+    "open": "打开录音",
     "recording": "正在录音 {{time}}",
     "paused": "录音已暂停 {{time}}",
     "muted": "FusionKit 已静音",
     "stop": "停止并保存录音"
+  },
+  "input": {
+    "title": "录制来源",
+    "system": "系统声音",
+    "source": "输入设备",
+    "default": "系统默认输入",
+    "prefix": "输入录音",
+    "refresh": "刷新设备列表",
+    "number": "输入设备 {{number}}",
+    "missing": "上次的设备不可用",
+    "test": "试音 10 秒",
+    "stop_test": "停止试音",
+    "testing": "正在试音",
+    "testing_hint": "请说话或播放输入信号。只显示电平，不保存、不回放。",
+    "idle": "试音或录制时才会打开输入设备。",
+    "heard": "已检测到声音，可以开始录音。",
+    "silent": "未检测到声音，请检查设备、静音开关和输入音量。",
+    "connecting": "正在连接输入设备…",
+    "paused": "录音已暂停，输入设备仍连接，暂停期间不写入声音。",
+    "unknown": "如未显示设备，请先试音授权，再刷新列表。",
+    "spec": "输入规格：{{format}}",
+    "shortcut": "全局开始快捷键只录系统声音。"
   }
 }

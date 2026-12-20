@@ -1,10 +1,10 @@
 {
-  "title": "System Audio Recorder",
-  "description": "Record the sound your computer is playing, not the microphone. Everything stays on this computer.",
+  "title": "Audio Recorder",
+  "description": "Record system sound or select a microphone or other audio input. Audio stays on this computer.",
   "file_prefix": "System recording",
   "unsupported": {
     "title": "Not available on this platform",
-    "body": "The system audio recorder needs Windows, or macOS 14.2 or later."
+    "body": "The audio recorder needs Windows, or macOS 14.2 or later."
   },
   "settings": {
     "title": "Recording settings",
@@ -177,7 +177,11 @@
     "not_found": "That recording was not found; it may have been removed.",
     "unknown": "Something went wrong. Try again.",
     "shortcut_conflict": "These keys are already used for another action.",
-    "permission_denied": "FusionKit may not record system audio. Allow it in System Settings."
+    "permission_denied": "FusionKit may not record system audio. Allow it in System Settings.",
+    "input_denied": "Allow microphone access in system privacy settings to use audio inputs.",
+    "input_missing": "Selected input unavailable. Reconnect it or choose another device.",
+    "input_busy": "Cannot open the input. Another app may be using it.",
+    "input_failed": "Could not connect. Check the input device and try again."
   },
   "notice": {
     "started": "Recording started",
@@ -193,10 +197,32 @@
     "duration": "Stopped by itself at the maximum length you set."
   },
   "titlebar": {
-    "open": "Open System Audio Recorder",
+    "open": "Open Audio Recorder",
     "recording": "Recording {{time}}",
     "paused": "Recording paused {{time}}",
     "muted": "FusionKit is muted",
     "stop": "Stop and save the recording"
+  },
+  "input": {
+    "title": "Recording source",
+    "system": "System sound",
+    "source": "Audio input",
+    "default": "System default input",
+    "prefix": "Input recording",
+    "refresh": "Refresh input devices",
+    "number": "Input {{number}}",
+    "missing": "Previous device unavailable",
+    "test": "Test for 10 s",
+    "stop_test": "Stop test",
+    "testing": "Testing input",
+    "testing_hint": "Speak or send a signal. Only the level is shown. Nothing is saved or played back.",
+    "idle": "The device opens only when you test it or start recording.",
+    "heard": "Sound detected. Ready to record.",
+    "silent": "No sound detected. Check the device, mute switch and input volume.",
+    "connecting": "Connecting to the input…",
+    "paused": "Paused. The device is connected but audio is not saved.",
+    "unknown": "If devices are missing, test the input to grant access, then refresh.",
+    "spec": "Audio input: {{format}}",
+    "shortcut": "The global start shortcut records system sound only."
   }
 }

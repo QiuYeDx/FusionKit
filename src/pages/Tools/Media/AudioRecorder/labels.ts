@@ -28,6 +28,10 @@ export const ERROR_LABELS = {
   already_recording: "errors.already_recording",
   not_recording: "errors.not_recording",
   capture_failed: "errors.capture_failed",
+  input_denied: "errors.input_denied",
+  input_missing: "errors.input_missing",
+  input_busy: "errors.input_busy",
+  input_failed: "errors.input_failed",
   source_ended: "errors.source_ended",
   output_dir_unwritable: "errors.output_dir_unwritable",
   disk_space_low: "errors.disk_space_low",
@@ -104,14 +108,14 @@ export function captureSummary(t: TFunction<"recorder">, spec: CaptureSpec): str
 }
 
 /** What the system said it delivered, with a note when that had to be converted; null when it did not say. */
-export function captureOriginSummary(t: TFunction<"recorder">, spec: CaptureSpec): string | null {
+export function captureOriginSummary(t: TFunction<"recorder">, spec: CaptureSpec, input = false): string | null {
   const parts = [
     spec.sourceSampleRate !== null ? formatSampleRate(spec.sourceSampleRate) : null,
     spec.sourceChannels !== null ? channelsLabel(t, spec.sourceChannels) : null,
   ].filter((part): part is string => part !== null);
   if (parts.length === 0) return null;
   const converted = (spec.sourceSampleRate !== null && spec.sourceSampleRate !== spec.sampleRate) || (spec.sourceChannels !== null && spec.sourceChannels !== spec.channels);
-  return t("spec.system_output", { format: parts.join(" · ") }) + (converted ? t("spec.converted") : "");
+  return t(input ? "input.spec" : "spec.system_output", { format: parts.join(" · ") }) + (converted ? t("spec.converted") : "");
 }
 
 /** The saved format in a few words: `MP3 192 kbps`, or `FLAC · Lossless` for the formats that lose nothing. */

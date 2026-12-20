@@ -1,5 +1,6 @@
 import { BrowserWindow, ipcMain, session as electronSession, type IpcMainEvent, type Session, type WebContents } from 'electron';
 import { RECORDER_HOST_CHANNELS as C } from '../../../src/audio-recorder/channels';
+import { inputDeviceSchema, type InputDevice, type RecorderErrorCode } from '../../../src/audio-recorder/contract';
 import type { PcmBlock } from './pcm';
 import { SourceStartError, type PcmFrameSource, type SourceEndReason, type SourceFormat, type SourceOrigin, type SourceStart } from './source';
 
@@ -69,6 +70,8 @@ export class HostFrameSource implements PcmFrameSource {
   #pending: Pending | null = null;
   #format: SourceFormat | null = null;
   #awaitingDisplayRequest = false;
+  #inputId?: string;
+  #listing?: { resolve: (devices: InputDevice[]) => void; reject: (error: Error) => void };
   #stopping = false;
   #onBlock: ((block: PcmBlock) => void) | null = null;
   #onEnd: ((reason: SourceEndReason) => void) | null = null;
@@ -102,7 +105,22 @@ export class HostFrameSource implements PcmFrameSource {
       sampleRate: Number.isInteger(originSampleRate) && (originSampleRate as number) >= 8_000 && (originSampleRate as number) <= 384_000 ? originSampleRate as number : null,
       channels: Number.isInteger(originChannels) && (originChannels as number) >= 1 && (originChannels as number) <= 8 ? originChannels as number : null,
     };
-    this.#settle(pending, { ...this.#format, origin });
+    if (this.#inputId) {
+      const data = payload as { inputId?: string; inputLabel?: string };
+      const parsed = inputDeviceSchema.safeParse({ id: data.inputId, label: data.inputLabel });
+      if (!parsed.success || (this.#inputId !== 'default' && parsed.data.id !== this.#inputId)) {
+        this.#settle(pending, new SourceStartError('input_missing', 'The selected input is unavailable.'));
+        return;
+      }
+      this.#settle(pending, { ...this.#format, origin, input: parsed.data });
+    } else this.#settle(pending, { ...this.#format, origin });
+  };
+
+  readonly #onInputs = (event: IpcMainEvent, payload: unknown) => {
+    if (!isFromWindow(event, this.#window) || !this.#listing) return;
+    const parsed = inputDeviceSchema.array().max(256).safeParse(payload);
+    if (parsed.success) this.#listing.resolve(parsed.data);
+    else this.#listing.reject(new Error('Invalid input list.'));
   };
 
   readonly #onPcm = (event: IpcMainEvent, payload: unknown) => {
@@ -118,8 +136,17 @@ export class HostFrameSource implements PcmFrameSource {
   };
 
   readonly #onFailed = (event: IpcMainEvent, payload: unknown) => {
-    if (!isFromWindow(event, this.#window) || !this.#pending) return;
+    if (!isFromWindow(event, this.#window)) return;
+    if (this.#listing) { this.#listing.reject(new Error('Cannot list inputs.')); return; }
+    if (!this.#pending) return;
     const message = typeof (payload as { message?: unknown } | null)?.message === 'string' ? (payload as { message: string }).message : 'Capture failed.';
+    if (this.#inputId) {
+      const code: RecorderErrorCode = /^(NotAllowedError|SecurityError|TrackRefusedError):/.test(message) ? 'input_denied'
+        : /^(NotFoundError|OverconstrainedError):/.test(message) ? 'input_missing'
+        : /^(NotReadableError|AbortError):/.test(message) ? 'input_busy' : 'input_failed';
+      this.#settle(this.#pending, new SourceStartError(code, 'Cannot open the selected input.'));
+      return;
+    }
     // macOS refuses without an error: the page gets a track that has already ended (public/audio-recorder-host.js).
     const refused = this.#options.platform === 'darwin' && /^(?:TrackRefusedError|NotAllowedError):/.test(message);
     this.#settle(this.#pending, refused ? new SourceStartError('permission_denied', message) : new Error(message));
@@ -138,6 +165,7 @@ export class HostFrameSource implements PcmFrameSource {
     if (this.#listening) return;
     this.#listening = true;
     ipcMain.on(C.ready, this.#onReady);
+    ipcMain.on(C.inputs, this.#onInputs);
     ipcMain.on(C.started, this.#onStarted);
     ipcMain.on(C.pcm, this.#onPcm);
     ipcMain.on(C.ended, this.#onEnded);
@@ -148,6 +176,7 @@ export class HostFrameSource implements PcmFrameSource {
     if (!this.#listening) return;
     this.#listening = false;
     ipcMain.removeListener(C.ready, this.#onReady);
+    ipcMain.removeListener(C.inputs, this.#onInputs);
     ipcMain.removeListener(C.started, this.#onStarted);
     ipcMain.removeListener(C.pcm, this.#onPcm);
     ipcMain.removeListener(C.ended, this.#onEnded);
@@ -159,17 +188,26 @@ export class HostFrameSource implements PcmFrameSource {
     if (this.#session === hostSession) return hostSession;
     this.#session = hostSession;
     const isHost = (contents: WebContents | null) => !!contents && !!this.#window && !this.#window.isDestroyed() && contents === this.#window.webContents;
-    // Everything but the capture request of this window is refused.
-    // Chromium asks for `media` when a page calls getDisplayMedia (the request handler below picks what is shared).
-    // The page is this application's own static file under a strict CSP and only ever calls getDisplayMedia.
-    const allowed = (contents: WebContents | null, permission: string) => isHost(contents) && (permission === 'media' || permission === 'display-capture');
-    hostSession.setPermissionRequestHandler((contents, permission, callback) => callback(allowed(contents, permission)));
-    hostSession.setPermissionCheckHandler((contents, permission) => allowed(contents, permission));
+    // Enumeration can reveal labels in this isolated host but must never authorize opening a stream.
+    hostSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      if (!isHost(contents) || !details.isMainFrame || !this.#pending || this.#options.synthetic) return callback(false);
+      if (this.#inputId) {
+        const types = 'mediaTypes' in details ? details.mediaTypes : undefined;
+        return callback(permission === 'media' && types?.length === 1 && types[0] === 'audio');
+      }
+      callback(permission === 'display-capture' || permission === 'media');
+    });
+    hostSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
+      if (!isHost(contents) || details.isMainFrame === false || this.#options.synthetic) return false;
+      if (this.#listing || this.#inputId) return permission === 'media' && details.mediaType === 'audio';
+      return !!this.#pending && ['display-capture', 'media'].includes(permission);
+    });
     hostSession.setDisplayMediaRequestHandler((request, callback) => {
       const window = this.#window;
       const frame = request.frame;
       const own = !!window && !window.isDestroyed() && !!frame && frame.processId === window.webContents.mainFrame.processId
-        && frame.routingId === window.webContents.mainFrame.routingId;      if (!own || !this.#awaitingDisplayRequest || !frame) { callback({}); return; }
+        && frame.routingId === window.webContents.mainFrame.routingId;
+      if (!own || !this.#awaitingDisplayRequest || !frame) { callback({}); return; }
       this.#awaitingDisplayRequest = false;
       callback({ video: frame, audio: 'loopback' });
     });
@@ -199,6 +237,7 @@ export class HostFrameSource implements PcmFrameSource {
     window.webContents.on('render-process-gone', (_event, details) => {
       if (this.#window !== window || this.#stopping) return;
       this.#log(`The capture window's process is gone (${details.reason}).`);
+      this.#listing?.reject(new Error('Input enumeration interrupted.'));
       this.#format = null;
       // The page is dead: drop the window so a restart builds a new one.
       void this.#destroyWindow();
@@ -222,7 +261,26 @@ export class HostFrameSource implements PcmFrameSource {
     }
   }
 
-  async start(options: { excludeOwnAudio: boolean }): Promise<SourceStart> {
+  async listInputs(): Promise<InputDevice[]> {
+    if (this.#format || this.#pending || this.#listing) throw new Error('Capture is busy.');
+    this.#stopping = false;
+    const window = await this.#ensureWindow();
+    if (window !== this.#window || window.isDestroyed()) throw new Error('The capture window is gone.');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<InputDevice[]>((resolve, reject) => {
+        this.#listing = { resolve, reject };
+        timer = setTimeout(() => reject(new Error('Input enumeration timed out.')), READY_TIMEOUT_MS);
+        window.webContents.send(C.command, { type: 'list', synthetic: this.#options.synthetic === true });
+      });
+    } finally {
+      clearTimeout(timer);
+      this.#listing = undefined;
+      if (window === this.#window) await this.stop();
+    }
+  }
+
+  async start(options: { excludeOwnAudio: boolean; inputId?: string }): Promise<SourceStart> {
     this.#stopping = false;
     const window = await this.#ensureWindow();
     if (this.#window !== window || window.isDestroyed()) throw new Error('The capture window is gone.');
@@ -230,8 +288,9 @@ export class HostFrameSource implements PcmFrameSource {
     const format = await new Promise<SourceStart>((resolve, reject) => {
       const timer = setTimeout(() => { if (this.#pending) this.#settle(this.#pending, new Error('Capture did not start in time.')); }, this.#options.platform === 'darwin' ? MAC_START_TIMEOUT_MS : START_TIMEOUT_MS);
       this.#pending = { resolve, reject, timer };
-      this.#awaitingDisplayRequest = !this.#options.synthetic;
-      window.webContents.send(C.command, { type: 'start', restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });
+      this.#inputId = options.inputId;
+      this.#awaitingDisplayRequest = !options.inputId && !this.#options.synthetic;
+      window.webContents.send(C.command, { type: 'start', inputId: options.inputId, restrictOwnAudio: options.excludeOwnAudio, synthetic: this.#options.synthetic === true });
     }).catch(async error => {
       if (this.#window === window) await this.stop();
       throw error;
@@ -241,6 +300,8 @@ export class HostFrameSource implements PcmFrameSource {
 
   async stop(): Promise<void> {
     this.#stopping = true;
+    this.#listing?.reject(new Error('Input enumeration stopped.'));
+    this.#inputId = undefined;
     this.#format = null;
     this.#awaitingDisplayRequest = false;
     if (this.#pending) this.#settle(this.#pending, new Error('Capture was stopped.'));

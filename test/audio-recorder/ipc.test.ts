@@ -34,6 +34,13 @@ describe('audio recorder IPC', () => {
     registerRecorderIpc({ ipc: ipc as never, handlers: impl, trust: () => trusted, log: silent });
     expect(await handlers.get(RECORDER_CHANNELS.stop)!({}, {})).toEqual({ ok: false, error: { code: 'invalid_request' } });
     trusted = true;
+    expect(await handlers.get(RECORDER_CHANNELS.testInput)!({}, { inputId: '' })).toMatchObject({ ok: false });
+    expect(await handlers.get(RECORDER_CHANNELS.testInput)!({}, { inputId: 'default', video: true })).toMatchObject({ ok: false });
+    const { defaultPreferences } = await import('../../electron/main/audio-recorder/settings');
+    const preferences = defaultPreferences();
+    expect(await handlers.get(RECORDER_CHANNELS.syncPreferences)!({}, {
+      ...preferences, start: { ...preferences.start, inputId: 'forbidden' },
+    })).toEqual({ ok: false, error: { code: 'invalid_request' } });
     expect(await handlers.get(RECORDER_CHANNELS.remove)!({}, { id: 'x', path: 'C:/x' })).toEqual({ ok: false, error: { code: 'invalid_request' } });
     expect(await handlers.get(RECORDER_CHANNELS.start)!({}, { format: 'mp3', bitrateKbps: 100, excludeOwnAudio: true, preventSleep: true, namePrefix: 'a' })).toEqual({ ok: false, error: { code: 'invalid_request' } });
     for (const method of RECORDER_METHODS) expect(impl[method]).not.toHaveBeenCalled();

@@ -109,6 +109,100 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
+describe('audio input capture', () => {
+  const input = { id: 'usb-42', label: 'USB Audio' };
+  const opened = { sampleRate: 48000, channels: 2, input };
+
+  it('uses the selected device for a ten-second meter test with no session or output', async () => {
+    vi.useFakeTimers();
+    const start = vi.spyOn(source, 'start').mockResolvedValue(opened);
+    const service = createService();
+    try {
+      await service.testInput(input.id);
+      expect(start).toHaveBeenCalledWith({ inputId: input.id, excludeOwnAudio: false });
+      expect(service.snapshot()).toMatchObject({ phase: 'idle', testingInput: true, activeId: null, inputLabel: input.label });
+      feed(1);
+      expect(levels.at(-1)?.peak[0]).toBeGreaterThan(0);
+      await expect(service.start(request())).rejects.toMatchObject({ code: 'busy' });
+      await expect(service.testInput('default')).rejects.toMatchObject({ code: 'busy' });
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(service.snapshot().testingInput).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(service.snapshot().testingInput).toBe(false);
+      expect(source.stops).toBe(1);
+      expect(service.snapshot().recordings).toEqual([]);
+      expect(await readdir(store.root)).toEqual([]);
+      await expect(stat(output)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally { vi.useRealTimers(); await service.shutdown(); }
+  });
+
+  it('cancels an input test still requesting access without stopping a subsequent session', async () => {
+    let resolve!: (value: SourceStart) => void;
+    vi.spyOn(source, 'start').mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const service = createService();
+    const pending = service.testInput(input.id);
+    await service.stopInputTest();
+    await service.start(request());
+    resolve(opened);
+    await pending;
+    await service.stopInputTest();
+    expect(service.snapshot()).toMatchObject({ phase: 'recording', testingInput: false });
+    await service.discardActive();
+  });
+
+  it('pins the default to its resolved endpoint, restores the label and never journals the id', async () => {
+    const start = vi.spyOn(source, 'start').mockResolvedValue(opened);
+    const service = createService();
+    await service.start(request({ inputId: 'default', channels: 1 }));
+    feed(1);
+    await expect(service.testInput(input.id)).rejects.toMatchObject({ code: 'busy' });
+    source.endListener!('track_ended');
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ inputId: input.id }));
+    feed(1);
+    await service.shutdown();
+    const restored = createService();
+    await restored.initialize();
+    expect(restored.snapshot().recordings[0]).toMatchObject({ status: 'interrupted', inputLabel: input.label, durationMs: 2000 });
+    expect(await readFile(store.journalPath('rec-1'), 'utf8')).not.toContain(input.id);
+    restored.recover('rec-1');
+    const saved = await settle(restored, s => s.recordings[0]?.status === 'done');
+    expect(saved.recordings[0].inputLabel).toBe(input.label);
+    expect(parseWavHeader(await readFile(restored.publishedPath('rec-1')!))?.channels).toBe(1);
+  });
+
+  it('never reopens a changing default after a disconnect when the actual id is unavailable', async () => {
+    const start = vi.spyOn(source, 'start').mockResolvedValue({ ...opened, input: { ...input, id: 'default' } });
+    const service = createService();
+    await service.start(request({ inputId: 'default' }));
+    feed(1);
+    source.endListener!('track_ended');
+    const saved = await settle(service, s => s.recordings[0]?.status === 'done');
+    expect(saved.recordings[0].warning).toBe('source_ended');
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops metering on disconnect and does not reacquire the microphone', async () => {
+    const service = createService();
+    await service.testInput('default');
+    source.endListener!('track_ended');
+    await settle(service, s => !s.testingInput);
+    expect(source.starts).toBe(1);
+    expect(source.stops).toBe(1);
+    expect(await readdir(store.root)).toEqual([]);
+  });
+
+  it.each(['input_denied', 'input_missing', 'input_busy', 'input_failed'] as const)('handles %s during testing and recording without switching to loopback', async code => {
+    const service = createService();
+    const start = vi.spyOn(source, 'start').mockRejectedValue(new SourceStartError(code, 'test'));
+    await expect(service.testInput(input.id)).rejects.toMatchObject({ code });
+    await expect(service.start(request({ inputId: input.id }))).rejects.toMatchObject({ code });
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(service.snapshot()).toMatchObject({ phase: 'idle', testingInput: false, recordings: [] });
+    expect(await readdir(store.root)).toEqual([]);
+  });
+});
+
 describe('recording', () => {
   it('publishes a WAV as long as what was recorded and keeps no spool', async () => {
     const service = createService();

@@ -252,7 +252,7 @@ describe.runIf(RECORDER_E2E && process.platform === 'win32')('audio recorder (El
       await root.waitFor();
       expect(await root.getAttribute('data-platform')).toBe('supported');
       await page.waitForFunction(() => document.querySelector('[data-testid=audio-recorder]')?.getAttribute('data-load') === 'ready');
-      expect(await page.locator('h1').innerText()).toBe('系统录音');
+      expect(await page.locator('h1').innerText()).toBe('录音');
 
       // The folder comes from the (stubbed) main-process dialog.
       await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();

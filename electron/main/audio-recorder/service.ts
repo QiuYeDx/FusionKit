@@ -1,5 +1,6 @@
 import { lstat, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { INPUT_TEST_MS, type InputDevice } from '../../../src/audio-recorder/contract';
 import {
   CAPTURE_BIT_DEPTH, DEFAULT_BITRATE_KBPS, RECORDER_LIMITS, type AutoStopReason, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
   type RecordingFormat, type RecordingItem, type RecordingStatus, type ShortcutsState, type StartRequest,
@@ -71,6 +72,8 @@ export const SERVICE_POLICY = Object.freeze({
   padChunkFrames: SESSION_FORMAT.sampleRate,
 });
 
+interface InputTest { label: string; since: number; timer?: ReturnType<typeof setTimeout>; onEnd?: () => void }
+
 interface ActiveRecording {
   id: string;
   journal: Journal;
@@ -87,6 +90,8 @@ interface ActiveRecording {
   autoStop: AutoStopReason | null;
   powerId: number | null;
   restarting: boolean;
+  /** A default input is pinned to its resolved endpoint for all retries. */
+  inputId?: string;
   frameLimit: number;
   heartbeat: ReturnType<typeof setInterval> | null;
   lastAudibleAt: number;
@@ -132,6 +137,8 @@ export class RecorderService {
   #saving: Promise<void> = Promise.resolve();
   #saveAbort = new AbortController();
   #disposed = false;
+  #listing?: Promise<InputDevice[]>;
+  #test?: InputTest;
 
   constructor(dependencies: RecorderDependencies) {
     this.#deps = dependencies;
@@ -217,6 +224,8 @@ export class RecorderService {
       .sort((a, b) => Number(a.state === 'published') - Number(b.state === 'published') || newestFirst(a, b))
       .map(journal => this.#item(journal));
     return {
+      testingInput: !!this.#test,
+      inputLabel: this.#test?.label ?? this.#active?.journal.inputLabel,
       revision: this.#revision,
       phase: this.#phase,
       activeId,
@@ -235,6 +244,7 @@ export class RecorderService {
     const fileName = journal.publishedPath ? path.basename(journal.publishedPath) : `${journal.baseName}.${recordingExtension(journal.format)}`;
     return {
       id: journal.id,
+      inputLabel: journal.inputLabel,
       status: STATUS_OF[journal.state],
       format: journal.format,
       bitrateKbps: journal.bitrateKbps,
@@ -283,10 +293,59 @@ export class RecorderService {
 
   // ── Start ──────────────────────────────────────────────────────────────────────────────────
 
+  async listInputs(): Promise<InputDevice[]> {
+    if (this.#disposed || this.#phase !== 'idle' || this.#test || this.#stopping) throw new RecorderError('busy', 'Recorder busy.');
+    if (!this.#deps.source.listInputs) return [];
+    if (this.#listing) return this.#listing;
+    const request = this.#deps.source.listInputs();
+    this.#listing = request;
+    try { return await request; }
+    catch (error) { throw new RecorderError('input_failed', 'Cannot list audio inputs.', { cause: error }); }
+    finally { this.#listing = undefined; }
+  }
+
+  /** Meter only. No session, disk writes, shortcut preferences or automatic restart. */
+  async testInput(inputId: string, onEnd?: () => void): Promise<void> {
+    if (this.#disposed || this.#phase !== 'idle' || this.#test || this.#listing || this.#stopping) throw new RecorderError('busy', 'Recorder busy.');
+    const test: InputTest = { since: this.#deps.now(), label: '', onEnd };
+    this.#test = test;
+    this.#publish();
+    try {
+      const started = await this.#deps.source.start({ excludeOwnAudio: false, inputId });
+      if (this.#test !== test) return;
+      test.label = started.input?.label ?? '';
+      test.since = this.#deps.now();
+      test.timer = setTimeout(() => { if (this.#test === test) void this.stopInputTest(); }, INPUT_TEST_MS);
+      test.timer.unref?.();
+      this.#publish();
+    } catch (error) {
+      if (this.#test !== test) return;
+      await this.stopInputTest();
+      throw new RecorderError(error instanceof SourceStartError ? error.code : 'input_failed', 'Input test failed.', { cause: error });
+    }
+  }
+
+  async stopInputTest(): Promise<void> {
+    const test = this.#test;
+    if (!test) return;
+    clearTimeout(test.timer);
+    this.#test = undefined;
+    test.onEnd?.();
+    const stopping = this.#deps.source.stop().catch(error => this.#deps.log('Input test did not stop cleanly.', error));
+    this.#stopping = stopping;
+    await stopping;
+    if (this.#stopping === stopping) this.#stopping = null;
+    this.#publish();
+  }
+
   async start(request: StartRequest): Promise<void> {
+    if (this.#listing) await this.#listing.catch(() => undefined);
+    if (this.#test || this.#listing) throw new RecorderError('busy', 'Input test or enumeration in progress.');
     if (this.#disposed) throw new RecorderError('busy', 'The recorder is shutting down.');
     if (this.#phase !== 'idle' || this.#stopping) throw new RecorderError('already_recording', 'A recording is already running.');
     if (this.#deps.formats && !this.#deps.formats.includes(request.format)) throw new RecorderError('invalid_request', 'This format cannot be saved here.');
+    // App audio exclusion concerns loopback only, never a microphone or a line input.
+    if (request.inputId) request = { ...request, excludeOwnAudio: false };
     this.#phase = 'starting';
     this.#cancelStart = false;
     this.#publish();
@@ -304,6 +363,7 @@ export class RecorderService {
     const format: SourceFormat = { sampleRate: SESSION_FORMAT.sampleRate, channels: request.channels ?? SESSION_FORMAT.channels };
     const journal: Journal = {
       version: 1, id, state: 'recording', createdAt, format: request.format, bitrateKbps: request.bitrateKbps,
+      ...(request.inputId ? { inputLabel: '' } : {}),
       sampleRate: format.sampleRate, channels: format.channels, durationMs: 0,
       baseName: recordingBaseName(request.namePrefix, createdAt), outputDirectory: directory, publishedPath: null, sizeBytes: null, failure: null, warning: null,
     };
@@ -336,7 +396,7 @@ export class RecorderService {
     // Before the capture starts, so its first moment is already without it.
     this.#syncMute();
     try {
-      this.#noteOrigin(active, await this.#deps.source.start({ excludeOwnAudio: request.excludeOwnAudio }));
+      this.#noteOrigin(active, await this.#deps.source.start({ excludeOwnAudio: request.excludeOwnAudio, inputId: request.inputId }));
     } catch (error) {
       this.#active = null;
       this.#deps.log?.('Capture could not be started.', error);
@@ -344,7 +404,7 @@ export class RecorderService {
       await store.remove(id).catch(() => undefined);
       this.#phase = 'idle';
       this.#publish();
-      throw new RecorderError(error instanceof SourceStartError ? error.code : 'capture_failed', 'Capture could not be started.', { cause: error });
+      throw new RecorderError(error instanceof SourceStartError ? error.code : request.inputId ? 'input_failed' : 'capture_failed', 'Capture could not be started.', { cause: error });
     }
     if (this.#cancelStart || this.#disposed) {
       await this.#deps.source.stop().catch(() => undefined);
@@ -368,12 +428,21 @@ export class RecorderService {
 
   /** Keeps what the system reported about the stream; it is shown beside the recording's own format. */
   #noteOrigin(active: ActiveRecording, started: SourceStart | undefined) {
+    if (active.request.inputId) {
+      active.inputId = started?.input?.id ?? active.request.inputId;
+      active.journal = { ...active.journal, inputLabel: started?.input?.label ?? '' };
+    }
     active.journal = { ...active.journal, sourceSampleRate: started?.origin?.sampleRate ?? null, sourceChannels: started?.origin?.channels ?? null };
   }
 
   // ── Blocks ─────────────────────────────────────────────────────────────────────────────────
 
   #onBlock(block: PcmBlock) {
+    if (this.#test) {
+      const { peak } = measureBlock(block.samples, block.channels);
+      this.#deps.emitLevel({ recordedMs: Math.max(0, Math.round(this.#deps.now() - this.#test.since)), peak, silentMs: 0 });
+      return;
+    }
     const active = this.#active;
     if (!active || this.#phase !== 'recording' || this.#stopping || this.#disposed) return;
     const samples = block.sampleRate === SESSION_FORMAT.sampleRate && block.channels === SESSION_FORMAT.channels
@@ -669,15 +738,20 @@ export class RecorderService {
   // ── Source trouble and shutdown ────────────────────────────────────────────────────────────
 
   async #onSourceEnded(reason: SourceEndReason) {
+    if (this.#test) { await this.stopInputTest(); return; }
     const active = this.#active;
     if (!active || active.restarting || this.#stopping || this.#disposed || this.#phase === 'starting' || reason === 'closed') return;
     active.restarting = true;
     try {
+      if (active.inputId === 'default' || active.inputId === 'communications') {
+        await this.#autoStop(active, 'source_ended');
+        return;
+      }
       for (let attempt = 1; attempt <= SERVICE_POLICY.restartAttempts; attempt++) {
         await this.#deps.sleep(SERVICE_POLICY.restartDelayMs * attempt);
         if (this.#active !== active || this.#stopping || this.#disposed) return;
         try {
-          const started = await this.#deps.source.start({ excludeOwnAudio: active.request.excludeOwnAudio });
+          const started = await this.#deps.source.start({ excludeOwnAudio: active.request.excludeOwnAudio, inputId: active.inputId });
           if (this.#active === active && !this.#stopping && !this.#disposed) {
             this.#noteOrigin(active, started);
             this.#publish();
@@ -698,6 +772,7 @@ export class RecorderService {
   async shutdown(): Promise<void> {
     this.#disposed = true;
     this.#saveAbort.abort();
+    await this.stopInputTest();
     if (this.#starting && this.#active) await this.#deps.source.stop().catch(() => undefined);
     await this.#starting?.catch(() => undefined);
     await this.#stopping?.catch(() => undefined);

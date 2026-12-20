@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import {
   BITRATES_KBPS,
   DEFAULT_BITRATE_KBPS,
+  inputIdSchema,
   defaultFormatFor,
   MAX_DURATION_MINUTES,
   RECORDING_FORMATS,
@@ -19,6 +20,7 @@ export const AUDIO_RECORDER_PREFERENCES_VERSION = 1;
 
 /** What the recorder's settings panel remembers; the output folder belongs to the main process. */
 export interface AudioRecorderPreferences {
+  inputId: string;
   format: RecordingFormat;
   bitrateKbps: BitrateKbps;
   /** Leave this application's own sound out of the recording. */
@@ -38,6 +40,10 @@ const availableFormats = (): readonly RecordingFormat[] => (typeof window === 'u
 const defaultFormat = (): RecordingFormat => defaultFormatFor((typeof window === 'undefined' ? undefined : window.audioRecorder?.platform) ?? 'win32');
 
 export interface AudioRecorderPreferencesState extends AudioRecorderPreferences {
+  /** Deliberately session-only. A cold start always opens on loopback. */
+  inputMode: boolean;
+  setInputMode: (enabled: boolean) => void;
+  setInputId: (id: string) => void;
   setFormat: (format: RecordingFormat) => void;
   setBitrate: (bitrateKbps: BitrateKbps) => void;
   setExcludeOwnAudio: (value: boolean) => void;
@@ -49,6 +55,7 @@ export interface AudioRecorderPreferencesState extends AudioRecorderPreferences 
 }
 
 export const DEFAULT_AUDIO_RECORDER_PREFERENCES: Readonly<AudioRecorderPreferences> = Object.freeze({
+  inputId: 'default',
   format: defaultFormat(),
   bitrateKbps: DEFAULT_BITRATE_KBPS,
   excludeOwnAudio: true,
@@ -72,6 +79,7 @@ export function sanitizeAudioRecorderPreferences(value: unknown): AudioRecorderP
   const saved = isRecord(value) ? value : {};
   const fallback = DEFAULT_AUDIO_RECORDER_PREFERENCES;
   return {
+    inputId: inputIdSchema.safeParse(saved.inputId).data ?? 'default',
     format: (availableFormats() as readonly unknown[]).includes(saved.format) ? saved.format as RecordingFormat : fallback.format,
     bitrateKbps: (BITRATES_KBPS as readonly unknown[]).includes(saved.bitrateKbps) ? saved.bitrateKbps as BitrateKbps : fallback.bitrateKbps,
     excludeOwnAudio: typeof saved.excludeOwnAudio === 'boolean' ? saved.excludeOwnAudio : fallback.excludeOwnAudio,
@@ -86,6 +94,9 @@ export function sanitizeAudioRecorderPreferences(value: unknown): AudioRecorderP
 export const useAudioRecorderPreferences = create<AudioRecorderPreferencesState>()(persist(
   set => ({
     ...DEFAULT_AUDIO_RECORDER_PREFERENCES,
+    inputMode: false,
+    setInputMode: inputMode => set({ inputMode }),
+    setInputId: inputId => set({ inputId }),
     setFormat: format => { if ((availableFormats() as readonly string[]).includes(format)) set({ format }); },
     setBitrate: bitrateKbps => { if ((BITRATES_KBPS as readonly number[]).includes(bitrateKbps)) set({ bitrateKbps }); },
     setExcludeOwnAudio: excludeOwnAudio => set({ excludeOwnAudio }),

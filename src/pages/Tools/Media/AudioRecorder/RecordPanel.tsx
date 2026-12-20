@@ -1,12 +1,13 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Circle, LoaderCircle, LockKeyhole, Pause, Play, Square, Trash2, TriangleAlert } from "lucide-react";
+import { Circle, LoaderCircle, LockKeyhole, Mic, Pause, Play, Square, Trash2, TriangleAlert } from "lucide-react";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { CAPTURE_BIT_DEPTH, CAPTURE_SAMPLE_RATE, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
+import { CAPTURE_BIT_DEPTH, CAPTURE_SAMPLE_RATE, INPUT_TEST_MS, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
+import { InputPicker } from "./InputPicker";
 import { recorderErrorCodeOf, useRecorderLevel, type RecorderController } from "@/services/audio-recorder/controller";
 import { startRequestOf, useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
 import { showToast } from "@/utils/toast";
@@ -34,6 +35,37 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const phase = snapshot?.phase ?? "idle";
   const active = phase === "recording" || phase === "paused";
   const busy = pending !== null;
+  const testing = !!snapshot?.testingInput;
+  const input = testing || (phase === "idle" ? preferences.inputMode : snapshot?.inputLabel !== undefined);
+  const [listing, setListing] = useState(false);
+  const [testNote, setTestNote] = useState<"heard" | "silent" | null>(null);
+  const [inputError, setInputError] = useState<ReturnType<typeof recorderErrorCodeOf> | null>(null);
+  const heard = useRef(false);
+  const wasTesting = useRef(false);
+  useEffect(() => {
+    if (testing && Math.max(...level.peak) > 0.008) heard.current = true;
+    if (!testing && wasTesting.current) setTestNote(heard.current ? "heard" : "silent");
+    wasTesting.current = testing;
+  }, [level, testing]);
+  useEffect(() => {
+    setTestNote(null);
+    setInputError(null);
+    setRefused(false);
+  }, [preferences.inputMode, preferences.inputId]);
+  useEffect(() => {
+    const release = () => { void controller.stopInputTest().catch(() => undefined); };
+    window.addEventListener("pagehide", release);
+    return () => { window.removeEventListener("pagehide", release); release(); };
+  }, [controller]);
+  const tryInput = async () => {
+    heard.current = false;
+    setTestNote(null);
+    setInputError(null);
+    try { await controller.testInput(preferences.inputId); }
+    catch (error) {
+      setInputError(recorderErrorCodeOf(error));
+    }
+  };
 
   const run = async (action: NonNullable<typeof pending>, work: () => Promise<void>) => {
     if (busy) return;
@@ -43,11 +75,17 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
       if (action === "start") setRefused(false);
     } catch (error) {
       const code = recorderErrorCodeOf(error);
-      if (code === "permission_denied") setRefused(true);
+      if (input && action === "start") setInputError(code);
+      else if (code === "permission_denied") setRefused(true);
       else showToast(t(ERROR_LABELS[code]), "error");
     } finally { setPending(null); }
   };
-  const start = () => run("start", () => controller.start(startRequestOf(preferences, t("file_prefix"))));
+  const start = () => run("start", () => {
+    setTestNote(null);
+    setInputError(null);
+    const request = startRequestOf(preferences, t(input ? "input.prefix" : "file_prefix"));
+    return controller.start(input ? { ...request, inputId: preferences.inputId, excludeOwnAudio: false } : request);
+  });
 
   const waiting = active && snapshot?.waitingForSound === true;
   const mac = isMacRecorder();
@@ -56,18 +94,24 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   // The settings are locked while recording, so they are the ones this recording runs with (a shortcut uses them too).
   const silenceStop = controller.getWaveform().heard ? preferences.silenceStopSec : null;
   const remainingMs = phase === "recording" && preferences.maxDurationMin ? preferences.maxDurationMin * 60_000 - level.recordedMs : null;
-  const hint = phase === "starting" ? (mac ? t("record.starting_hint_mac") : t("record.starting_hint"))
+  const hint = testing ? t("input.testing_hint")
+    : phase === "idle" && input && inputError ? t(ERROR_LABELS[inputError])
+    : phase === "starting" && input ? t("input.connecting")
+    : phase === "starting" ? (mac ? t("record.starting_hint_mac") : t("record.starting_hint"))
+    : phase === "paused" && input ? t("input.paused")
     : phase === "paused" ? t("record.paused_hint")
     : waiting ? t("record.waiting_hint")
     : quiet && silenceStop ? t("record.silence_stop_hint", { seconds: silentSeconds, limit: silenceStop })
+    : quiet && input ? t("input.silent")
     : quiet ? (mac ? t("record.silence_hint_mac", { seconds: silentSeconds }) : t("record.silence_hint", { seconds: silentSeconds }))
     : remainingMs !== null ? t("record.remaining_hint", { time: formatClock(Math.max(0, remainingMs) + 999) })
+    : phase === "idle" && input ? t(testNote === "heard" ? "input.heard" : testNote === "silent" ? "input.silent" : "input.idle")
     : phase === "idle" && !refused ? t("record.idle_hint") : null;
   const warning = snapshot?.lowDisk && active;
   // Before a recording, what the next one will be; during one, what the capture really started with.
   const capture = active ? snapshot?.activeCapture ?? null : null;
   const specShown: CaptureSpec = capture ?? { sampleRate: CAPTURE_SAMPLE_RATE, channels: preferences.channels, bitDepth: CAPTURE_BIT_DEPTH, sourceSampleRate: null, sourceChannels: null };
-  const origin = capture ? captureOriginSummary(t, capture) : null;
+  const origin = capture ? captureOriginSummary(t, capture, input) : null;
   const formatLabel = savedFormatSummary(t, snapshot?.activeFormat ?? preferences.format, preferences.bitrateKbps);
   const keysOf = (action: ShortcutAction): string | null => {
     const binding = snapshot?.shortcuts.bindings[action];
@@ -76,34 +120,40 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
 
   return (
     <SmoothCorners data-testid="recorder-panel" data-phase={phase} radius={16} smoothing={0.72} className="flex flex-col gap-4 border bg-card p-4 text-card-foreground" asChild>
-      <section aria-label={t("title")}>
+      <section aria-label={t("title")} className="min-w-0">
+        <InputPicker input={input} locked={phase !== "idle" || testing || busy || !snapshot}
+          label={snapshot?.inputLabel} controller={controller} onListing={setListing} />
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold">
             <Circle
               aria-hidden
               className={cn("size-2.5 shrink-0 fill-current", phase === "recording" && !waiting ? "animate-pulse text-red-500 motion-reduce:animate-none" : active ? "text-amber-500" : "text-muted-foreground/60")}
             />
-            <span data-testid="recorder-status" role="status" className="truncate">{waiting && phase === "recording" ? t("record.status.waiting") : t(PHASE_LABELS[phase])}</span>
+            <span data-testid="recorder-status" role="status" className="truncate">{testing ? t("input.testing") : waiting && phase === "recording" ? t("record.status.waiting") : t(PHASE_LABELS[phase])}</span>
           </div>
           <p data-testid="recorder-spec" data-actual={capture ? "true" : "false"} title={origin ?? undefined} className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">
-            <span data-testid="recorder-format-badge">{formatLabel}</span>
-            <span aria-hidden> · </span>
-            <span data-testid="recorder-spec-value">{captureSummary(t, specShown)}</span>
+            {testing ? <span data-testid="input-peak" className="tabular-nums">
+              {Math.max(...level.peak) > 0 ? Math.max(-60, 20 * Math.log10(Math.max(...level.peak))).toFixed(1) : "−∞"} dBFS
+            </span> : <>
+              <span data-testid="recorder-format-badge">{formatLabel}</span>
+              <span aria-hidden> · </span>
+              <span data-testid="recorder-spec-value">{captureSummary(t, specShown)}</span>
+            </>}
           </p>
         </div>
 
         <div className="flex flex-col items-center gap-4 py-2">
           <div
             data-testid="recorder-clock"
-            aria-label={t("record.elapsed_label")}
-            className={cn("text-5xl font-semibold tabular-nums tracking-tight transition-colors", active ? "text-foreground" : "text-muted-foreground/70")}
+            aria-label={t(testing ? "input.testing" : "record.elapsed_label")}
+            className={cn("text-5xl font-semibold tabular-nums tracking-tight transition-colors", active || testing ? "text-foreground" : "text-muted-foreground/70")}
           >
-            {formatClock(active ? level.recordedMs : 0)}
+            {formatClock(testing ? Math.ceil(Math.max(0, INPUT_TEST_MS - level.recordedMs) / 1000) * 1000 : active ? level.recordedMs : 0)}
           </div>
           <div className="w-full" role="group" aria-label={t("record.meter_label")}>
-            <Waveform controller={controller} live={phase === "recording"} />
-            <Meter testId="recorder-meter-left" label={t("record.meter_left")} peak={phase === "recording" ? level.peak[0] : 0} />
-            <Meter testId="recorder-meter-right" label={t("record.meter_right")} peak={phase === "recording" ? level.peak[1] : 0} />
+            <Waveform controller={controller} live={testing || phase === "recording"} />
+            <Meter testId="recorder-meter-left" label={t("record.meter_left")} peak={testing || phase === "recording" ? level.peak[0] : 0} />
+            <Meter testId="recorder-meter-right" label={t("record.meter_right")} peak={testing || phase === "recording" ? level.peak[1] : 0} />
           </div>
         </div>
 
@@ -120,7 +170,8 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
         ) : null}
 
         <div className="min-h-5 text-center text-xs leading-5 text-muted-foreground">
-          {hint ? <p data-testid="recorder-hint" role={quiet || waiting ? "status" : undefined} className={cn("tabular-nums", quiet && "text-amber-700 dark:text-amber-400")}>{hint}</p> : null}
+          {hint ? <p data-testid="recorder-hint" role={inputError ? "alert" : quiet || waiting || testing ? "status" : undefined}
+            className={cn("tabular-nums", quiet && "text-amber-700 dark:text-amber-400", inputError && input && "text-destructive")}>{hint}</p> : null}
           {warning ? (
             <p data-testid="recorder-low-disk" role="alert" className="mt-1 flex items-center justify-center gap-1.5 text-amber-700 dark:text-amber-400">
               <TriangleAlert aria-hidden className="size-3.5 shrink-0" />{t("record.low_disk")}
@@ -128,10 +179,15 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
           ) : null}
         </div>
 
-        <div className="flex items-center justify-center gap-2">
-          {phase === "idle" || phase === "starting" ? (
-            <ShortcutTip label={t("record.start")} keys={keysOf("start")}>
-              <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={busy || phase === "starting" || !snapshot} onClick={() => void start()}>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {input && phase === "idle" && <Button data-testid="recorder-test-input" size="lg" variant="outline"
+            disabled={busy || listing || !snapshot}
+            onClick={() => testing ? void controller.stopInputTest().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")) : void tryInput()}>
+            {testing ? <Square /> : <Mic />}{t(testing ? "input.stop_test" : "input.test")}
+          </Button>}
+          {testing ? null : phase === "idle" || phase === "starting" ? (
+            <ShortcutTip label={t("record.start")} keys={input ? null : keysOf("start")}>
+              <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={listing || busy || phase === "starting" || !snapshot} onClick={() => void start()}>
                 {pending === "start" || phase === "starting" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Circle className="fill-current text-red-500" />}
                 {t("record.start")}
               </Button>

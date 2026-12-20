@@ -32,7 +32,8 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
   const preferences = useAudioRecorderPreferences();
   const [pickingDirectory, setPickingDirectory] = useState(false);
   const mac = isMacRecorder();
-  const locked = phase !== "idle";
+  const locked = phase !== "idle" || !!snapshot?.testingInput;
+  const input = phase === "idle" ? preferences.inputMode : snapshot?.inputLabel !== undefined;
   const lossy = isLossyFormat(preferences.format);
 
   const failed = (error: unknown) => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error");
@@ -148,7 +149,7 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
 
         <ToolConfigDivider />
         {/* Windows leaves FusionKit out of the capture; macOS cannot, so there FusionKit itself goes quiet while it records. */}
-        <ToolSwitchRow
+        {!input && <ToolSwitchRow
           id="recorder-exclude-own"
           testId="recorder-exclude-own"
           label={mac ? t("settings.mute_own") : t("settings.exclude_own")}
@@ -156,7 +157,7 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
           checked={preferences.excludeOwnAudio}
           disabled={locked}
           onCheckedChange={preferences.setExcludeOwnAudio}
-        />
+        />}
         <ToolSwitchRow
           id="recorder-prevent-sleep"
           testId="recorder-prevent-sleep"
@@ -166,7 +167,7 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
           disabled={locked}
           onCheckedChange={preferences.setPreventSleep}
         />
-        {locked ? <p data-testid="recorder-settings-locked" className={HINT}>{t("settings.locked")}</p> : null}
+        {locked && !snapshot?.testingInput ? <p data-testid="recorder-settings-locked" className={HINT}>{t("settings.locked")}</p> : null}
       </ToolConfigPanel>
     </div>
   );

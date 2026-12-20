@@ -1,10 +1,10 @@
 {
-  "title": "系統錄音",
-  "description": "錄製電腦正在播放的聲音，不是麥克風；全程在本機完成，不會上傳。",
+  "title": "錄音",
+  "description": "錄製系統聲音，或選擇麥克風、音效卡等輸入裝置。音訊僅儲存在本機。",
   "file_prefix": "系統錄音",
   "unsupported": {
     "title": "暫不支援此平台",
-    "body": "系統錄音需要 Windows，或 macOS 14.2 以上版本。"
+    "body": "錄音需要 Windows，或 macOS 14.2 以上版本。"
   },
   "settings": {
     "title": "錄音設定",
@@ -177,7 +177,11 @@
     "not_found": "找不到這段錄音，可能已被移除。",
     "unknown": "發生問題，請重試。",
     "shortcut_conflict": "這個快速鍵已經用於其他操作。",
-    "permission_denied": "沒有錄製系統音訊的權限，請在系統設定中允許。"
+    "permission_denied": "沒有錄製系統音訊的權限，請在系統設定中允許。",
+    "input_denied": "無法存取輸入裝置，請在系統隱私權設定中允許麥克風存取。",
+    "input_missing": "所選輸入裝置無法使用，請重新連接或選擇其他裝置。",
+    "input_busy": "無法開啟輸入裝置，可能正由其他應用程式使用。",
+    "input_failed": "無法連接音訊輸入，請檢查裝置並重試。"
   },
   "notice": {
     "started": "錄音已開始",
@@ -193,10 +197,32 @@
     "duration": "達到設定的最長時間，已自動停止。"
   },
   "titlebar": {
-    "open": "開啟系統錄音",
+    "open": "開啟錄音",
     "recording": "正在錄音 {{time}}",
     "paused": "錄音已暫停 {{time}}",
     "muted": "FusionKit 已靜音",
     "stop": "停止並儲存錄音"
+  },
+  "input": {
+    "title": "錄製來源",
+    "system": "系統聲音",
+    "source": "輸入裝置",
+    "default": "系統預設輸入",
+    "prefix": "輸入錄音",
+    "refresh": "重新整理裝置清單",
+    "number": "輸入裝置 {{number}}",
+    "missing": "上次的裝置無法使用",
+    "test": "試音 10 秒",
+    "stop_test": "停止試音",
+    "testing": "正在試音",
+    "testing_hint": "請說話或播放輸入訊號。只顯示音量，不儲存、不播放。",
+    "idle": "試音或錄製時才會開啟輸入裝置。",
+    "heard": "已偵測到聲音，可以開始錄音。",
+    "silent": "未偵測到聲音，請檢查裝置、靜音開關和輸入音量。",
+    "connecting": "正在連接輸入裝置…",
+    "paused": "錄音已暫停，輸入裝置仍連接，暫停期間不寫入聲音。",
+    "unknown": "若未顯示裝置，請先試音授權，再重新整理清單。",
+    "spec": "輸入規格：{{format}}",
+    "shortcut": "全域開始快速鍵只錄製系統聲音。"
   }
 }

@@ -47,3 +47,40 @@ it.each(['resolve', 'reject'])('a delayed page load from an old recording cannot
     expect(windows[1].isDestroyed()).toBe(false);
   } finally { await host.stop(); }
 });
+
+it.each([
+  ['NotAllowedError', 'input_denied'], ['OverconstrainedError', 'input_missing'],
+  ['NotFoundError', 'input_missing'], ['NotReadableError', 'input_busy'], ['UnknownError', 'input_failed'],
+])('maps %s from the input window to %s and releases it', async (name, code) => {
+  let window!: BrowserWindow;
+  const host = new HostFrameSource({
+    preloadPath: 'test',
+    loadPage: async win => {
+      window = win;
+      const sender = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+      win.webContents.send = (_channel, message) => {
+        if (message.type === 'start') ipcMain.emit(channels.failed, sender, { message: name + ': unavailable' });
+      };
+      ipcMain.emit(channels.ready, sender);
+    },
+  });
+  await expect(host.start({ inputId: 'usb', excludeOwnAudio: false })).rejects.toMatchObject({ code });
+  expect(window.isDestroyed()).toBe(true);
+});
+
+it('rejects a host opening a different endpoint and ignores a response from another frame', async () => {
+  const host = new HostFrameSource({
+    preloadPath: 'test',
+    loadPage: async win => {
+      const sender = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+      win.webContents.send = (_channel, message) => {
+        if (message.type !== 'start') return;
+        const payload = { sampleRate: 48000, channels: 2, inputLabel: 'Mic', inputId: 'usb' };
+        ipcMain.emit(channels.started, { ...sender, senderFrame: {} }, payload);
+        ipcMain.emit(channels.started, sender, { ...payload, inputId: 'other' });
+      };
+      ipcMain.emit(channels.ready, sender);
+    },
+  });
+  await expect(host.start({ inputId: 'usb', excludeOwnAudio: false })).rejects.toMatchObject({ code: 'input_missing' });
+});

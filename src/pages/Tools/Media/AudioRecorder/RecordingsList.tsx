@@ -177,6 +177,7 @@ function RecordingRow({ item, language, onPlay, onTranscribe, onReveal, onTrash,
         <span data-testid="recorder-item-spec" className="tabular-nums">{captureSummary(t, item.capture)}</span>
       </>}
     >
+      {item.inputLabel !== undefined ? <p data-testid="recording-input" className="mt-0.5 truncate pl-[23px] text-[11px] text-muted-foreground">{t("input.source")} · {item.inputLabel || t("input.default")}</p> : null}
       {note ? <p data-testid="recorder-item-note" className="mt-0.5 pl-[23px] text-[11px] leading-relaxed text-muted-foreground">{note}</p> : null}
     </StudioTaskQueueRow>
   );
