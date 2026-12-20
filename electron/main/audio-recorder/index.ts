@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { app, dialog, globalShortcut, ipcMain, Notification, powerSaveBlocker, shell, type BrowserWindow, type Dialog, type IpcMainInvokeEvent, type Shell } from 'electron';
-import { recorderUnsupportedReason, recordingFormatsFor } from '../../../src/audio-recorder/contract';
+import { recorderUnsupportedReason, recordingFormatsFor, type RecorderValues } from '../../../src/audio-recorder/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import { mainWindowTrust } from '../media-converter/ipc';
 import { MediaRuntime } from '../media-converter/engine/runtime';
@@ -40,7 +40,7 @@ export interface RegisterAudioRecorderOptions {
   /** Loads the capture page into its window. */
   loadHostPage: (window: BrowserWindow) => Promise<void>;
   /** Adds a published recording to the media converter; false when it cannot take it. */
-  addToConverter: (filePath: string) => Promise<boolean>;
+  addToConverter: (filePath: string) => Promise<RecorderValues['openInConverter'] | null>;
   ipc?: RecorderIpc;
   dialog?: Pick<Dialog, 'showOpenDialog'>;
   shell?: Pick<Shell, 'showItemInFolder' | 'trashItem' | 'openPath' | 'openExternal'>;

@@ -69,6 +69,8 @@ const persistedItemSchema = z.strictObject({
   finishedAt: timestamp.nullable(),
   /** An agent started it; absent for the user's own items. */
   origin: z.literal('agent').optional(),
+  /** Preserve the separate audio controls when a recording is still waiting after restart. */
+  fromRecorder: z.literal(true).optional(),
 });
 const stateFileSchema = z.object({
   version: z.literal(1),

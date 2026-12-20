@@ -5,10 +5,11 @@ import { Captions, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { RECORDER_LIMITS, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
+import { MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
 import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
-import { showToast } from "@/utils/toast";
+import { showToast, toast } from "@/utils/toast";
 import { isMediaConverterSupported } from "../../_shared/toolMeta";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
@@ -33,6 +34,20 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
 
   const perform = (work: () => Promise<void>, success?: string) => {
     work().then(() => { if (success) showToast(success, "success"); }, error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"));
+  };
+
+  const convert = async (item: RecordingItem) => {
+    try {
+      const { itemId, duplicate } = await controller.openInConverter(item.id);
+      const notify = duplicate ? toast.info : toast.success;
+      notify(t(duplicate ? "toast.already_in_converter" : "toast.added_to_converter"), {
+        id: `recording-convert-${itemId}`, description: item.fileName, duration: 8000,
+        action: {
+          label: t(duplicate ? "toast.locate_conversion" : "toast.open_converter"),
+          onClick: () => navigate(MEDIA_CONVERTER_ROUTE, { state: { recordingItemId: itemId } }),
+        },
+      });
+    } catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); }
   };
 
   /** Adds the file to Subtitle Studio's transcription drafts and shows them there; the user starts the transcription. */
@@ -77,7 +92,7 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               onTranscribe={() => void transcribe(item)}
               onReveal={() => perform(() => controller.reveal(item.id))}
               onTrash={() => setTrashing(item)}
-              onConvert={() => perform(() => controller.openInConverter(item.id), t("toast.added_to_converter"))}
+              onConvert={() => void convert(item)}
               onRecover={() => perform(() => controller.recover(item.id))}
               onRemove={() => (item.status === "done" || item.status === "encoding" ? perform(() => controller.remove(item.id)) : setRemoving(item))}
             />

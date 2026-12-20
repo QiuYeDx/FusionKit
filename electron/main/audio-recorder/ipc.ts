@@ -112,7 +112,7 @@ export interface RecorderHandlerDependencies {
   getWindow: () => BrowserWindow | null;
   shell: Pick<Shell, 'showItemInFolder' | 'trashItem' | 'openPath' | 'openExternal'>;
   /** Adds a recording to the media converter's queue; false when the converter cannot take it. */
-  addToConverter: (filePath: string) => Promise<boolean>;
+  addToConverter: (filePath: string) => Promise<RecorderValues['openInConverter'] | null>;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -164,8 +164,9 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
       return {};
     },
     openInConverter: async ({ id }) => {
-      if (!(await addToConverter(await existingFile(id)))) throw new RecorderError('busy', 'The converter cannot take the recording now.');
-      return {};
+      const result = await addToConverter(await existingFile(id));
+      if (!result) throw new RecorderError('busy', 'The converter cannot take the recording now.');
+      return result;
     },
     trashRecording: async ({ id }) => {
       // Only a file this tool published, still a regular file, goes to the recycle bin; then its record goes.

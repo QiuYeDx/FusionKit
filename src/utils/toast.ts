@@ -1,5 +1,4 @@
-import type { ReactNode } from "react";
-import { toast as sonner, type ExternalToast } from "sonner";
+import { toast as sonner, type Action, type ExternalToast } from "sonner";
 import { useNoticeCenterStore, type NoticeAction, type NoticeKind, type NoticeSource } from "@/store/useNoticeCenterStore";
 
 const DEDUP_WINDOW_MS = 1500;
@@ -37,27 +36,35 @@ function plainText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-function noticeAction(value: unknown): NoticeAction | undefined {
-  if (!value || typeof value !== "object" || !("onClick" in value) || !("label" in value)) return undefined;
-  const { label, onClick } = value as { label: ReactNode; onClick: (event: never) => unknown };
-  const text = plainText(label);
-  if (!text || typeof onClick !== "function") return undefined;
-  return { label: text, onClick: () => { void onClick(undefined as never); } };
-}
-
 function emit(kind: NoticeKind, message: ToastMessage, options: ToastOptions = {}): string | number {
   const { inbox = true, source = "app", ...toastOptions } = options;
-  const id = kind === "default" ? sonner(message, toastOptions) : sonner[kind](message, toastOptions);
-
   const title = plainText(message);
+  const original = toastOptions.action;
+  let action: NoticeAction | undefined;
+  if (inbox && title && original && typeof original === "object" && "onClick" in original
+    && "label" in original && typeof original.label === "string" && original.label.trim() && typeof original.onClick === "function") {
+    // Both buttons share one claim, taken before the callback can re-enter or await.
+    let used = false;
+    const invoke = (event: Parameters<Action["onClick"]>[0], fromCenter: boolean) => {
+      if (used) return;
+      used = true;
+      if (fromCenter) sonner.dismiss(id);
+      else useNoticeCenterStore.getState().consumeAction(key, shared);
+      return original.onClick(event);
+    };
+    const shared: NoticeAction = { label: original.label, onClick: event => invoke(event, true) };
+    action = shared;
+    toastOptions.action = { ...original, onClick: event => invoke(event, false) };
+  }
+  const id = kind === "default" ? sonner(message, toastOptions) : sonner[kind](message, toastOptions);
+  const key = toastOptions.id !== undefined ? `id:${toastOptions.id}` : `auto:${launch}:${id}`;
   if (inbox && title) {
-    const key = toastOptions.id !== undefined ? `id:${toastOptions.id}` : `auto:${launch}:${id}`;
     keyBySonnerId.set(String(id), key);
     if (keyBySonnerId.size > 200) keyBySonnerId.delete(keyBySonnerId.keys().next().value as string);
     useNoticeCenterStore.getState().push({
       key, kind, title, source,
       description: plainText(toastOptions.description),
-      action: noticeAction(toastOptions.action),
+      action,
       actionMs: toastOptions.duration ?? DEFAULT_DURATION_MS,
     });
   }

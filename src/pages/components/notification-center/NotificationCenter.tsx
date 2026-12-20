@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import { Bell, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,8 @@ export default function NotificationCenter() {
   const { t } = useTranslation("setting");
   const { t: tc } = useTranslation("common");
   const navigate = useNavigate();
+  const location = useLocation();
+  const previousLocation = useRef(location.key);
   const reduceMotion = useReducedMotion();
   const { status, running, total, count, waiting, present } = useAgentState();
   const unread = useNoticeCenterStore(selectUnreadCount);
@@ -74,10 +76,19 @@ export default function NotificationCenter() {
   const rungFor = useRef(newest ? `${newest.key}:${newest.at}` : null);
 
   const close = useCallback((restoreFocus = true) => {
+    const seen = useNoticeCenterStore.getState().items;
+    clearTimeout(readTimer.current);
+    readTimer.current = setTimeout(() => useNoticeCenterStore.getState().markAllRead(seen), READ_DELAY_MS);
     setInteractive(false);
     setOpen(false);
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
   }, []);
+
+  // A notice action can navigate while the panel is open.
+  useEffect(() => {
+    if (previousLocation.current !== location.key && open) close(false);
+    previousLocation.current = location.key;
+  }, [location.key, open, close]);
 
   // Both sizes follow their content: the capsule's counts, the panel's rows.
   useLayoutEffect(() => {
@@ -128,7 +139,6 @@ export default function NotificationCenter() {
   useEffect(() => {
     if (!open) return;
     clearTimeout(readTimer.current);
-    return () => { readTimer.current = setTimeout(() => useNoticeCenterStore.getState().markAllRead(), READ_DELAY_MS); };
   }, [open]);
   useEffect(() => () => clearTimeout(readTimer.current), []);
 

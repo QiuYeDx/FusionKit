@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -11,7 +12,7 @@ export type NoticeSource = "app" | "external-agent";
 
 export interface NoticeAction {
   label: string;
-  onClick: () => void | Promise<void>;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void | Promise<void>;
 }
 
 export interface NoticeItem {
@@ -52,13 +53,14 @@ interface NoticeCenterState {
   actions: Record<string, NoticeAction>;
   push: (entry: NoticeEntry) => void;
   markRead: (key: string) => void;
-  markAllRead: () => void;
+  markAllRead: (seen?: readonly NoticeItem[]) => void;
+  consumeAction: (key: string, action: NoticeAction) => void;
   remove: (key: string) => void;
   clear: () => void;
   /** Puts cleared notices back below anything that arrived since. Their actions are gone for good. */
   restore: (items: NoticeItem[]) => void;
   /** Runs a notice's action once and drops it, like the toast's own button. */
-  runAction: (key: string) => void;
+  runAction: (key: string, event: MouseEvent<HTMLButtonElement>) => void;
 }
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -80,7 +82,8 @@ export const useNoticeCenterStore = create<NoticeCenterState>()(persist((set, ge
   actions: {},
   push: ({ key: entryKey, kind, title, description, source = "app", action, actionMs, now = Date.now() }) => {
     const latest = get().items[0];
-    const repeat = latest && latest.key !== entryKey && latest.kind === kind && latest.title === title && latest.description === description
+    // Identical labels may undo different edits. Never merge a live action into a different key.
+    const repeat = latest && !action && !get().actions[latest.key] && latest.key !== entryKey && latest.kind === kind && latest.title === title && latest.description === description
       && latest.source === source && now - latest.at < NOTICE_REPEAT_MS;
     // Same notice again: it keeps its place at the top and counts up, under the key it already has.
     const key = repeat ? latest.key : entryKey;
@@ -102,9 +105,21 @@ export const useNoticeCenterStore = create<NoticeCenterState>()(persist((set, ge
   markRead: (key) => set((state) => state.items.some((item) => item.key === key && !item.read)
     ? { items: state.items.map((item) => item.key === key ? { ...item, read: true } : item) }
     : state),
-  markAllRead: () => set((state) => state.items.some((item) => !item.read)
-    ? { items: state.items.map((item) => item.read ? item : { ...item, read: true }) }
-    : state),
+  markAllRead: (seen = get().items) => {
+    // A repeat or an update under the same key is a new object, even within the same millisecond.
+    const snapshot = new Set(seen);
+    if (get().items.some(item => !item.read && snapshot.has(item))) {
+      set((state) => ({ items: state.items.map(item => !item.read && snapshot.has(item) ? { ...item, read: true } : item) }));
+    }
+  },
+  consumeAction: (key, action) => {
+    if (get().actions[key] !== action) return;
+    forgetTimer(key);
+    set((state) => ({
+      actions: withoutAction(state.actions, key),
+      items: state.items.map(item => item.key === key ? { ...item, read: true } : item),
+    }));
+  },
   remove: (key) => {
     forgetTimer(key);
     set((state) => ({ items: state.items.filter((item) => item.key !== key), actions: withoutAction(state.actions, key) }));
@@ -117,15 +132,11 @@ export const useNoticeCenterStore = create<NoticeCenterState>()(persist((set, ge
     const present = new Set(state.items.map((item) => item.key));
     return { items: [...state.items, ...items.filter((item) => !present.has(item.key))].slice(0, NOTICE_LIMIT) };
   }),
-  runAction: (key) => {
+  runAction: (key, event) => {
     const action = get().actions[key];
     if (!action) return;
-    forgetTimer(key);
-    set((state) => ({
-      actions: withoutAction(state.actions, key),
-      items: state.items.map((item) => item.key === key ? { ...item, read: true } : item),
-    }));
-    void Promise.resolve(action.onClick()).catch(() => undefined);
+    get().consumeAction(key, action);
+    void Promise.resolve(action.onClick(event)).catch(() => undefined);
   },
 }), {
   name: STORAGE_KEY,

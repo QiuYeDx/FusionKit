@@ -730,6 +730,7 @@ export type ItemJob = z.infer<typeof itemJobSchema>;
 /** An item as the renderer sees it: no path anywhere (AC-ENGINE-07-3). */
 export const itemSummarySchema = z.strictObject({
   id: itemIdSchema,
+  fromRecorder: z.literal(true).optional(),
   displayName,
   folderName: z.string().max(1024),
   /** Null while analyzing and when the probe failed. */

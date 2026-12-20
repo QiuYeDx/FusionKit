@@ -189,7 +189,7 @@ export class RecorderController {
   /** Where a saved recording is, to hand it to Subtitle Studio. */
   transcriptionSource = async (id: string): Promise<string> => (await this.#invoke(api => api.transcriptionSource({ id }))).path;
   openPrivacySettings = async (): Promise<void> => { await this.#invoke(api => api.openPrivacySettings()); };
-  openInConverter = async (id: string): Promise<void> => { await this.#invoke(api => api.openInConverter({ id })); };
+  openInConverter = (id: string) => this.#invoke(api => api.openInConverter({ id }));
   /** Moves the saved file to the recycle bin and removes the record. */
   trashRecording = async (id: string): Promise<void> => { await this.#invoke(api => api.trashRecording({ id })); };
   /** Removes the records of saved recordings (their files stay); how many went. */

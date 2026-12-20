@@ -107,6 +107,7 @@ interface Item {
   finishedAt: number | null;
   /** An agent started it (`enqueuePlanned`); undefined for the user's own items. */
   readonly origin?: 'agent';
+  fromRecorder?: true;
   /** Bumped when a probe or retry of the item in flight no longer applies. */
   generation: number;
 }
@@ -336,6 +337,7 @@ export class MediaQueue {
     return {
       id: persisted.id, media: persisted.media, state: persisted.state, progress: null, result: persisted.result, log: persisted.log,
       addedAt: persisted.addedAt, finishedAt: persisted.finishedAt, generation: 0, ...(persisted.origin ? { origin: persisted.origin } : {}),
+      fromRecorder: persisted.fromRecorder,
       job: job && {
         settings: deepFreeze(job.settings), plan: null, summary: job.summary, output: { ...job.output, confirmedReplace: [...job.output.confirmedReplace] },
         targets: [], confirmedLossyToLossless: job.confirmedLossyToLossless, acceptAlreadyTarget: job.acceptAlreadyTarget, order: 0,
@@ -419,7 +421,7 @@ export class MediaQueue {
    * more than the queue's 500 items (finished items are removed, earliest first, to make room).
    * A file already in the queue answers its item. New items are probed in the background.
    */
-  async add(paths: readonly string[]): Promise<AddFilesResult> {
+  async add(paths: readonly string[], source?: 'recorder'): Promise<AddFilesResult> {
     await this.#whenRestored();
     this.#assertOpen();
     if (!Array.isArray(paths) || paths.some(filePath => typeof filePath !== 'string')) throw new MediaQueueError('invalid_request', 'The paths are invalid.');
@@ -434,7 +436,15 @@ export class MediaQueue {
       }
       if (!registered.ok) { result.rejected.push({ displayName: nameOf(filePath), code: registered.code }); continue; }
       const id = registered.input.id;
-      if (this.#items.has(id)) { if (!result.duplicates.includes(id)) result.duplicates.push(id); continue; }
+      const existing = this.#items.get(id);
+      if (existing) {
+        if (source === 'recorder' && !existing.fromRecorder) {
+          existing.fromRecorder = true;
+          this.#changed([existing]);
+        }
+        if (!result.duplicates.includes(id)) result.duplicates.push(id);
+        continue;
+      }
       const made = this.#makeRoom(1);
       removed.push(...made);
       if (this.#items.size >= QUEUE_LIMITS.items) {
@@ -446,6 +456,7 @@ export class MediaQueue {
         id, media: null, state: { status: 'analyzing' }, job: null, progress: null, result: null, log: null,
         addedAt: this.#clock.now(), finishedAt: null, generation: 0,
       };
+      if (source === 'recorder') item.fromRecorder = true;
       this.#items.set(id, item);
       added.push(item);
       result.added.push(id);
@@ -1227,6 +1238,7 @@ export class MediaQueue {
     const job = item.job;
     return {
       id: item.id,
+      ...(item.fromRecorder ? { fromRecorder: true as const } : {}),
       displayName: input?.displayName || '—',
       folderName: input?.folderName ?? '',
       media: item.media,
@@ -1276,6 +1288,7 @@ export class MediaQueue {
         addedAt: item.addedAt,
         finishedAt: item.finishedAt,
         ...(item.origin ? { origin: item.origin } : {}),
+        ...(item.fromRecorder ? { fromRecorder: true } : {}),
       });
     }
     return { version: 1, options: { ...this.#options }, outputDirectories: this.#directories.map(entry => ({ ...entry })), items };

@@ -54,7 +54,7 @@ function NoticeRow({ item, now, actionLabel }: { item: NoticeItem; now: number; 
         {actionLabel && (
           <button type="button" data-testid="notification-action"
             className="mt-1.5 inline-flex h-6 items-center rounded-smooth-md bg-foreground/[0.06] px-2 text-[12px] font-medium outline-none transition-colors hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={() => runAction(item.key)}>
+            onClick={event => runAction(item.key, event)}>
             {actionLabel}
           </button>
         )}

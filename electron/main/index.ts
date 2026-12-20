@@ -320,7 +320,7 @@ app.whenReady().then(async () => {
     loadHostPage: (window) => VITE_DEV_SERVER_URL
       ? window.loadURL(new URL("audio-recorder-host.html", VITE_DEV_SERVER_URL).href)
       : window.loadFile(path.join(RENDERER_DIST, "audio-recorder-host.html")),
-    addToConverter: (filePath) => mediaConverter?.addPaths([filePath]) ?? Promise.resolve(false) }); }
+    addToConverter: (filePath) => mediaConverter?.addRecording(filePath) ?? Promise.resolve(null) }); }
   catch { console.error("Audio recorder initialization failed."); }
   const localSubtitleInputAuthorizations =
     new LocalSubtitleInputAuthorizationRegistry();

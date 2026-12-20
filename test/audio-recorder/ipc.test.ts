@@ -97,7 +97,7 @@ describe('audio recorder preload bridge', () => {
 });
 
 describe('audio recorder handlers for the list', () => {
-  async function setup(published: Record<string, string>) {
+  async function setup(published: Record<string, string>, addToConverter: (file: string) => Promise<{ itemId: string; duplicate: boolean } | null> = async () => null) {
     const calls: string[] = [];
     const service = {
       publishedPath: (id: string) => published[id] ?? null,
@@ -109,10 +109,30 @@ describe('audio recorder handlers for the list', () => {
     const handlers = createRecorderHandlers({
       service: service as never, settings: {} as never, shortcuts: { setEnabled: vi.fn(), setBinding: vi.fn(), reset: vi.fn(), hold: vi.fn() } as never,
       preferences: preferences as never,
-      dialog: {} as never, getWindow: () => null, shell, addToConverter: async () => true, log: silent,
+      dialog: {} as never, getWindow: () => null, shell, addToConverter, log: silent,
     });
     return { handlers, service, shell, calls, preferences };
   }
+
+  it('locates the new or existing conversion without exposing a path and reports a refusal', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'fk-ipc-'));
+    try {
+      const file = path.join(dir, 'a.mp3');
+      await writeFile(file, 'x');
+      const add = vi.fn().mockResolvedValueOnce({ itemId: 'a', duplicate: false })
+        .mockResolvedValueOnce({ itemId: 'a', duplicate: true }).mockResolvedValue(null);
+      const { handlers } = await setup({ one: file }, add);
+      for (const duplicate of [false, true]) {
+        expect(await handlers.openInConverter({ id: 'one' })).toEqual({ itemId: 'a', duplicate });
+      }
+      expect(add).toHaveBeenCalledWith(file);
+      await expect(handlers.openInConverter({ id: 'one' })).rejects.toMatchObject({ code: 'busy' });
+      await expect(handlers.openInConverter({ id: 'missing' })).rejects.toMatchObject({ code: 'not_found' });
+      expect(add).toHaveBeenCalledTimes(3);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it('moves the file of a recording to the recycle bin and then drops its record', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'fk-ipc-'));

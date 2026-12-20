@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sonner = vi.hoisted(() => {
   let next = 0;
-  const show = () => ++next;
+  const show = (_message: unknown, _options?: { action?: { onClick: (event: React.MouseEvent<HTMLButtonElement>) => void } }) => ++next;
   return Object.assign(vi.fn(show), {
     success: vi.fn(show), error: vi.fn(show), warning: vi.fn(show), info: vi.fn(show), loading: vi.fn(show), dismiss: vi.fn(),
   });
@@ -20,6 +20,7 @@ const { toast, showToast } = await import("./toast");
 const { NOTICE_LIMIT, selectUnreadCount, selectUnreadError, useNoticeCenterStore } = await import("@/store/useNoticeCenterStore");
 
 const state = () => useNoticeCenterStore.getState();
+const click = {} as React.MouseEvent<HTMLButtonElement>;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -89,18 +90,54 @@ describe("toasts in the notification center", () => {
     expect(sonner).toHaveBeenCalledWith("Hello", { id: "x", duration: 1000 });
   });
 
+  it("marks only the notices seen at close, even when the same key gets updated during the animation", () => {
+    toast.success("Saved");
+    toast.error("Failed", { id: "job" });
+    const seen = state().items;
+    toast.error("Failed", { id: "job" });
+    toast.info("New");
+    state().markAllRead(seen);
+    expect(state().items.map(item => [item.title, item.read])).toEqual([["New", false], ["Failed", false], ["Saved", true]]);
+    expect(selectUnreadError(state())).toBe(true);
+  });
+
+  it.each(["toast", "center"])("consumes the action across both buttons when the %s is clicked first", first => {
+    const onClick = vi.fn();
+    const id = toast("Deleted", { action: { label: "Undo", onClick } });
+    const key = state().items[0].key;
+    const popup = sonner.mock.calls[0][1]!.action!;
+    if (first === "toast") popup.onClick(click);
+    state().runAction(key, click);
+    if (first === "center") expect(sonner.dismiss).toHaveBeenCalledWith(id);
+    popup.onClick(click);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledWith(click);
+    expect(state().actions[key]).toBeUndefined();
+    expect(state().items[0].read).toBe(true);
+  });
+
+  it("keeps separate undo callbacks for identical messages about different operations", () => {
+    const undo = vi.fn();
+    toast("Deleted", { action: { label: "Undo", onClick: undo } });
+    toast("Deleted", { action: { label: "Undo", onClick: vi.fn() } });
+    expect(state().items).toHaveLength(2);
+    sonner.mock.calls[0][1]!.action!.onClick(click);
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(state().actions[state().items[0].key]).toBeDefined();
+  });
+
   it("keeps a toast's action only as long as the toast would show it, and runs it once", async () => {
     const onClick = vi.fn();
     toast("Deleted", { id: "undo-1", duration: 5000, action: { label: "Undo", onClick } });
     const key = state().items[0].key;
     expect(state().actions[key]?.label).toBe("Undo");
 
-    state().runAction(key);
+    state().runAction(key, click);
     await vi.advanceTimersByTimeAsync(0);
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(state().actions[key]).toBeUndefined();
     expect(state().items[0].read).toBe(true);
-    state().runAction(key);
+    state().runAction(key, click);
     expect(onClick).toHaveBeenCalledTimes(1);
 
     toast("Deleted again", { id: "undo-2", duration: 5000, action: { label: "Undo", onClick } });

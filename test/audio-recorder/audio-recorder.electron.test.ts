@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { ElectronApplication } from 'playwright/test';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { BUNDLED_FFMPEG, launchMediaApp, openRoute, settle, shoot, shellCalls, stubDialogs, stubShell, setAppearance } from '../media-converter/helpers/media-ui';
+import { BUNDLED_FFMPEG, launchMediaApp, makeSample, openRoute, settle, shoot, shellCalls, stubDialogs, stubShell, setAppearance } from '../media-converter/helpers/media-ui';
 
 /**
  * The audio recorder in the real app, quiet. The system sound is replaced by a tone
@@ -170,6 +170,74 @@ async function press(app: ElectronApplication, number: 9 | 10 | 11 | 12, { regis
 }
 
 describe.runIf(RECORDER_E2E && process.platform === 'win32')('audio recorder (Electron)', () => {
+  it('locates the same recording from both notifications and converts it independently of a video', async () => {
+    process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
+    const run = await createTestRun(ARTIFACTS, 'handoff-');
+    const output = path.join(run, 'out');
+    await mkdir(output, { recursive: true });
+    const video = await makeSample(run, 'h264-aac.mp4');
+    const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
+    try {
+      const { page, app } = media;
+      await setAppearance(page, { theme: 'light', language: 'zh', route: '/tools/media/converter' });
+      await stubDialogs(app, { files: [video] });
+      await page.getByTestId('media-upload').locator('button:not([data-testid=media-upload-filter])').click();
+      const videoRow = page.getByTestId('media-queue-row').filter({ hasText: 'h264-aac.mp4' });
+      await videoRow.waitFor();
+      await openRoute(page, ROUTE);
+      await stubDialogs(app, { directory: output });
+      await page.waitForSelector('[data-testid=audio-recorder][data-load=ready]');
+      await page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
+      await page.waitForFunction(name => (document.querySelector('[data-slot=tool-config-panel] input') as HTMLInputElement)?.value === name, path.basename(output));
+      await page.getByTestId('recorder-start').click();
+      await page.waitForSelector('[data-testid=recorder-panel][data-phase=recording]');
+      await page.waitForTimeout(1500);
+      await page.getByTestId('recorder-stop').click();
+      await page.waitForSelector('[data-testid=recorder-item][data-status=done]');
+      const send = async () => {
+        await page.getByTestId('recorder-item-more').click();
+        await page.getByTestId('recorder-item-convert').click();
+      };
+      await send();
+      await page.locator('[data-sonner-toast]').getByRole('button', { name: '前往转换' }).click({ timeout: 10000 });
+      const row = page.getByTestId('media-queue-row').filter({ hasText: '系统录音' });
+      const target = row.getByTestId('media-recording-target');
+      await target.waitFor({ timeout: 30000 });
+      expect(await target.innerText()).toContain('M4A');
+      expect(await row.getByTestId('media-row-switch-task').count()).toBe(0);
+      await openRoute(page, ROUTE);
+      await send();
+      await page.locator('[data-sonner-toast]', { hasText: '这段录音已在转换队列中' }).waitFor({ timeout: 10000 });
+      await page.getByTestId('titlebar-notifications').click();
+      const inbox = page.getByTestId('notification-list');
+      await inbox.getByText('定位任务').click({ timeout: 8000 });
+      await target.waitFor({ timeout: 15000 });
+      await expect.poll(() => row.evaluate(el => el.contains(document.activeElement))).toBe(true);
+      expect(await page.getByTestId('media-queue-row').count()).toBe(2);
+      expect(await page.getByTestId('media-settings-compress').isVisible()).toBe(true);
+      await settle(page);
+      await shoot(page, run, 'recording-queue');
+      await target.click();
+      expect(await page.getByRole('option', { name: 'MP3', exact: true }).count()).toBe(0);
+      await page.getByRole('option', { name: 'FLAC', exact: true }).click();
+      await row.getByTestId('media-recording-start').click();
+      await page.getByTestId('media-confirm-start').click({ timeout: 10000 });
+      await expect.poll(() => row.getAttribute('data-state'), { timeout: 30000 }).toBe('succeeded');
+      expect(await videoRow.getAttribute('data-state')).toBe('idle');
+      expect(await page.getByTestId('media-settings-compress').isVisible()).toBe(true);
+      const files = await readdir(output);
+      const flac = files.find(name => name.endsWith('.flac'));
+      expect(files.some(name => name.endsWith('.mp3'))).toBe(true);
+      expect(await probeSeconds(path.join(output, flac!))).toBeGreaterThan(1);
+      expect(media.errors).toEqual([]);
+    } catch (error) {
+      await shoot(media.page, run, 'handoff-failed');
+      throw error;
+    } finally {
+      await media.close();
+    }
+  }, 180_000);
+
   it('records the synthetic system sound, pauses, saves an MP3 and lists it', async () => {
     process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
     const run = await createTestRun(ARTIFACTS, 'ui-');

@@ -1,8 +1,9 @@
-import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Check, CircleAlert, CircleMinus, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Square, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
   AUDIO_FORMATS,
@@ -75,8 +76,6 @@ import { PlanSummaryView, lossWarnings, planWarningText } from "./PlanSummaryVie
 
 const NOT_APPLICABLE_CODES: ReadonlySet<string> = new Set<PlanNotApplicableCode>(["task_not_applicable", "no_audio_stream", "no_video_stream"]);
 const isAudioFormat = (value: string): value is AudioFormat => (AUDIO_FORMATS as readonly string[]).includes(value);
-/** Where an audio file goes when the user switches from a video task: the format every device plays. */
-const DEFAULT_AUDIO_TARGET: AudioFormat = "mp3";
 const CODEC_NAMES = { av1: "AV1", hevc: "HEVC", h264: "H.264" } as const satisfies Record<CompressCodec, string>;
 
 /** The states a run ends in; each is announced once (AC-WORKBENCH-04-3). */
@@ -213,10 +212,21 @@ export interface TaskSwitch {
   target?: AudioFormat;
 }
 
-export function suggestedSwitch(reason: NotApplicableReason, convertTarget: string): TaskSwitch {
+export function audioTarget(source: string, preferred: string): AudioFormat {
+  if (isAudioFormat(preferred) && preferred !== source) return preferred;
+  return source === "mp3" ? "m4a" : "mp3";
+}
+
+/** The batch plan cannot handle this recording or would just skip it. */
+export function needsRecordingPlan(item: ItemSummary, settings: ConversionSettings): boolean {
+  return !!item.fromRecorder && item.state.status === "idle" && item.media?.kind === "audio"
+    && (settings.task !== "convert" || !isAudioFormat(settings.target) || settings.target === item.media.container.extension);
+}
+
+export function suggestedSwitch(reason: NotApplicableReason, convertTarget: string, source = ""): TaskSwitch {
   // A silent video still compresses; an audio file converts to an audio format.
   if (reason === "no_audio") return { task: "compress" };
-  return { task: "convert", target: isAudioFormat(convertTarget) ? convertTarget : DEFAULT_AUDIO_TARGET };
+  return { task: "convert", target: audioTarget(source, convertTarget) };
 }
 
 /**
@@ -413,7 +423,7 @@ export interface MediaQueueRowProps {
   engine: unknown;
   observe: RowVisibility;
   /** Starts items through the page's confirmation (losses, lossless targets, replaced files). */
-  onStart: (itemIds: string[]) => void;
+  onStart: (itemIds: string[], override?: ConversionSettings) => void;
   /** Another start is being checked or confirmed, or the engine cannot start anything yet: the row's own start waits. */
   startDisabled: boolean;
   /** Opens the failure details. */
@@ -422,13 +432,20 @@ export interface MediaQueueRowProps {
 
 type PendingAction = "cancel" | "retry" | "remove";
 
-export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings, engine, observe, onStart, startDisabled, onDetails }: MediaQueueRowProps) {
+export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails }: MediaQueueRowProps) {
   const { t, i18n } = useTranslation("media");
   const language = i18n.language;
   // The row's own element is the shared row's; its metadata line stands for it.
   const ref = useRef<HTMLSpanElement>(null);
   const visible = useVisible(ref, observe);
   const [expanded, setExpanded] = useState(false);
+  const separate = needsRecordingPlan(item, batchSettings);
+  const convert = useMediaConverterPreferences(state => separate ? state.convert : null);
+  const [chosen, setChosen] = useState<AudioFormat>();
+  const source = item.media?.container.extension ?? "";
+  const target = audioTarget(source, chosen ?? convert?.target ?? "");
+  const planSettings = useMemo<ConversionSettings>(() => convert
+    ? { task: "convert", ...convert, target } : batchSettings, [batchSettings, convert, target]);
   const { entry, stale } = usePlan(controller, item, planSettings, engine, visible || expanded);
   // The action on its way, with the state it was sent from: a newer state of the item ends it (progress keeps the state object).
   const [pending, setPending] = useState<{ action: PendingAction; from: ItemSummary["state"] } | null>(null);
@@ -474,7 +491,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
 
   const switchTask = (reason: NotApplicableReason, byKeyboard: boolean) => {
     const preferences = useMediaConverterPreferences.getState();
-    const next = suggestedSwitch(reason, preferences.convert.target);
+    const next = suggestedSwitch(reason, preferences.convert.target, source);
     if (next.target) preferences.setConvert({ target: next.target });
     preferences.setTask(next.task);
     // The line and its button go once the new plans arrive: a keyboard user stays on this file, not on the page.
@@ -555,7 +572,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   const progress = fraction !== null ? { max: 100, value: Math.round(fraction * 1000) / 10, label: progressLabel } : undefined;
 
   const actions: ReactNode[] = [];
-  if (startable) {
+  if (startable && !separate) {
     actions.push(<StudioIconButton key="start" data-testid="media-row-start" label={`${t("queue.start")} · ${name}`} disabled={startDisabled} onClick={() => onStart([item.id])}><Play /></StudioIconButton>);
   }
   if (active) {
@@ -579,11 +596,12 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
 
   return <StudioTaskQueueRow
     data-testid="media-queue-row"
+    tabIndex={item.fromRecorder ? -1 : undefined}
     data-item-id={item.id}
     data-state={rowState}
     data-plan={answer ? (answer.kind === "plan" ? answer.result.status : answer.kind) : undefined}
     // The shared row keeps metadata on one line; media information wraps here instead (AC-WORKBENCH-02-2).
-    className="[&_.studio-task-meta>*]:min-w-0 [&_.studio-task-meta>*]:shrink [&_.studio-task-meta>*]:whitespace-normal"
+    className="scroll-my-20 focus:bg-muted focus:outline-none [&_.studio-task-meta>*]:min-w-0 [&_.studio-task-meta>*]:shrink [&_.studio-task-meta>*]:whitespace-normal"
     name={name}
     icon={rowIcon(item, notApplicable !== null)}
     actions={actions.length ? actions : null}
@@ -594,10 +612,26 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
 
     {unsupported ? <p data-testid="media-row-advice" className={cn(ROW_LINE, "text-muted-foreground")}>{t(unsupported.advice)}</p> : null}
 
+    {separate ? <div className={ROW_LINE}>
+      <span className="text-muted-foreground">{t("queue.recording_only")}</span>
+      <Select value={target} onValueChange={value => { if (isAudioFormat(value)) setChosen(value); }}>
+        <SelectTrigger aria-label={t("settings.target_label")} data-testid="media-recording-target" className="h-7 w-auto text-xs"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {AUDIO_FORMATS.filter(format => format !== source).map(format =>
+            <SelectItem key={format} value={format}>{FORMAT_NAMES[format]}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Button type="button" size="xs" variant="outline" data-testid="media-recording-start"
+        disabled={startDisabled || stale || answer?.kind !== "plan" || answer.result.status !== "ready"}
+        onClick={() => onStart([item.id], planSettings)}>
+        <Play />{t("queue.convert_recording")}
+      </Button>
+    </div> : null}
+
     {notApplicable ? <div data-testid="media-row-not-applicable" className={ROW_LINE}>
       <span className="font-medium text-foreground/80">{t("queue.not_applicable_title")}</span>
       <span className="text-muted-foreground">{t(NOT_APPLICABLE_LABELS[notApplicable])}</span>
-      <SwitchButton reason={notApplicable} onSwitch={switchTask} />
+      <SwitchButton reason={notApplicable} source={source} onSwitch={switchTask} />
     </div> : null}
 
     {noEncoder ? <div data-testid="media-row-no-encoder" className={cn(ROW_LINE, "text-amber-700 dark:text-amber-400")}>
@@ -657,10 +691,10 @@ function planHeadline(t: TFunction<"media">, plan: PlanSummary): string {
   return `${encoders} → ${formats}`;
 }
 
-function SwitchButton({ reason, onSwitch }: { reason: NotApplicableReason; onSwitch: (reason: NotApplicableReason, byKeyboard: boolean) => void }) {
+function SwitchButton({ reason, source, onSwitch }: { reason: NotApplicableReason; source: string; onSwitch: (reason: NotApplicableReason, byKeyboard: boolean) => void }) {
   const { t } = useTranslation("media");
   const convertTarget = useMediaConverterPreferences(state => state.convert.target);
-  const next = suggestedSwitch(reason, convertTarget);
+  const next = suggestedSwitch(reason, convertTarget, source);
   return <Button type="button" variant="outline" size="xs" data-testid="media-row-switch-task" onClick={event => onSwitch(reason, event.detail === 0)}>
     {next.target ? t("queue.switch_to_audio", { format: FORMAT_NAMES[next.target] }) : t("queue.switch_task", { task: t(TASK_LABELS[next.task]) })}
   </Button>;

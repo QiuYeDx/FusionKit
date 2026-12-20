@@ -280,7 +280,7 @@ export interface RecorderValues {
   /** The one place a path leaves the main process: the user sends this file to Subtitle Studio, whose own import takes paths. */
   transcriptionSource: { path: string };
   openPrivacySettings: Record<string, never>;
-  openInConverter: Record<string, never>;
+  openInConverter: { itemId: string; duplicate: boolean };
   trashRecording: Record<string, never>;
   /** How many records left the list. */
   clearFinished: { removed: number };

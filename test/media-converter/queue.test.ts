@@ -570,6 +570,20 @@ describe('options and persistence', () => {
     expect((await stateFile(h)).options.lowUsage).toBe(true);
   });
 
+  it('tracks a recording by queue identity across duplicate adds and a restart', async () => {
+    const h = await harness('recorder', ['a.mp3', 'b.mp3', 'video.mp4']);
+    const [a, video] = await addAll(h, ['a.mp3', 'video.mp4']);
+    expect(await h.queue.add([h.file('a.mp3')], 'recorder')).toMatchObject({ added: [], duplicates: [a] });
+    const [b] = (await h.queue.add([h.file('b.mp3')], 'recorder')).added;
+    await vi.waitFor(() => expect(stateOf(h, b).status).toBe('idle'));
+    await h.queue.persist();
+    const restarted = withQueue(h);
+    await restarted.queue.restore();
+    const { items } = queueSnapshotSchema.parse(restarted.queue.snapshot());
+    expect(items.map(item => [item.id, item.fromRecorder])).toEqual([[a, true], [video, undefined], [b, true]]);
+    expect(restarted.invalid).toEqual([]);
+  });
+
   it('reads state.json before the first command even when restore was not called, so nothing persisted is written over', async () => {
     const h = await harness('restore-first', ['kept.mp4', 'new.mp4']);
     const [kept] = await addAll(h, ['kept.mp4']);

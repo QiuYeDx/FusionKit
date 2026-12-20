@@ -70,12 +70,8 @@ export interface MediaConverterRegistration {
   readonly ready: Promise<void>;
   /** One promise for every caller; it never rejects. */
   shutdown(reason: ApplicationShutdownReason): Promise<void>;
-  /**
-   * Adds files that another tool of the application made (the audio recorder's published recording)
-   * to the queue, as a drop would. False when the converter cannot take them (another platform, a
-   * shutdown, the queue refused every file).
-   */
-  addPaths(paths: readonly string[]): Promise<boolean>;
+  /** The new or existing queue entry, or null when no recording could be added. */
+  addRecording(filePath: string): Promise<{ itemId: string; duplicate: boolean } | null>;
 }
 
 const defaultLog = (message: string, error?: unknown) => console.warn(`[media-converter] ${message}`, error ?? '');
@@ -98,7 +94,7 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   if (!mediaConverterSupported(platform, options.arch ?? process.arch)) {
     const registration = registerMediaConverterIpc({ ipc, handlers: null, trust, log });
     const stopped = Promise.resolve();
-    return { ready: Promise.resolve(), shutdown: () => { registration.close(); return stopped; }, addPaths: () => Promise.resolve(false) };
+    return { ready: Promise.resolve(), shutdown: () => { registration.close(); return stopped; }, addRecording: () => Promise.resolve(null) };
   }
 
   const root = path.join(options.userDataPath, 'media-converter');
@@ -147,16 +143,17 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   const registration = registerMediaConverterIpc({ ipc, handlers, ready, trust, log });
 
   let stopping: Promise<void> | undefined;
-  const addPaths = async (paths: readonly string[]): Promise<boolean> => {
-    if (stopping || paths.length === 0) return false;
+  const addRecording = async (filePath: string) => {
+    if (stopping) return null;
     await ready;
-    if (stopping) return false;
+    if (stopping) return null;
     try {
-      const result = await mediaQueue.add([...paths]);
-      return result.added.length > 0 || result.duplicates.length > 0;
+      const { added, duplicates } = await mediaQueue.add([filePath], 'recorder');
+      const itemId = added[0] ?? duplicates[0];
+      return itemId ? { itemId, duplicate: !added.length } : null;
     } catch (error) {
-      log('Files from another tool could not be added.', error);
-      return false;
+      log('Recording could not be added.', error);
+      return null;
     }
   };
   const shutdown = (reason: ApplicationShutdownReason) => stopping ??= (async () => {
@@ -172,5 +169,5 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
       prober.dispose();
     }
   })();
-  return { ready, shutdown, addPaths };
+  return { ready, shutdown, addRecording };
 }

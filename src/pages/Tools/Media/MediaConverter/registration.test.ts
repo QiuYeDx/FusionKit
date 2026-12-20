@@ -13,6 +13,8 @@ import { TOOL_META, isMediaConverterSupported } from "@/pages/Tools/_shared/tool
 import { LangEnum } from "@/type/lang";
 import Tools from "@/pages/Tools";
 import MediaConverter from ".";
+import { audioTarget, needsRecordingPlan } from "./MediaQueueRow";
+import { DEFAULT_CONVERT_SETTINGS, type ItemSummary } from "@/media-converter/contract";
 
 // The catalog's header button opens the agent's workflow templates: its store and agent are not
 // what this test is about.
@@ -52,6 +54,23 @@ const toolCount = (markup: string) => Number(/FusionKit · (\d+)/.exec(markup)?.
 afterEach(async () => {
   vi.unstubAllGlobals();
   await i18n.changeLanguage(LangEnum.ZH);
+});
+
+describe("recording handoff", () => {
+  it.each(["mp3", "m4a", "wav", "flac", "opus"])("does not suggest the source format %s", source => {
+    expect(audioTarget(source, "mp4")).not.toBe(source);
+    expect(audioTarget(source, source)).not.toBe(source);
+    expect(audioTarget(source, "alac")).toBe("alac");
+  });
+
+  it("uses a separate plan only for a waiting recording that the batch cannot convert", () => {
+    const item = { fromRecorder: true, state: { status: "idle" }, media: { kind: "audio", container: { extension: "mp3" } } } as ItemSummary;
+    expect(needsRecordingPlan(item, DEFAULT_CONVERT_SETTINGS)).toBe(true);
+    expect(needsRecordingPlan(item, { ...DEFAULT_CONVERT_SETTINGS, target: "mp3" })).toBe(true);
+    expect(needsRecordingPlan(item, { ...DEFAULT_CONVERT_SETTINGS, target: "wav" })).toBe(false);
+    expect(needsRecordingPlan({ ...item, fromRecorder: undefined }, DEFAULT_CONVERT_SETTINGS)).toBe(false);
+    expect(needsRecordingPlan({ ...item, state: { status: "succeeded" } }, DEFAULT_CONVERT_SETTINGS)).toBe(false);
+  });
 });
 
 describe("media converter registration", () => {

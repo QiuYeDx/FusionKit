@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Check, Eraser, Info, ListVideo, LoaderCircle, Play, Square, TriangleAlert } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -32,7 +33,7 @@ import { StudioTaskQueue } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
 import { engineView } from "./EngineStatusBadge";
 import { formatBytes } from "./format";
 import { ENGINE_ADVICE_LABELS, ENGINE_UNAVAILABLE_LABELS, isMacConverter, requestErrorLabel } from "./labels";
-import { ENDED_STATUSES, MediaQueueRow, STRETCHED_NAME, endAnnouncement, failureLabels, type RowVisibility } from "./MediaQueueRow";
+import { ENDED_STATUSES, MediaQueueRow, STRETCHED_NAME, endAnnouncement, failureLabels, type RowVisibility, needsRecordingPlan } from "./MediaQueueRow";
 import { lossWarnings, planWarningText } from "./PlanSummaryView";
 
 /** Settings changes wait this long before the rows ask for their plans again (design 处理计划). */
@@ -152,6 +153,8 @@ function LiveRegion({ announcements }: { announcements: Announcement[] }) {
 
 /** What one start asks the user, per file: losses, a lossy-to-lossless conversion, files it would replace. */
 interface Review {
+  /** Keep the recording's own settings through loss and overwrite confirmations. */
+  override?: ConversionSettings;
   /** Every item the start covers, in list order. */
   ids: string[];
   /** Loss warnings per item with the settings as they are now. */
@@ -245,16 +248,16 @@ function useStartFlow(controller: MediaConverterController) {
     for (const [reason, count] of byReason) showToast(t("queue.not_started", { count, reason }), "warning");
   }, [t]);
 
-  const begin = useCallback(async (requested: string[]) => {
+  const begin = useCallback(async (requested: string[], override?: ConversionSettings) => {
     if (busy.current) return;
     const ids = startableIds(controller, requested);
     if (!ids.length) return;
     busy.current = true;
     setChecking(true);
     try {
-      const settings = currentSettings(controller);
+      const settings = override ?? currentSettings(controller);
       const found = await inspect(controller, ids, settings);
-      const base: Review = { ids, ...found, resolved: [], replace: {}, replaceShown: false, skipped: [], phase: "ready", error: null };
+      const base: Review = { ids, override, ...found, resolved: [], replace: {}, replaceShown: false, skipped: [], phase: "ready", error: null };
       if (found.lossless.length && useMediaConverterPreferences.getState().conflict === "overwrite") {
         // The lossy-to-lossless items are not confirmed yet, so this start is refused whole: it only names the files
         // an overwrite would replace, which then join the same dialog.
@@ -321,7 +324,7 @@ function useStartFlow(controller: MediaConverterController) {
     }
     setReview({ ...current, phase: "starting", error: null });
     try {
-      const result = await sendStart(controller, ids, currentSettings(controller), current.lossless.filter(id => ids.includes(id)), current.replaceShown);
+      const result = await sendStart(controller, ids, current.override ?? currentSettings(controller), current.lossless.filter(id => ids.includes(id)), current.replaceShown);
       if (result.needsConfirmation) {
         const needs = result.needsConfirmation;
         setReview(latest => latest && {
@@ -491,17 +494,18 @@ function startBlocker(t: TFunction<"media">, state: MediaConverterState, idle: n
 }
 
 /** "Start all", with the reason it is unavailable in a tooltip on a focusable wrapper (a disabled button takes no hover or focus). */
-function StartAllButton({ blocker, checking, onStart }: { blocker: string | null; checking: boolean; onStart: () => void }) {
+function StartAllButton({ blocker, checking, batchOnly, onStart }: { blocker: string | null; checking: boolean; batchOnly: boolean; onStart: () => void }) {
   const { t } = useTranslation("media");
+  const label = t(batchOnly ? "queue.start_batch" : "queue.start_all");
   const reasonId = useId();
   const button = <Button type="button" size="sm" data-testid="media-start-all" disabled={blocker !== null || checking} onClick={onStart}>
     {checking ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Play />}
-    {t(checking ? "queue.checking" : "queue.start_all")}
+    {checking ? t("queue.checking") : label}
   </Button>;
   if (blocker === null) return button;
   return <Tooltip>
     <TooltipTrigger asChild>
-      <span data-testid="media-start-all-reason-trigger" tabIndex={0} role="group" aria-label={t("queue.start_all")} aria-describedby={reasonId}
+      <span data-testid="media-start-all-reason-trigger" tabIndex={0} role="group" aria-label={label} aria-describedby={reasonId}
         className="inline-flex rounded-smooth-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
         {button}
         <span id={reasonId} className="sr-only">{blocker}</span>
@@ -530,11 +534,24 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
   const cancelShown = useRetained(cancelAll);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
-  const onStart = useCallback((itemIds: string[]) => { void begin(itemIds); }, [begin]);
+  const onStart = useCallback((itemIds: string[], override?: ConversionSettings) => { void begin(itemIds, override); }, [begin]);
   const onDetails = useCallback((itemId: string) => setDetailsId(itemId), []);
 
   const items = state.items;
-  const idle = items.filter(item => item.state.status === "idle" && item.media !== null);
+  const location = useLocation();
+  const focusId = location.state?.recordingItemId;
+  const hasTarget = items.some(item => item.id === focusId);
+  useEffect(() => {
+    if (!hasTarget) return;
+    const frame = requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(focusId)}"][data-testid="media-queue-row"]`);
+      row?.scrollIntoView({ block: "nearest" });
+      row?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusId, hasTarget, location.key]);
+  const idle = items.filter(item => item.state.status === "idle" && item.media !== null && !needsRecordingPlan(item, settings));
+  const separate = items.some(item => needsRecordingPlan(item, settings));
   const active = items.filter(item => item.state.status === "queued" || item.state.status === "running");
   const done = items.filter(item => item.state.status === "succeeded");
   const blocker = startBlocker(t, state, idle.length);
@@ -565,7 +582,7 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
     {active.length ? <Button type="button" variant="ghost" size="sm" data-testid="media-cancel-all" onClick={() => setCancelAll(active.map(item => item.id))}>
       <Square />{t("queue.cancel_all")}
     </Button> : null}
-    <StartAllButton blocker={blocker} checking={flow.checking} onStart={() => onStart(idle.map(item => item.id))} />
+    {!separate || idle.length > 0 ? <StartAllButton blocker={blocker} checking={flow.checking} batchOnly={separate} onStart={() => onStart(idle.map(item => item.id))} /> : null}
   </>;
 
   return <>
@@ -592,7 +609,7 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
         />)}
       </StudioTaskQueue>
     </ToolPanel>
-    <StartConfirmDialog flow={flow} items={items} settings={settings} />
+    <StartConfirmDialog flow={flow} items={items} settings={flow.review?.override ?? settings} />
     <ConfirmDialog
       open={cancelAll !== null}
       onOpenChange={open => { if (!open) setCancelAll(null); }}
