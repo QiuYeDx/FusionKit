@@ -3,11 +3,11 @@ import { open, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isLossyFormat, roles, type Role } from '../../../src/audio-recorder/contract';
 import type { Format, Measured, Track } from '../../../src/audio-editor/contract';
-import { BLOCK, clipName, duration, length, levelAt, RATE, slice, timeline, type Edit, type Span } from '../../../src/audio-editor/timeline';
+import { BLOCK, duration, length, levelAt, RATE, slice, timeline, type Edit, type Span } from '../../../src/audio-editor/timeline';
 import { curveAt, STEP } from '../../../src/audio-editor/loudness';
 import { denoise, LEAD, noiseProfile, TAIL } from './denoise';
 import { encoderArgs } from '../audio-recorder/finalize';
-import { publishGroup } from '../media-editing/publish';
+import { pieceSuffix, publishGroup } from '../media-editing/publish';
 import { wavHeader } from '../audio-recorder/wav';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
 import type { MediaProber } from '../media-converter/engine/probe';
@@ -361,15 +361,6 @@ async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitr
     Math.abs(checked.info.durationUs / 1e6 - length(range) / RATE) > (isLossyFormat(format) ? 0.15 : 0.001)) throw new Error('Invalid output');
   progress(1);
   return target;
-}
-
-/** `-01 name.mp3`, short enough for the longest file name every system takes. */
-function pieceSuffix(base: string, index: number, count: number, name: string) {
-  const number = '-' + String(index + 1).padStart(Math.max(2, String(count).length), '0');
-  const points = Array.from(clipName(name));
-  while (points.length && Buffer.byteLength(base + number + points.join('')) > 220) points.pop();
-  const text = points.join('').trimEnd();
-  return number + (text ? ' ' + text : '');
 }
 
 /** One file, or a numbered set. Nothing appears in the folder before every file is ready and checked. */

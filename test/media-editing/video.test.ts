@@ -4,9 +4,10 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime';
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
-import { indexVideo, exportVideos, previewVideo, type VideoInput } from '../../electron/main/media-editing/video';
+import { indexVideo, exportVideos, previewVideo, shownAs, snapshot, type VideoInput } from '../../electron/main/media-editing/video';
 import { createTestRun } from '../support/testRun';
 import { MEDIA_TOOLS_HOST, BUNDLED_FFMPEG, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { PLAIN, type Look } from '../../src/media-editing/look';
 import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 
 describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('timestamp-verified exports', () => {
@@ -21,7 +22,7 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
     const { info } = result;
     const stop = new AbortController();
     const data = await indexVideo(runtime, file, info, stop.signal);
-    const source: VideoInput = { ...data, runtime, info, path: file, signal: stop.signal, project: { ...data, fps: data.video.fps! } as unknown as VideoInput['project'] };
+    const source: VideoInput = { ...data, runtime, info, path: file, signal: stop.signal, project: { ...data, ...shownAs(data.video), fps: data.video.fps! } as unknown as VideoInput['project'] };
     const render = { audio: null, parts: [{start:0,end:96000},{start:342400,end:576000}], mode: 'exact' as const, quality: 'standard' as const };
     const state = { files: [], running: true, elapsed: 0, progress: 0, total: 1 };
     const dir = path.dirname(file);
@@ -56,5 +57,71 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
     expect((await readFile(out)).equals(original)).toBe(true);
     expect(await readdir(dir)).toHaveLength(2);
     prober.dispose();
+  }, 60000);
+
+  it('crops, turns, mirrors, resizes, speeds up and names what it saves, and the picture lands where the editor shows it', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'look-');
+    // Four coloured quarters: red, green / blue, white; a phone would add the turn.
+    const quarters = ['-f', 'lavfi', '-i', 'color=black:s=640x360:r=60:d=6,geq=r=255*(lt(X\\,320)*lt(Y\\,180)+gte(X\\,320)*gte(Y\\,180)):g=255*gte(X\\,320):b=255*gte(Y\\,180),format=yuv420p'];
+    const plain = await makeMedia(run, 'plain.mp4', [...quarters, ...lavfi.tone({ seconds: 6, frequency: 440 }), '-map', '0:v', '-map', '1:a', '-c:v', FIXTURE_H264, '-b:v', '2M', '-g', '60', '-c:a', 'aac']);
+    const phone = path.join(path.dirname(plain), 'phone.mp4');
+    execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-display_rotation', '-90', '-i', plain, '-c', 'copy', phone], { windowsHide: true });
+    const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
+    const prober = new MediaProber({ runtime });
+    const open = async (file: string) => {
+      const result = await prober.probe(file);
+      if (!result.ok) throw new Error('Probe failed');
+      const data = await indexVideo(runtime, file, result.info, new AbortController().signal);
+      return { ...data, runtime, info: result.info, path: file, signal: new AbortController().signal,
+        project: { ...data, ...shownAs(data.video), fps: data.video.fps! } as unknown as VideoInput['project'] } satisfies VideoInput;
+    };
+    /** The colours in the middle of the four quarters of one frame: top left, top right, bottom left, bottom right. */
+    const corners = (file: string) => {
+      const rgb = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', file, '-frames:v', '1', '-vf', 'scale=4:4:flags=area,format=rgb24', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
+      return [[0, 0], [3, 0], [0, 3], [3, 3]].map(([x, y]) => {
+        const [r, g, b] = [0, 1, 2].map(c => rgb[(y * 4 + x) * 3 + c] > 128);
+        return r && g && b ? 'white' : r ? 'red' : g ? 'green' : b ? 'blue' : 'black';
+      }).join(' ');
+    };
+    try {
+      const flat = await open(plain), upright = await open(phone);
+      expect([flat.project.width, flat.project.height, upright.project.width, upright.project.height]).toEqual([640, 360, 360, 640]);
+      const save = async (source: VideoInput, look: Partial<Look>, more: object = {}) => {
+        const state = { files: [], running: true, elapsed: 0, progress: 0, total: 1 };
+        const render = { audio: 1, parts: [{ start: 0, end: 96000 }, { start: 144000, end: 288000 }], mode: 'exact' as const, quality: 'standard' as const, look: { ...PLAIN, ...look }, ...more };
+        const [file] = await exportVideos(source, prober, [render], path.dirname(plain), async () => {}, state);
+        const { info } = await prober.probe(file) as Extract<Awaited<ReturnType<MediaProber['probe']>>, { ok: true }>;
+        return { file, info, size: info.video[0].width + 'x' + info.video[0].height, seconds: info.video[0].durationUs! / 1e6 };
+      };
+      expect(corners(plain)).toBe('red green blue white');
+      const quarter = await save(flat, { rotate: 90 });
+      expect([quarter.size, corners(quarter.file)]).toEqual(['360x640', 'blue red white green']);
+      const mirrored = await save(flat, { rotate: 270, flip: true });
+      expect(corners(mirrored.file)).toBe('white green blue red');
+      expect(corners((await save(flat, { rotate: 180 })).file)).toBe('white blue green red');
+      // The phone's own turn comes first; the crop is in the picture as it is seen.
+      expect(corners(phone)).toBe('blue red white green');
+      const crop = await save(upright, { crop: { x: 0, y: 0, width: 360, height: 320 } });
+      expect([crop.size, corners(crop.file)]).toEqual(['360x320', 'blue red blue red']);
+      const small = await save(flat, { crop: { x: 320, y: 0, width: 320, height: 360 }, speed: 200, volume: 200 }, { size: 240 as never });
+      expect([small.size, corners(small.file)]).toEqual(['240x270', 'green green white white']);
+      expect(small.seconds).toBeCloseTo(2.5, 1);
+      // 60 frames a second at double speed keep every other frame.
+      expect((await indexVideo(runtime, small.file, small.info, flat.signal)).frames.length - 1).toBe(150);
+      const slow = await save(flat, { speed: 50 });
+      expect(slow.seconds).toBeCloseTo(10, 1);
+      expect(Math.abs(slow.info.audio[0].durationUs! / 1e6 - 10)).toBeLessThan(0.1);
+      const pcm = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', slow.file, '-ss', '1', '-t', '2', '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      let crossings = 0;
+      for (let i = 2; i < pcm.length; i += 2) if (pcm.readInt16LE(i - 2) <= 0 && pcm.readInt16LE(i) > 0) crossings++;
+      // Slower, not lower.
+      expect(Math.abs(crossings / 2 - 440)).toBeLessThan(8);
+      const still = await snapshot(upright, 48000, { ...PLAIN, crop: { x: 0, y: 320, width: 360, height: 320 }, flip: true }, path.dirname(plain));
+      expect(path.basename(still)).toBe('phone-截图-00.01.000.png');
+      expect(corners(still)).toBe('green white green white');
+      const state = { files: [], running: true, elapsed: 0, progress: 0, total: 2 };
+      const pieces = await exportVideos(flat, prober, [0, 1].map(i => ({ audio: null, parts: [{ start: i * 48000, end: (i + 1) * 48000 }], mode: 'exact', quality: 'standard', name: i ? '片尾' : '' } as const)), run, async () => {}, state);
+      expect(pieces.map(file => path.basename(file))).toEqual(['plain-裁剪-01.mp4', 'plain-裁剪-02 片尾.mp4']);
+    } finally { prober.dispose(); }
   }, 60000);
 });

@@ -4,9 +4,11 @@ import { motion } from "motion/react";
 import { Download, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { duration, formatTime, length, RATE, type Span } from "@/audio-editor/timeline";
+import { clips, duration, formatTime, length, RATE, setName, type Edit, type Span } from "@/audio-editor/timeline";
 import { copyIssue, lowerBound, reviewCount, planCuts, type Captions, type Mode, type Scope } from "@/media-editing/timeline";
 import type { VideoDraft, VideoJob, VideoProject } from "@/media-editing/contract";
+import { isPlain, outputSize, SIZES, type Size } from "@/media-editing/look";
+import { PieceNames } from "../_shared/PieceNames";
 import { showToast } from "@/utils/toast";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -40,14 +42,15 @@ function KeyframePreview({ project, range }: { project: VideoProject; range: Spa
   </div>;
 }
 
-export function ExportPanel({ project, draft, busy, setBusy, stop, captions, setAudio }: {
-  project: VideoProject; draft: VideoDraft; setAudio: (value: number | null) => void; busy: boolean; setBusy: (value: boolean) => void; stop: () => void; captions?: Captions;
+export function ExportPanel({ project, draft, commit, busy, setBusy, stop, captions, setAudio }: {
+  project: VideoProject; draft: VideoDraft; commit: (edit: Edit) => void; setAudio: (value: number | null) => void; busy: boolean; setBusy: (value: boolean) => void; stop: () => void; captions?: Captions;
 }) {
   const { t } = useTranslation("recorder");
   const api = window.videoTrimmer!;
   const [mode, setMode] = useState<Mode>(project.exact ? "exact" : "copy");
   const [scope, setScope] = useState<Scope>("all");
   const [quality, setQuality] = useState<"standard" | "high">("standard");
+  const [size, setSize] = useState<Size>(null);
   const [directory, setDirectory] = useState(project.directory);
   const [job, setJob] = useState<VideoJob | null>(null);
   const [confirmed, setConfirmed] = useState("");
@@ -57,7 +60,12 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions, set
   const reviews = useMemo(() => captions ? plans.reduce((n, p) => n + reviewCount(captions.cues, p.parts), 0) : 0, [captions, plans]);
   const copy = mode === "copy";
   const signature = JSON.stringify([plans, draft.audio, scope]);
-  const issue = copy && plans.length ? copyIssue(project, plans, draft.audio) : null;
+  const { look } = draft;
+  const issue = copy && plans.length ? isPlain(look) ? copyIssue(project, plans, draft.audio) : "look" : null;
+  const { parts, glue, names } = draft.edit;
+  const pieces = useMemo(() => clips({ parts, glue, names }), [parts, glue, names]);
+  const whole = outputSize(look, project), saved = outputSize(look, project, size);
+  const seconds = Math.round(plans.reduce((sum, p) => sum + duration(p.parts), 0) * 100 / (copy ? 100 : look.speed));
   useEffect(() => {
     let live = true;
     let timer: number;
@@ -74,7 +82,7 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions, set
   async function start() {
     stop();
     try {
-      await api.start({ ...draft, mode, scope, quality, confirmed: plans.map(p => p.parts) });
+      await api.start({ ...draft, mode, scope, quality, size: copy ? null : size, confirmed: plans.map(p => p.parts) });
       setJob(null);
       setBusy(true);
       setConfirmed("");
@@ -84,7 +92,7 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions, set
   return <ToolPanel icon={Download} title={t("editor.export")} bodyClassName="p-3 text-xs"
     actions={busy ? <Button size="sm" variant="outline" className="tabular-nums" data-testid="trim-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.elapsed ?? 0} s</Button> :
       <Button size="sm" data-testid="trim-export" disabled={!plans.length || !!issue || (copy && confirmed !== signature)} onClick={() => void start()}>
-        <Download />{t("editor.export")} · {formatTime(plans.reduce((sum, p) => sum + duration(p.parts), 0))}
+        <Download />{t("editor.export")} · {formatTime(seconds)}
       </Button>}>
     <div className="flex flex-wrap items-center gap-2">
       <div className="w-64">
@@ -112,20 +120,28 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions, set
         <SelectTrigger aria-label={t("trim.quality")} size="sm"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value="standard">{t("trim.standard")}</SelectItem><SelectItem value="high">{t("trim.high")}</SelectItem></SelectContent>
       </Select>}
+      {!copy && <Select value={String(size)} disabled={busy} onValueChange={v => setSize(SIZES.find(n => String(n) === v) ?? null)}>
+        <SelectTrigger aria-label={t("look.size")} size="sm" data-testid="trim-size"><SelectValue /></SelectTrigger>
+        <SelectContent>{SIZES.filter(n => n === null || n < Math.min(whole.width, whole.height)).map(n => <SelectItem key={n} value={String(n)}>{n === null ? t("look.original_size") : n + "p"}</SelectItem>)}</SelectContent>
+      </Select>}
       <Button size="sm" variant="ghost" disabled={busy} className="min-w-0 max-w-full" title={directory}
         onClick={() => void api.directory().then(d => { if (d) setDirectory(d); }).catch(() => showToast(t("trim.exportError"), "error"))}>
         <FolderOpen /><span className="truncate">{directory ?? t("editor.folder")}</span>
       </Button>
     </div>
     <div className="space-y-1 pt-3 leading-5 text-muted-foreground">
+      {!copy && <p data-testid="trim-result" className="tabular-nums text-foreground">{t("look.result")} {saved.width} × {saved.height}{look.speed !== 100 && ` · ${look.speed / 100}×`}{draft.audio !== null && look.volume !== 100 && ` · ${t("editor.volume")} ${look.volume}%`}</p>}
       <p>{copy ? t("trim.copyHint") : t("trim.exactHint")}</p>
       <p>{t("trim.streams", { audio: project.audioTracks.length, subs: project.embedded, chapters: project.chapters })}
         {" · HDR "}{project.hdr === "none" ? "—" : project.hdr + " · " + t("trim.hdrHint")}</p>
       {captions && <p>{t("trim.sidecars")} · {t("trim.review")} {reviews}</p>}
     </div>
+    <DialogTransition transitionKey={scope === "split" && pieces.length > 1 ? "pieces" : ""} stageClassName="pt-3">
+      {scope === "split" && pieces.length > 1 && <PieceNames pieces={pieces} stem={project.name.replace(/\.[^.]+$/, "") + "-裁剪"} extension="mp4" speed={copy ? 100 : look.speed} disabled={busy} onChange={(clip, text) => commit(setName(draft.edit, clip, text))} />}
+    </DialogTransition>
     <DialogTransition transitionKey={!plans.length || issue ? issue ?? "none" : copy ? "bounds" : ""} stageClassName="space-y-3 pt-3">
       {!plans.length || issue ? <div role="alert" data-testid="trim-plan-issue" className="flex flex-wrap items-center gap-2 text-amber-700 dark:text-amber-400">
-        <p>{issue === "frames" ? t("trim.copyFrames") : issue === "audio" ? t("trim.copyAudio") : issue === "codec" ? t("trim.badAudio") : t("trim.noPlan")}</p>
+        <p>{issue === "frames" ? t("trim.copyFrames") : issue === "audio" ? t("trim.copyAudio") : issue === "codec" ? t("trim.badAudio") : issue === "look" ? t("look.copy_issue") : t("trim.noPlan")}</p>
         {copy && project.exact && <Button size="sm" variant="outline" disabled={busy} data-testid="trim-use-exact"
           onClick={() => { setMode("exact"); setConfirmed(""); }}>{t("trim.useExact")}</Button>}
       </div> : copy ? <>

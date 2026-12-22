@@ -186,15 +186,17 @@ function timestamp(ms: number) {
   return pad(Math.floor(ms / 3600000)) + ":" + pad(Math.floor(ms / 60000) % 60) + ":" +
     pad(Math.floor(ms / 1000) % 60) + "," + String(ms % 1000).padStart(3, "0");
 }
-export function mappedFiles(captions: Captions, parts: Span[]) {
-  const mapped = mapCaptions(captions.cues, parts);
+/** `speed` in percent: the files fit the saved video, not the timeline of the editor. */
+export function mappedFiles(captions: Captions, parts: Span[], speed = 100) {
+  const scaled = <T extends Span>(span: T): T => speed === 100 ? span : { ...span, start: Math.round(span.start * 100 / speed), end: Math.round(span.end * 100 / speed) };
+  const mapped = mapCaptions(captions.cues, parts).map(cue => ({ ...cue, output: cue.output && scaled(cue.output) }));
   const kept = mapped.filter(m => m.output);
   const srt = kept.map(({ source, output }, i) => {
     const start = Math.round(output!.start * 1000 / RATE);
     const end = Math.max(start + 1, Math.round(output!.end * 1000 / RATE));
     return [String(i + 1), timestamp(start) + " --> " + timestamp(end), source.text].join("\n");
   }).join("\n\n");
-  const mapping = { version: 1, ticksPerSecond: RATE, clips: timeline(parts), cues: mapped.map(({ index, source, output, review }) =>
+  const mapping = { version: 1, ticksPerSecond: RATE, ...(speed === 100 ? {} : { speed: speed / 100 }), clips: timeline(parts).map(scaled), cues: mapped.map(({ index, source, output, review }) =>
     ({ number: index + 1, original: { start: source.start, end: source.end }, output, review })) };
   return { srt: srt ? srt + "\n" : "", mapping: JSON.stringify(mapping), review: kept.filter(c => c.review).length };
 }

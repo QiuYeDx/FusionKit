@@ -3,16 +3,16 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Captions, Download, FolderOpen, Play, Shuffle } from "lucide-react";
 import { SCOPES, type Draft, type Format, type Job, type OutputAction, type Scope } from "@/audio-editor/contract";
-import { clips, duration, formatTime, length, MAX_NAME, setName, silent as isSilent, type Clip, type Edit } from "@/audio-editor/timeline";
+import { clips, duration, formatTime, length, setName, silent as isSilent, type Edit } from "@/audio-editor/timeline";
 import { BITRATES_KBPS, DEFAULT_BITRATE_KBPS, isLossyFormat, RECORDING_FORMATS } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
 import { showToast } from "@/utils/toast";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { DoneMark, JobBar } from "../_shared/controls";
+import { PieceNames } from "../_shared/PieceNames";
 import { RECORDING_FORMAT_SHORT_NAMES } from "../AudioRecorder/labels";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 
@@ -24,19 +24,6 @@ function lastOutput(): { format: Format; bitrate: number } {
     if (RECORDING_FORMATS.includes(format) && BITRATES_KBPS.includes(bitrate)) return { format, bitrate };
   } catch { /* Nothing stored, or not ours. */ }
   return { format: "wav", bitrate: DEFAULT_BITRATE_KBPS };
-}
-
-function ClipName({ clip, index, digits, stem, extension, disabled, onChange }: { clip: Clip; index: number; digits: number; stem: string; extension: string; disabled: boolean; onChange: (text: string) => void }) {
-  const { t } = useTranslation("recorder");
-  const [value, setValue] = useState<string | null>(null);
-  const name = value ?? clip.name;
-  return <div data-testid="editor-piece" className="flex min-w-0 items-center gap-2.5 text-xs">
-    <Input data-testid="editor-piece-name" className="h-7 w-44 shrink-0 text-xs md:text-xs" value={name} maxLength={MAX_NAME / 2} disabled={disabled} placeholder={t("editor.piece_name", { number: index + 1 })} aria-label={t("editor.piece_name", { number: index + 1 })}
-      onChange={e => setValue(e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.stopPropagation(); setValue(null); } }}
-      onBlur={() => { if (value !== null && value !== clip.name) onChange(value); setValue(null); }} />
-    <span className="min-w-0 flex-1 truncate text-muted-foreground">{stem}-剪辑-{String(index + 1).padStart(digits, "0")}{name.trim() && " " + name.trim()}.{extension}</span>
-    <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{formatTime(length(clip))}</span>
-  </div>;
 }
 
 export function ExportPanel({ name, commit, draft, recording, busy, setBusy, stop, directory, setDirectory }: {
@@ -123,9 +110,7 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
       </Button>
     </div>
     <DialogTransition transitionKey={scope === "clips" ? "pieces" : ""} stageClassName="pt-2.5">
-      {scope === "clips" && <div className="max-h-60 space-y-1.5 overflow-auto rounded-md border p-2">
-        {pieces.map((clip, i) => <ClipName key={clip.source.start} clip={clip} index={i} digits={Math.max(2, String(pieces.length).length)} stem={stem} extension={format} disabled={busy} onChange={text => commit(setName(draft.edit, clip, text))} />)}
-      </div>}
+      {scope === "clips" && <PieceNames pieces={pieces} stem={stem + "-剪辑"} extension={format} disabled={busy} onChange={(clip, text) => commit(setName(draft.edit, clip, text))} />}
     </DialogTransition>
     <DialogTransition transitionKey={busy ? "busy" : job?.failure ? "failure" : job?.cancelled ? "cancelled" : job?.files?.join() ?? ""} stageClassName="pt-2.5">
       {busy ? <JobBar value={job?.progress ?? 0} label={t("editor.export")} />

@@ -57,6 +57,26 @@
     "next_page": "下一頁",
     "reset": "恢復原片"
   },
+  "look": {
+    "crop": "裁切畫面",
+    "crop_area": "裁切範圍，方向鍵移動",
+    "shape": "畫面比例",
+    "free": "自由",
+    "source_shape": "原比例",
+    "whole": "恢復完整畫面",
+    "done": "完成",
+    "left": "向左旋轉 90°",
+    "right": "向右旋轉 90°",
+    "flip": "水平翻轉",
+    "speed": "速度",
+    "shoot": "儲存目前畫面",
+    "shot": "已儲存畫面：{{name}}",
+    "shot_error": "未能儲存畫面，請檢查儲存位置和磁碟空間。",
+    "size": "解析度",
+    "original_size": "原解析度",
+    "result": "成品",
+    "copy_issue": "快速裁剪直接複製原畫面，不能裁切、旋轉、變速或調音量。"
+  },
   "dual": {
     "title": "同時錄製",
     "short": "雙路",

@@ -7,10 +7,14 @@ import { lowerBound, nearest, snap, sourceAt } from "@/media-editing/timeline";
 import { duration, formatTime, length, RATE, timeline, type Span } from "@/audio-editor/timeline";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { showToast } from "@/utils/toast";
+import { isPlain, type Crop, type Look } from "@/media-editing/look";
+import { Stage } from "./Stage";
 import type { FilmProps } from "../AudioEditor/Waveform";
 import { FADE } from "../_shared/controls";
 
 const CHUNK = 8 * RATE;
+/** Played fast, a piece is over sooner than the next is made. */
+const LONG_CHUNK = 11 * RATE;
 const TILES = 8;
 
 function sourceFrame(project: VideoProject, parts: Span[], time: number) {
@@ -22,7 +26,8 @@ function sourceFrame(project: VideoProject, parts: Span[], time: number) {
 /** A piece of a picture tile, tied to the source it covers, so it stays with its scene through cuts and zooms. */
 interface Piece { key: string; url: string; start: number; frames: number; /** The whole tile, and how far into it this piece begins. */ tile: number; skip: number }
 
-export const Film = memo(function Film({ project, parts, frame: { view, goal, shape }, width }: { project: VideoProject; parts: Span[] } & FilmProps) {
+/** `look`: only its picture matters here. */
+export const Film = memo(function Film({ project, parts, look, frame: { view, goal, shape }, width }: { project: VideoProject; parts: Span[]; look: Look } & FilmProps) {
   const { t } = useTranslation("recorder");
   const reduce = useReducedMotionPreference();
   const [layers, setLayers] = useState<{ id: number; pieces: Piece[] }[]>([]);
@@ -47,7 +52,7 @@ export const Film = memo(function Film({ project, parts, frame: { view, goal, sh
       const pieces: Piece[] = [];
       for (let i = 0; i < TILES; i++) {
         const from = goal.start + i * tile, to = from + tile;
-        const url = await window.videoTrimmer!.frame({ id: project.id, at: sourceFrame(project, parts, snap(parts, project.frames, from + tile / 2)), small: true }).catch(() => "");
+        const url = await window.videoTrimmer!.frame({ id: project.id, at: sourceFrame(project, parts, snap(parts, project.frames, from + tile / 2)), small: true, look: isPlain(look) ? undefined : look }).catch(() => "");
         if (!live) return;
         if (!url) continue;
         for (const clip of clips) {
@@ -61,7 +66,7 @@ export const Film = memo(function Film({ project, parts, frame: { view, goal, sh
       settle = window.setTimeout(() => setLayers(previous => previous.filter(layer => layer.id === id)), 260);
     }, 140);
     return () => { live = false; clearTimeout(timer); clearTimeout(settle); };
-  }, [project, parts, goal]);
+  }, [project, parts, goal, look]);
   return <div className="pointer-events-none absolute inset-0 select-none">
     <div className="absolute inset-x-0 top-0 bottom-5 overflow-hidden bg-muted">
       {layers.map(layer => layer.pieces.map(piece => {
@@ -95,7 +100,9 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   /** The piece after the one that plays, made while it does, so the two run into each other. */
   const ahead = useRef<{ start: number; piece: Promise<Chunk | "recording"> } | null>(null);
   const urls = useRef(new Set<string>());
-  const { edit } = draft;
+  const { edit, look } = draft;
+  // The pitch stays; the browser sees to that.
+  useEffect(() => { if (video.current) video.current.playbackRate = look.speed / 100; }, [look.speed, chunk]);
   const total = duration(edit.parts);
   const source = sourceFrame(project, edit.parts, edit.cursor);
   const release = useCallback(() => {
@@ -138,7 +145,7 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
 
   async function make(start: number): Promise<Chunk | "recording"> {
     const generation = active.current;
-    const end = Math.min(last.current, snap(edit.parts, project.frames, start + CHUNK));
+    const end = Math.min(last.current, snap(edit.parts, project.frames, start + (look.speed > 200 ? LONG_CHUNK : CHUNK)));
     if (end <= start) throw new Error();
     const bytes = await window.videoTrimmer!.preview({ ...draft, start, end });
     if (bytes === "recording") return bytes;
@@ -176,14 +183,16 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   }
   const cursor = position ?? edit.cursor;
   const playing = position !== null;
-  const media = (toggle: () => void, disabled: boolean) => <div className="group/preview relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-lg bg-black">
-    {still && <img data-testid="trim-frame" src={still} alt={t("trim.frame")} draggable={false} className="size-full object-contain" />}
-    {chunk && <video ref={video} data-testid="trim-video" autoPlay playsInline src={chunk.url} className={"absolute inset-0 size-full object-contain " + (showing ? "bg-black" : "opacity-0")}
+  const media = (toggle: () => void, disabled: boolean, crop: { on: boolean; ratio: number | null; change: (crop: Crop | null, done: boolean) => void; done: () => void }) => <div className="group/preview relative flex aspect-video max-h-[460px] w-full min-w-0 items-center justify-center overflow-hidden rounded-lg bg-black">
+    <Stage picture={project} look={look} cropping={crop.on} ratio={crop.ratio} onCrop={crop.change} onDone={crop.done}>
+    {still && <img data-testid="trim-frame" src={still} alt={t("trim.frame")} draggable={false} className="absolute inset-0 size-full" />}
+    {chunk && <video ref={video} data-testid="trim-video" autoPlay playsInline src={chunk.url} className={"absolute inset-0 size-full object-fill " + (showing ? "bg-black" : "opacity-0")}
       onPlaying={() => setShowing(true)}
       onEnded={() => { if (chunk.end < last.current) void run(chunk.end); else stop(); }}
       onError={() => { stop(); showToast(t("trim.previewError"), "error"); }} />}
+    </Stage>
     {/* The buttons under the picture do the same and are the ones a keyboard reaches. */}
-    <button type="button" tabIndex={-1} aria-hidden disabled={disabled} onClick={toggle} className="absolute inset-0 flex items-center justify-center">
+    {!crop.on && <button type="button" tabIndex={-1} aria-hidden disabled={disabled} onClick={toggle} className="absolute inset-0 flex items-center justify-center">
       <AnimatePresence initial={false}>
         {!playing && !disabled && <motion.span key="play" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 1.15 }} transition={FADE}>
           <span className="flex size-12 items-center justify-center rounded-full bg-black/50 text-white opacity-0 backdrop-blur-sm transition-[opacity,transform] duration-200 group-hover/preview:opacity-100 group-hover/preview:scale-100 group-active/preview:scale-95">
@@ -194,8 +203,8 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
           <LoaderCircle className="size-5 animate-spin motion-reduce:animate-none" />
         </motion.span>}
       </AnimatePresence>
-    </button>
-    <span className="pointer-events-none absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-white">{t("trim.source")} {formatTime(position === null ? source : nearest(project.frames, sourceAt(edit.parts, cursor)))}</span>
+    </button>}
+    <span className={"pointer-events-none absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-white transition-opacity duration-150 " + (crop.on ? "opacity-0" : "")}>{t("trim.source")} {formatTime(position === null ? source : nearest(project.frames, sourceAt(edit.parts, cursor)))}</span>
   </div>;
   return { cursor, media, playing, play, stop };
 }

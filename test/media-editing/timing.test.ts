@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime';
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
-import { indexVideo, exportVideos, type VideoInput } from '../../electron/main/media-editing/video';
+import { indexVideo, exportVideos, shownAs, type VideoInput } from '../../electron/main/media-editing/video';
 import { editorTiming, audioCoverage } from '../../electron/main/media-editing/timing';
 import { render, peaks, exportAudio } from '../../electron/main/audio-editor/render';
 import { initialEdit, RATE } from '../../src/audio-editor/timeline';
@@ -30,7 +30,7 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('vide
       const signal = new AbortController().signal;
       const ix = await indexVideo(runtime, file, info, signal);
       const audio = info.audio[0].index;
-      const project = { ...ix, fps: ix.video.fps!, audioTracks: [{ copy: true, index: audio, coverage: audioCoverage(info.audio[0], ix.first) }] };
+      const project = { ...ix, ...shownAs(ix.video), fps: ix.video.fps!, audioTracks: [{ copy: true, index: audio, coverage: audioCoverage(info.audio[0], ix.first) }] };
       const parts = late ? [{ start: 0, end: 4 * RATE }] : [{ start: ix.keys[1], end: ix.keys[2] }];
       const problem = copyIssue(project, [{ parts }], audio);
       expect(problem).toBe(b ? 'frames' : late ? 'audio' : null);

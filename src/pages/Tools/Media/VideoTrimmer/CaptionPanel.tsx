@@ -35,7 +35,9 @@ const CueRow = memo(function CueRow({ cue: { source, output, index, review }, cu
 });
 
 /** The lines of a caption file, to pick parts of the edit by what is said. Beside the picture (`side`) or as a panel of its own. */
-export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, now, playing, side = false }: {
+export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, now, playing, side = false, speed }: {
+  /** In percent, for the times in the files that are saved. */
+  speed?: number;
   id: string; api: TextApi; captions?: Captions; setCaptions: (value?: Captions) => void;
   edit: Edit; commit: (edit: Edit) => void; change: (edit: Edit) => void; frames?: Float64Array;
   streams?: Choice[]; disabled: boolean; stop: () => void;
@@ -113,7 +115,7 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
   async function save() {
     setWorking(true);
     try {
-      const names = await api.saveText({ id, parts: edit.parts });
+      const names = await api.saveText({ id, parts: edit.parts, speed });
       showToast(names.join(" · "), "success");
     } catch { showToast(t("editor.exportError"), "error"); }
     finally { setWorking(false); }

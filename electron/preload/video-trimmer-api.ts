@@ -7,7 +7,7 @@ export function createTrimmerApi(ipc: Pick<Electron.IpcRenderer, 'invoke'>, file
     supported: mediaConverterSupported(process.platform, process.arch),
     resume: () => call('resume'), pick: restore => call('pick', restore),
     drop: file => call('drop', files.getPathForFile(file)),
-    save: request => call('save', request), frame: request => call('frame', request),
+    save: request => call('save', request), frame: request => call('frame', request), snapshot: request => call('snapshot', request),
     preview: request => call('preview', request), stopPreview: () => call('stop-preview'),
     captions: request => call('captions', request), saveText: request => call('save-text', request),
     directory: () => call('directory'), start: request => call('start', request),

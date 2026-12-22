@@ -57,6 +57,26 @@
     "next_page": "Next page",
     "reset": "Restore the original"
   },
+  "look": {
+    "crop": "Crop",
+    "crop_area": "Crop area, move with the arrow keys",
+    "shape": "Aspect ratio",
+    "free": "Free",
+    "source_shape": "Original",
+    "whole": "Whole picture",
+    "done": "Done",
+    "left": "Rotate left 90°",
+    "right": "Rotate right 90°",
+    "flip": "Flip horizontally",
+    "speed": "Speed",
+    "shoot": "Save frame",
+    "shot": "Frame saved: {{name}}",
+    "shot_error": "Could not save the frame. Check the folder and free space.",
+    "size": "Resolution",
+    "original_size": "Original size",
+    "result": "Output",
+    "copy_issue": "Stream copy keeps the original picture as it is, so it cannot crop, rotate, or change speed or volume."
+  },
   "dual": {
     "title": "Both",
     "short": "Both",

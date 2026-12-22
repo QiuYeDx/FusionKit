@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
-import { RATE, duration, editSchema, initialEdit, length, slice, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
+import { RATE, clips, duration, editSchema, initialEdit, length, slice, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
 import { audioCoverage } from './timing';
 import { copyIssue, lowerBound, mergeSpans, planCuts } from '../../../src/media-editing/timeline';
 import type { VideoDraft, VideoJob, VideoProject } from '../../../src/media-editing/contract';
@@ -15,16 +15,17 @@ import { MediaRuntime } from '../media-converter/engine/runtime';
 import { mainWindowTrust } from '../media-converter/ipc';
 import { fingerprint, stamp } from './files';
 import { captionRequest, exportText, readCaptions, textRequest } from './captions';
-import { embeddedText, exportVideos, indexVideo, picture, previewVideo, validBoundaries, type VideoInput } from './video';
+import { isPlain, lookSchema, PLAIN, SIZES, validLook } from '../../../src/media-editing/look';
+import { embeddedText, exportVideos, indexVideo, picture, previewVideo, shownAs, snapshot, validBoundaries, type VideoInput } from './video';
 
 const filePath = z.string().max(32767).refine(s => path.isAbsolute(s) && !s.includes('\0'));
-const state = z.object({ edit: editSchema, audio: z.number().int().nonnegative().nullable() }).strict();
+const state = z.object({ edit: editSchema, audio: z.number().int().nonnegative().nullable(), look: lookSchema.default(PLAIN) }).strict();
 const saved = state.extend({ version: z.literal(1), key: z.string().length(64), path: filePath, ...captionFields });
 const draft = state.extend({ id: z.string().uuid() });
 type Session = VideoInput & { key: string; stamp: string; stop: AbortController };
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
-function valid(project: VideoProject, { edit, audio }: Pick<VideoDraft, 'edit' | 'audio'>) {
-  return edit.parts.length <= 32 && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
+function valid(project: VideoProject, { edit, audio, look }: Pick<VideoDraft, 'edit' | 'audio'> & { look?: VideoDraft['look'] }) {
+  return (!look || validLook(look, project)) && edit.parts.length <= 32 && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
     edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.denoise && !edit.leveling && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
 }
 
@@ -72,11 +73,19 @@ export function registerVideoTrimmer(options: {
     if (!valid(session.project, request)) throw new Error('Invalid edit');
     return session;
   }
+  /** The source, if the request names one of its frames and a look that fits it. */
+  async function shown({ id, at, look }: { id: string; at: number; look?: VideoDraft['look'] }) {
+    const session = resolve(id);
+    const { project } = session;
+    await unchanged(session);
+    if (at >= total(project) || project.frames[lowerBound(project.frames, at)] !== at || (look && !validLook(look, project))) throw new Error('Invalid frame');
+    return session;
+  }
   const last = drafts.last;
   function persist(session: Session) {
-    const { edit, audio, captions } = session.project;
+    const { edit, audio, look, captions } = session.project;
     const pointer = { path: session.path, key: session.key };
-    return drafts.write(session.key, { ...pointer, version: 1, edit, audio }, pointer, captions);
+    return drafts.write(session.key, { ...pointer, version: 1, edit, audio, look }, pointer, captions);
   }
   async function load(file: string, restore = false) {
     if (opening || exporting || closed) throw new Error('Busy');
@@ -93,7 +102,7 @@ export function registerVideoTrimmer(options: {
       const audioTracks = info.audio.map(a => ({ coverage: audioCoverage(a, first), copy: ['aac', 'mp3', 'alac', 'ac3', 'eac3'].includes(a.codec), index: a.index, label: [String(a.typeIndex + 1), a.title, a.language, a.codec.toUpperCase(), a.channels && a.channels + ' ch'].filter(Boolean).join(' · ') }));
       const subtitles = info.subtitles.filter(s => s.kind === 'text').map(s => ({ index: s.index, label: [String(s.typeIndex + 1), s.title, s.language, s.codec.toUpperCase()].filter(Boolean).join(' · ') }));
       const project: VideoProject = {
-        id: randomUUID(), name: path.basename(file), width: video.width, height: video.height, codec: video.codec,
+        id: randomUUID(), name: path.basename(file), look: PLAIN, ...shownAs(video), codec: video.codec,
         hdr: video.hdr.format, vfr: video.isVfr, fps: video.fps ?? 25, frames, keys, unsafeKeys, audioTracks, subtitles,
         embedded: info.subtitles.length, chapters: info.chapters, edit: initialEdit(end),
         audio: info.audio.find(a => a.default)?.index ?? audioTracks[0]?.index ?? null,
@@ -103,9 +112,9 @@ export function registerVideoTrimmer(options: {
       const raw = await readFile(drafts.draft(key), 'utf8').catch(() => null);
       const previous = raw && saved.safeParse(JSON.parse(raw));
       if (previous && previous.success && previous.data.key === key && valid(project, previous.data)) {
-        const { edit, audio } = previous.data;
+        const { edit, audio, look } = previous.data;
         const captions = await drafts.captions(key, previous.data);
-        Object.assign(project, { edit, audio, captions });
+        Object.assign(project, { edit, audio, look, captions });
       }
       const next: Session = { runtime, key, path: file, stamp: before, stop, signal: stop.signal, project, info, video, offset, delays };
       await picture(next, 0, true);
@@ -135,15 +144,16 @@ export function registerVideoTrimmer(options: {
   handle('drop', filePath, file => load(file));
   handle('save', draft, request => {
     const session = checked(request);
-    Object.assign(session.project, { edit: request.edit, audio: request.audio });
+    Object.assign(session.project, { edit: request.edit, audio: request.audio, look: request.look });
     return persist(session);
   });
-  handle('frame', z.object({ id: z.string().uuid(), at: z.number().int().nonnegative(), small: z.boolean() }).strict(), async request => {
-    const session = resolve(request.id);
-    await unchanged(session);
-    const frames = session.project.frames;
-    if (request.at >= total(session.project) || frames[lowerBound(frames, request.at)] !== request.at) throw new Error('Invalid timestamp');
-    return picture(session, request.at, request.small);
+  handle('frame', z.object({ id: z.string().uuid(), at: z.number().int().nonnegative(), small: z.boolean(), look: lookSchema.optional() }).strict(), async request => {
+    const session = await shown(request);
+    return picture(session, request.at, request.small, request.look);
+  });
+  handle('snapshot', z.object({ id: z.string().uuid(), at: z.number().int().nonnegative(), look: lookSchema }).strict(), async request => {
+    const session = await shown(request);
+    return path.basename(await snapshot(session, request.at, request.look, session.project.directory ?? path.dirname(session.path)));
   });
   handle('preview', draft.extend(spanSchema.shape), async request => {
     const session = checked(request);
@@ -154,7 +164,7 @@ export function registerVideoTrimmer(options: {
     preview?.abort();
     const stop = preview = new AbortController();
     await unchanged(session);
-    const data = await previewVideo({ ...session, signal: stop.signal }, { parts, mode: 'exact', audio: request.audio, quality: 'standard' }, root);
+    const data = await previewVideo({ ...session, signal: stop.signal }, { parts, mode: 'exact', audio: request.audio, quality: 'standard', look: request.look }, root);
     return options.capturing() ? 'recording' : data;
   });
   handle('stop-preview', z.undefined(), () => preview?.abort());
@@ -174,7 +184,7 @@ export function registerVideoTrimmer(options: {
     const { project } = session;
     if (!project.captions || !valid(project, { audio: null, edit: { ...initialEdit(1), parts: request.parts } })) throw new Error('Invalid captions');
     await unchanged(session);
-    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts);
+    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts, request.speed);
   });
   handle('directory', z.undefined(), async () => {
     const folder = await choose(true);
@@ -182,16 +192,17 @@ export function registerVideoTrimmer(options: {
     return folder;
   });
   handle('start', draft.extend({ scope: z.enum(['all', 'selection', 'split']), mode: z.enum(['exact', 'copy']),
-    quality: z.enum(['standard', 'high']), confirmed: z.array(z.array(spanSchema).max(32)).max(32) }), request => {
+    quality: z.enum(['standard', 'high']), size: z.literal([...SIZES]), confirmed: z.array(z.array(spanSchema).max(32)).max(32) }), request => {
     if (opening || exporting) throw new Error('Busy');
     const session = checked(request);
     const { project } = session;
-    const { mode, audio, scope, quality } = request;
+    const { mode, audio, scope, quality, look, size } = request;
     const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
     if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
-      (mode === 'copy' && copyIssue(project, plans, audio)) ||
+      (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || size !== null)) ||
       JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
       plans.some(plan => !validBoundaries(project, plan.parts))) throw new Error('Invalid plan');
+    const names = clips(request.edit);
     preview?.abort();
     const stop = new AbortController();
     const started = Date.now();
@@ -200,7 +211,7 @@ export function registerVideoTrimmer(options: {
     outputs = [];
     const timer = setInterval(() => { state.elapsed = Math.floor((Date.now() - started) / 1000); }, 500);
     const done = exportVideos({ ...session, project: { ...project }, signal: stop.signal }, prober,
-      plans.map(({ parts }) => ({ parts, mode, audio, quality })), project.directory ?? path.dirname(session.path), () => unchanged(session), state)
+      plans.map(({ parts }, i) => ({ parts, mode, audio, quality, look, size, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state)
       .then(async files => {
         outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })));
         state.files = files.map(file => path.basename(file));

@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { copyFile, link, lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { clipName } from '../../../src/audio-editor/timeline';
 import { numberedName } from '../media-converter/engine/output';
 
 async function publish(staged: string, destination: string) {
@@ -21,10 +22,19 @@ const exists = (file: string) => lstat(file).then(() => true, error => {
   return false;
 });
 
+/** `-01 name.mp3`, short enough for the longest file name every system takes. */
+export function pieceSuffix(base: string, index: number, count: number, name: string) {
+  const number = '-' + String(index + 1).padStart(Math.max(2, String(count).length), '0');
+  const points = Array.from(clipName(name));
+  while (points.length && Buffer.byteLength(base + number + points.join('')) > 220) points.pop();
+  const text = points.join('').trimEnd();
+  return number + (text ? ' ' + text : '');
+}
+
 /** One suffix number for the whole set. Existence checks are hints, exclusive creation decides races. */
 export async function publishGroup(directory: string, base: string, staged: { file: string; suffix: string }[], signal?: AbortSignal) {
   const suffixes = new Set(staged.map(item => item.suffix));
-  if (!staged.length || suffixes.size !== staged.length || staged.some(item => !/^(?:-\d+(?: [^<>:"/\\|?*\u0000-\u001f]{1,80})?)?\.(?:mp4|srt|map\.json|wav|mp3|flac|m4a|opus)$/.test(item.suffix)))
+  if (!staged.length || suffixes.size !== staged.length || staged.some(item => !/^(?:-\d+(?: [^<>:"/\\|?*\u0000-\u001f]{1,80})?)?\.(?:mp4|png|srt|map\.json|wav|mp3|flac|m4a|opus)$/.test(item.suffix)))
     throw new Error('Invalid companion names');
   for (let n = 0; n < 1000; n++) {
     signal?.throwIfAborted();

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
-import { publishGroup } from './publish';
+import { pieceSuffix, publishGroup } from './publish';
 import path from 'node:path';
-import { duration, length, RATE, timeline, type Span } from '../../../src/audio-editor/timeline';
+import { duration, formatTime, length, RATE, timeline, type Span } from '../../../src/audio-editor/timeline';
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
 import { lowerBound, mappedFiles, type Index, type Mode } from '../../../src/media-editing/timeline';
+import { CLOSEST, outputSize, PLAIN, samePicture, savedFrames, type Look, type Size } from '../../../src/media-editing/look';
 import type { VideoProject, VideoJob } from '../../../src/media-editing/contract';
 import { LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY } from '../subtitle-studio/transcription/native/media-process';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
@@ -83,15 +84,41 @@ export function validBoundaries(index: Index, parts: Span[]) {
   return parts.every(p => [p.start, p.end].every(n => index.frames[lowerBound(index.frames, n)] === n));
 }
 
-export async function picture(source: VideoInput, at: number, small: boolean) {
-  const { video, path, info, runtime, signal, offset } = source;
+/** Crop, turn and mirror, in the order the editor shows them. The ends of an odd picture are filled up to even. */
+function pictureFilters(look: Look) {
+  const { crop, rotate, flip } = look;
+  return [
+    crop ? `crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}:exact=1` : 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+    ...rotate === 90 ? ['transpose=1'] : rotate === 270 ? ['transpose=2'] : rotate === 180 ? ['hflip', 'vflip'] : [],
+    ...flip ? ['hflip'] : [],
+  ];
+}
+
+const frameArgs = ({ video, path, info, offset }: VideoInput, at: number, filters: string[]) => [...flags, '-ss', sec(Math.max(0, at + offset - 2)),
+  ...input(path, info.container.demuxer), '-map', '0:' + video.index, '-an', '-frames:v', '1', '-vf', filters.join(',')];
+
+export async function picture(source: VideoInput, at: number, small: boolean, look: Look = PLAIN) {
   const size = small ? '200:112' : '854:480';
-  const bytes = await run(runtime, 'ffmpeg', [...flags, '-ss', sec(Math.max(0, at + offset - 2)),
-    ...input(path, info.container.demuxer), '-map', '0:' + video.index, '-an', '-frames:v', '1',
-    '-vf', 'scale=' + size + ':force_original_aspect_ratio=decrease:force_divisible_by=2', '-c:v', 'mjpeg',
-    '-q:v', small ? '6' : '3', '-f', 'image2pipe', 'pipe:1'], signal, 4 * 1024 * 1024);
+  const bytes = await run(source.runtime, 'ffmpeg', [...frameArgs(source, at,
+    [...samePicture(look, PLAIN) ? [] : pictureFilters(look), 'scale=' + size + ':force_original_aspect_ratio=decrease:force_divisible_by=2']), '-c:v', 'mjpeg',
+    '-q:v', small ? '6' : '3', '-f', 'image2pipe', 'pipe:1'], source.signal, 4 * 1024 * 1024);
   if (!bytes.length) throw new Error('Frame missing');
   return 'data:image/jpeg;base64,' + bytes.toString('base64');
+}
+
+/** One frame in full size, with square pixels, beside the source or in the chosen folder. */
+export async function snapshot(source: VideoInput, at: number, look: Look, directory: string) {
+  const file = path.join(directory, '.fusionkit-' + randomUUID() + '.partial');
+  const { width, height, aspect } = source.project;
+  const size = outputSize(look, { width, height, aspect });
+  const wide = look.rotate % 180 ? 1 / aspect : aspect;
+  try {
+    await run(source.runtime, 'ffmpeg', [...frameArgs(source, at, [...pictureFilters(look), ...aspect === 1 ? [] : [`scale=${Math.round(size.width * wide)}:${size.height}`], 'setsar=1']),
+      '-c:v', 'png', '-f', 'image2pipe', 'file:' + file], source.signal);
+    if (!(await lstat(file)).size) throw new Error('Frame missing');
+    const [saved] = await publishGroup(directory, path.parse(source.path).name + '-截图-' + formatTime(at).replaceAll(':', '.'), [{ file, suffix: '.png' }], source.signal);
+    return saved;
+  } finally { await rm(file, { force: true }).catch(() => undefined); }
 }
 
 export async function embeddedText(source: VideoInput, stream: number) {
@@ -108,10 +135,17 @@ export async function embeddedText(source: VideoInput, stream: number) {
   return captions;
 }
 
-type Render = { parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard' };
+/** The size a player gives the picture: turned as the file says, with the shape of its pixels. */
+export function shownAs({ width, height, rotation, sampleAspectRatio }: VideoStreamInfo) {
+  const [across, down] = (sampleAspectRatio ?? '1:1').split(':').map(Number);
+  const aspect = across / down;
+  return rotation % 180 ? { width: height, height: width, aspect: 1 / aspect } : { width, height, aspect };
+}
+
+export type Render = { parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string };
 export function videoArgs(source: VideoInput, render: Render, preview: boolean) {
   const { video, path, info, project, offset } = source;
-  const { parts, audio, mode } = render;
+  const { parts, audio, mode, look = PLAIN } = render;
   const args = [...flags, '-n'];
   if (mode === 'copy') {
     const p = parts[0];
@@ -137,17 +171,30 @@ export function videoArgs(source: VideoInput, render: Render, preview: boolean) 
     }
     // Explicit presentation offsets avoid accumulating a nominal last-frame duration at VFR joins.
     const join = parts.length > 1 ? 'interleave=n=' + parts.length + ':duration=longest,' : '';
-    const scale = preview ? 'scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2' : 'pad=ceil(iw/2)*2:ceil(ih/2)*2';
+    const size = outputSize(look, project, render.size);
+    const whole = outputSize(look, project);
+    // The page crops, turns and speeds up what it plays by itself, so that changing them needs no new preview.
+    const speed = preview ? 100 : look.speed;
+    const changes = preview ? ['scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2'] : [
+      // Joining clips leaves the times in microseconds.
+      ...speed === 100 ? [] : [`settb=1/${RATE},setpts=trunc(PTS*100/${speed})`],
+      ...speed > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
+      ...pictureFilters(look), ...size.width === whole.width && size.height === whole.height ? [] : [`scale=${size.width}:${size.height}:flags=lanczos`],
+    ];
     const mac = process.platform === 'darwin';
     const pixels = mac ? 'nv12' : 'yuv420p';
-    filters.push(videos.join('') + join + scale + ',format=' + pixels + '[v]');
-    if (audios.length > 1) filters.push(audios.join('') + 'concat=n=' + parts.length + ':v=0:a=1[a]');
+    filters.push(videos.join('') + join + changes.join(',') + ',format=' + pixels + '[v]');
+    const saved = savedFrames(project.frames, parts, speed);
+    const sound = [
+      ...audios.length > 1 ? ['concat=n=' + parts.length + ':v=0:a=1'] : [],
+      ...look.volume === 100 ? [] : ['volume=' + look.volume / 100, ...look.volume > 100 ? ['alimiter=limit=0.97:level=0:latency=1'] : []],
+      ...speed === 100 ? [] : ['atempo=' + speed / 100, 'apad', 'atrim=end_sample=' + saved.total],
+    ];
+    if (sound.length && audio !== null) filters.push(audios.join('') + sound.join(',') + '[a]');
     args.push('-filter_complex', filters.join(';'), '-map', '[v]');
-    if (audio !== null) args.push('-map', audios.length > 1 ? '[a]' : '[a0]', '-c:a', 'aac', '-b:a', '192k');
-    const bitrate = Math.round(Math.max(500000, Math.min(80000000, video.width * video.height * project.fps * (render.quality === 'high' ? 0.20 : 0.10))));
-    const end = parts[parts.length - 1].end;
-    const lastDuration = end - project.frames[lowerBound(project.frames, end) - 1];
-    args.push('-bsf:v', 'setts=duration=' + lastDuration);
+    if (audio !== null) args.push('-map', sound.length ? '[a]' : '[a0]', '-c:a', 'aac', '-b:a', '192k');
+    const bitrate = Math.round(Math.max(500000, Math.min(80000000, size.width * size.height * Math.min(look.speed > 100 ? 60 : Infinity, project.fps * speed / 100) * (render.quality === 'high' ? 0.20 : 0.10))));
+    args.push('-bsf:v', 'setts=duration=' + (saved.total - saved.times[saved.times.length - 1]));
     args.push('-c:v', mac ? 'h264_videotoolbox' : 'libopenh264');
     if (mac) args.push('-bf', '0');
     args.push('-b:v', preview ? '1200000' : String(bitrate), '-g', String(Math.max(1, Math.round(project.fps * 2))),
@@ -170,16 +217,13 @@ export async function verifyOutput(source: VideoInput, render: Render, file: str
   const result = await prober.probe(file);
   if (!result.ok || result.info.video.length !== 1 || result.info.audio.length !== (render.audio === null ? 0 : 1)) throw new Error('Missing stream');
   const actual = await indexVideo(source.runtime, file, result.info, source.signal);
-  const expected = source.project.frames;
-  let count = 0;
-  for (const clip of timeline(render.parts)) {
-    for (let i = lowerBound(expected, clip.source.start); i < expected.length && expected[i] < clip.source.end; i++) {
-      const pts = expected[i] - clip.source.start + clip.start;
-      if (count >= actual.frames.length - 1 || Math.abs(actual.frames[count++] - pts) > RATE * 0.002) throw new Error('Unexpected frame timing');
-    }
+  const { times, total } = savedFrames(source.project.frames, render.parts, render.look?.speed ?? 100);
+  if (times.some((time, i) => i >= actual.frames.length - 1 || Math.abs(actual.frames[i] - time) > RATE * 0.002)) throw new Error('Unexpected frame timing');
+  if (render.mode === 'exact') {
+    const size = outputSize(render.look ?? PLAIN, source.project, render.size);
+    if (actual.video.width !== size.width || actual.video.height !== size.height) throw new Error('Unexpected picture size');
   }
-  const total = duration(render.parts);
-  if (count !== actual.frames.length - 1 || actual.offset > RATE * 0.05 ||
+  if (times.length !== actual.frames.length - 1 || actual.offset > RATE * 0.05 ||
     Math.abs(actual.total - total) > RATE * 0.003) throw new Error('Unexpected length');
   if (render.audio !== null && Math.abs((result.info.audio[0].durationUs ?? 0) / 1e6 - total / RATE) > 0.15) throw new Error('Audio mismatch');
 }
@@ -195,15 +239,15 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
     for (const [i, render] of renders.entries()) {
       await verify();
       signal.throwIfAborted();
-      const suffix = renders.length > 1 ? '-' + String(i + 1).padStart(2, '0') : '';
+      const suffix = renders.length > 1 ? pieceSuffix(base, i, renders.length, render.name ?? '') : '';
       const file = path.join(temp, i + '.mp4');
       scratch.push(file);
-      const seconds = duration(render.parts) / RATE;
+      const seconds = duration(render.parts) / RATE * Math.max(1, 100 / (render.look?.speed ?? 100));
       await run(runtime, 'ffmpeg', [...videoArgs(source, render, false), 'file:' + file], signal, 65536, Math.min(LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY.maxTimeoutMs, Math.max(120000, Math.ceil(seconds * 20000))));
       await verifyOutput(source, render, file, prober);
       staged.push({ file, suffix: suffix + '.mp4' });
       if (project.captions) {
-        const text = mappedFiles(project.captions, render.parts);
+        const text = mappedFiles(project.captions, render.parts, render.look?.speed);
         for (const [ext, content] of [['.srt', text.srt], ['.map.json', text.mapping]]) {
           if (!content) continue;
           const side = path.join(temp, i + ext);
