@@ -1,0 +1,40 @@
+/* The media tools' own controls. The slider stays a native range input, so keyboard, focus and
+   assistive technology work as they always do; only its looks are ours. */
+.media-slider {
+  --slider-tone: var(--tool-media);
+  appearance: none; height: 20px; min-width: 0; margin: 0; background: none; cursor: pointer; outline: none;
+}
+.media-slider-input { --slider-tone: var(--color-sky-600); }
+.dark .media-slider-input { --slider-tone: var(--color-sky-400); }
+.media-slider::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 999px;
+  background: linear-gradient(to right, var(--slider-tone) var(--slider-fill), color-mix(in oklab, var(--foreground) 13%, var(--card)) var(--slider-fill));
+}
+.media-slider::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent); background: white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18), 0 0 0 0 color-mix(in oklab, var(--slider-tone) 22%, transparent);
+  transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.media-slider:not(:disabled):hover::-webkit-slider-thumb { transform: scale(1.12); }
+.media-slider:not(:disabled):active::-webkit-slider-thumb,
+.media-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 1px 3px rgb(0 0 0 / 0.18), 0 0 0 5px color-mix(in oklab, var(--slider-tone) 22%, transparent); }
+.media-slider:disabled { cursor: default; opacity: 0.55; }
+
+.media-kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px;
+  border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
+  font-family: inherit; font-size: 10px; line-height: 1; color: var(--foreground);
+}
+
+/* The wave of a recording leaves at the left: it thins out there instead of being cut off. */
+.media-wave-fade { mask-image: linear-gradient(to right, transparent, black 72px); }
+
+.media-record-ring { animation: media-record-ring 1.8s cubic-bezier(0.2, 0.6, 0.35, 1) infinite; }
+@keyframes media-record-ring { from { transform: scale(1); opacity: 0.5; } 75%, to { transform: scale(2.6); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .media-slider::-webkit-slider-thumb { transition: none; }
+  .media-slider:not(:disabled):hover::-webkit-slider-thumb { transform: none; }
+  .media-record-ring { animation: none; opacity: 0; }
+}

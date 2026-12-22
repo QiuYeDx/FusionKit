@@ -17,7 +17,6 @@
     "noAudio": "No audio",
     "previewError": "Preview failed. Try a shorter range or another audio track.",
     "stillOnly": "Only frame previews and stream copy are available for this video.",
-    "shortcuts": "← / → Step frame　I / O Set bounds　Space Play / pause　Delete Cut　Ctrl / ⌘ + Z Undo　·　Autosaved",
     "byText": "Select by text",
     "saveText": "Export subtitles & map",
     "loadText": "Import subtitles",
@@ -50,7 +49,13 @@
     "copyAudio": "The selected audio track may not cover the entire cut. Choose another track or remove audio.",
     "useExact": "Switch to frame accurate mode",
     "badAudio": "This audio cannot be copied to MP4. Choose another track, no audio or frame accurate mode.",
-    "exportError": "Export could not be verified. Check the folder or try frame accurate mode."
+    "exportError": "Export could not be verified. Check the folder or try frame accurate mode.",
+    "key_frame": "Frame by frame",
+    "audio": "Audio",
+    "uncheck": "Uncheck all",
+    "prev_page": "Previous page",
+    "next_page": "Next page",
+    "reset": "Restore the original"
   },
   "dual": {
     "title": "Both",
@@ -83,7 +88,6 @@
     "reset": "Restore original track",
     "undo": "Undo",
     "redo": "Redo",
-    "keys": "Space Play / pause　 I / O Set start / end　 Delete Remove range　 Ctrl / ⌘ + Z Undo　·　Last edit saved automatically",
     "volume": "Volume",
     "mute": "Mute",
     "fadeIn": "Fade in",
@@ -126,7 +130,15 @@
     "decodeError": "Cannot play audio. Check the original file.",
     "saveError": "Could not save the draft. Check free disk space.",
     "exportError": "Export failed. Check the source, destination and free disk space, then retry.",
-    "outputError": "Cannot open the exported file. Check its location."
+    "outputError": "Cannot open the exported file. Check its location.",
+    "select_hint": "Drag on the timeline to select a part",
+    "autosaved": "Draft saved automatically",
+    "fit": "Show all",
+    "reset_gain": "Double-click for 100%",
+    "key_play": "Play / pause",
+    "key_mark": "Set start / end",
+    "key_wheel": "Scroll",
+    "key_zoom": "Zoom"
   },
   "title": "Audio Recorder",
   "description": "Record system sound, an audio input or both. Save a mix and separate tracks locally.",

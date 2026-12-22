@@ -81,7 +81,8 @@ describe.runIf(enabled)('audio input in Electron', () => {
       expect(bytes.subarray(44).some(b => b !== 0)).toBe(true);
       await screenshot('saved');
       await id('source-system').click();
-      expect(await id('device').count()).toBe(0);
+      // It fades out in place; meanwhile it takes no clicks.
+      await expect.poll(() => id('device').count()).toBe(0);
       await id('source-input').click();
       await expect.poll(() => id('device').innerText()).toMatch(choice);
       await page.reload();

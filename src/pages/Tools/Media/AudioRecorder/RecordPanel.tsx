@@ -7,6 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { CAPTURE_BIT_DEPTH, CAPTURE_SAMPLE_RATE, INPUT_TEST_MS, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
+import { AnimatePresence } from "motion/react";
+import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
+import { RowItem, Swap } from "../_shared/controls";
 import { DualMixer } from "./DualMixer";
 import { InputPicker } from "./InputPicker";
 import { recorderErrorCodeOf, useRecorderLevel, type RecorderController } from "@/services/audio-recorder/controller";
@@ -103,19 +106,20 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   // The settings are locked while recording, so they are the ones this recording runs with (a shortcut uses them too).
   const silenceStop = controller.getWaveform().heard ? preferences.silenceStopSec : null;
   const remainingMs = phase === "recording" && preferences.maxDurationMin ? preferences.maxDurationMin * 60_000 - level.recordedMs : null;
-  const hint = testing ? t("input.testing_hint")
-    : phase === "idle" && input && inputError ? t(ERROR_LABELS[inputError])
-    : phase === "starting" && input ? t("input.connecting")
-    : phase === "starting" ? (mac ? t("record.starting_hint_mac") : t("record.starting_hint"))
-    : phase === "paused" && input ? t("input.paused")
-    : phase === "paused" ? t("record.paused_hint")
-    : waiting ? t("record.waiting_hint")
-    : quiet && silenceStop ? t("record.silence_stop_hint", { seconds: silentSeconds, limit: silenceStop })
-    : quiet && input ? t("input.silent")
-    : quiet ? (mac ? t("record.silence_hint_mac", { seconds: silentSeconds }) : t("record.silence_hint", { seconds: silentSeconds }))
-    : remainingMs !== null ? t("record.remaining_hint", { time: formatClock(Math.max(0, remainingMs) + 999) })
-    : phase === "idle" && input ? t(testNote === "heard" ? "input.heard" : testNote === "silent" ? "input.silent" : "input.idle")
-    : phase === "idle" && !refused ? t("record.idle_hint") : null;
+  /** What to say, and its kind: a new number in the same sentence is not a new hint. */
+  const [hintKind, hint] = testing ? ["testing", t("input.testing_hint")]
+    : phase === "idle" && input && inputError ? ["error-" + inputError, t(ERROR_LABELS[inputError])]
+    : phase === "starting" && input ? ["starting", t("input.connecting")]
+    : phase === "starting" ? ["starting", mac ? t("record.starting_hint_mac") : t("record.starting_hint")]
+    : phase === "paused" && input ? ["paused", t("input.paused")]
+    : phase === "paused" ? ["paused", t("record.paused_hint")]
+    : waiting ? ["waiting", t("record.waiting_hint")]
+    : quiet && silenceStop ? ["quiet", t("record.silence_stop_hint", { seconds: silentSeconds, limit: silenceStop })]
+    : quiet && input ? ["quiet", t("input.silent")]
+    : quiet ? ["quiet", mac ? t("record.silence_hint_mac", { seconds: silentSeconds }) : t("record.silence_hint", { seconds: silentSeconds })]
+    : remainingMs !== null ? ["remaining", t("record.remaining_hint", { time: formatClock(Math.max(0, remainingMs) + 999) })]
+    : phase === "idle" && input ? ["input-" + testNote, t(testNote === "heard" ? "input.heard" : testNote === "silent" ? "input.silent" : "input.idle")]
+    : phase === "idle" && !refused ? ["idle", t("record.idle_hint")] : ["none", null];
   const warning = snapshot?.lowDisk && active;
   // Before a recording, what the next one will be; during one, what the capture really started with.
   const capture = active ? snapshot?.activeCapture ?? null : null;
@@ -134,10 +138,9 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
           label={snapshot?.inputLabel} controller={controller} onListing={setListing} />
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold">
-            <Circle
-              aria-hidden
-              className={cn("size-2.5 shrink-0 fill-current", phase === "recording" && !waiting ? "animate-pulse text-red-500 motion-reduce:animate-none" : active ? "text-amber-500" : "text-muted-foreground/60")}
-            />
+            <span aria-hidden className={cn("relative size-2.5 shrink-0 rounded-full transition-colors duration-300", phase === "recording" && !waiting ? "bg-red-500" : active ? "bg-amber-500" : testing ? "bg-sky-500" : "bg-muted-foreground/45")}>
+              {(phase === "recording" && !waiting || testing) && <span className="media-record-ring absolute inset-0 rounded-full bg-inherit" />}
+            </span>
             <span data-testid="recorder-status" role="status" className="truncate">{testing ? t("input.testing") : waiting && phase === "recording" ? t("record.status.waiting") : t(PHASE_LABELS[phase])}</span>
           </div>
           <p data-testid="recorder-spec" data-actual={capture ? "true" : "false"} title={origin ?? undefined} className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">
@@ -155,83 +158,86 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
           <div
             data-testid="recorder-clock"
             aria-label={t(testing ? "input.testing" : "record.elapsed_label")}
-            className={cn("text-5xl font-semibold tabular-nums tracking-tight transition-colors", active || testing ? "text-foreground" : "text-muted-foreground/70")}
+            className={cn("text-5xl font-semibold tabular-nums tracking-tight transition-colors duration-300", active || testing ? "text-foreground" : "text-muted-foreground/70")}
           >
             {formatClock(testing ? Math.ceil(Math.max(0, INPUT_TEST_MS - level.recordedMs) / 1000) * 1000 : active ? level.recordedMs : 0)}
           </div>
           <div className="w-full" role="group" aria-label={t("record.meter_label")}>
-            {dual && !testing ? <DualMixer controller={controller} level={level} mix={snapshot?.mix ?? preferences.mix} change={preferences.setMix}
-              locked={phase !== "idle" || busy} live={phase === "recording"} /> : <Waveform controller={controller} live={testing || phase === "recording"} />}
+            <DialogTransition transitionKey={dual && !testing ? "mixer" : "wave"}>
+              {dual && !testing ? <DualMixer controller={controller} level={level} mix={snapshot?.mix ?? preferences.mix} change={preferences.setMix}
+                locked={phase !== "idle" || busy} live={phase === "recording"} /> : <Waveform controller={controller} live={testing || phase === "recording"} />}
+            </DialogTransition>
             <Meter testId="recorder-meter-left" label={t("record.meter_left")} peak={testing || phase === "recording" ? level.peak[0] : 0} />
             <Meter testId="recorder-meter-right" label={t("record.meter_right")} peak={testing || phase === "recording" ? level.peak[1] : 0} />
           </div>
         </div>
 
-        {refused && !active ? (
-          <div data-testid="recorder-permission" role="alert" className="flex items-start gap-2.5 rounded-smooth-lg bg-amber-500/10 p-3 text-xs leading-5">
-            <LockKeyhole aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <div className="min-w-0 flex-1">
-              <p className="font-medium">{t("record.permission_title")}</p>
-              <p className="text-muted-foreground">{t("record.permission_body")}</p>
+        <div className="text-center text-xs leading-5 text-muted-foreground">
+          <DialogTransition transitionKey="refused" stageClassName="pb-3 text-left">{refused && !active ? (
+            <div data-testid="recorder-permission" role="alert" className="flex items-start gap-2.5 rounded-smooth-lg bg-amber-500/10 p-3 text-xs leading-5">
+              <LockKeyhole aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">{t("record.permission_title")}</p>
+                <p>{t("record.permission_body")}</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" className="shrink-0" data-testid="recorder-permission-open"
+                onClick={() => { controller.openPrivacySettings().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")); }}>{t("record.permission_open")}</Button>
             </div>
-            <Button type="button" variant="outline" size="sm" className="shrink-0" data-testid="recorder-permission-open"
-              onClick={() => { controller.openPrivacySettings().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")); }}>{t("record.permission_open")}</Button>
+          ) : null}</DialogTransition>
+          <div className="relative min-h-5">
+            <Swap id={hintKind ?? "none"} testId={hint ? "recorder-hint" : undefined} role={inputError ? "alert" : quiet || waiting || testing ? "status" : undefined}
+              className={cn("w-full tabular-nums", quiet && "text-amber-700 dark:text-amber-400", inputError && input && "text-destructive")}>{hint}</Swap>
           </div>
-        ) : null}
-
-        <div className="min-h-5 text-center text-xs leading-5 text-muted-foreground">
-          {hint ? <p data-testid="recorder-hint" role={inputError ? "alert" : quiet || waiting || testing ? "status" : undefined}
-            className={cn("tabular-nums", quiet && "text-amber-700 dark:text-amber-400", inputError && input && "text-destructive")}>{hint}</p> : null}
-          {dual && inputError && phase === "idle" && <div className="flex flex-wrap justify-center gap-2">
+          <DialogTransition transitionKey="sources" stageClassName="flex flex-wrap justify-center gap-2 pt-2 pb-px">{dual && inputError && phase === "idle" && <>
             <Button variant="outline" size="sm" onClick={() => preferences.setInputMode(false)}>{t("input.system")}</Button>
             <Button variant="outline" size="sm" onClick={() => preferences.setInputMode(true)}>{t("input.source")}</Button>
-          </div>}
-          {warning ? (
-            <p data-testid="recorder-low-disk" role="alert" className="mt-1 flex items-center justify-center gap-1.5 text-amber-700 dark:text-amber-400">
+          </>}</DialogTransition>
+          <DialogTransition transitionKey="disk" stageClassName="pt-1">{warning ? (
+            <p data-testid="recorder-low-disk" role="alert" className="flex items-center justify-center gap-1.5 text-amber-700 dark:text-amber-400">
               <TriangleAlert aria-hidden className="size-3.5 shrink-0" />{t("record.low_disk")}
             </p>
-          ) : null}
+          ) : null}</DialogTransition>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          {input && phase === "idle" && <Button data-testid="recorder-test-input" size="lg" variant="outline"
-            disabled={busy || listing || !snapshot}
-            onClick={() => testing ? void controller.stopInputTest().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")) : void tryInput()}>
-            {testing ? <Square /> : <Mic />}{t(testing ? "input.stop_test" : "input.test")}
-          </Button>}
-          {testing ? null : phase === "starting" ? (
-            <Button data-testid="recorder-cancel-start" size="lg" variant="outline" className="min-w-40"
-              onClick={() => void controller.cancelStart().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"))}>
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" />{t("common:action.cancel")}
-            </Button>
-          ) : phase === "idle" ? (
-            <ShortcutTip label={t("record.start")} keys={input ? null : keysOf("start")}>
-              <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={listing || busy || !snapshot || (dual && !preferences.mix.system && !preferences.mix.input)} onClick={() => void start()}>
-                {pending === "start" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Circle className="fill-current text-red-500" />}
-                {t("record.start")}
+        <div className="relative flex min-h-9 flex-wrap items-center justify-center gap-2">
+          <AnimatePresence initial={false} mode="popLayout">
+            {input && phase === "idle" && <RowItem key="test"><Button data-testid="recorder-test-input" size="lg" variant="outline"
+              disabled={busy || listing || !snapshot}
+              onClick={() => testing ? void controller.stopInputTest().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")) : void tryInput()}>
+              {testing ? <Square /> : <Mic />}{t(testing ? "input.stop_test" : "input.test")}
+            </Button></RowItem>}
+            {active && <RowItem key="pause"><ShortcutTip label={phase === "paused" ? t("record.resume") : t("record.pause")} keys={keysOf("pause")}>
+              <Button data-testid="recorder-pause" variant="outline" size="lg" disabled={busy} onClick={() => void run("pause", phase === "paused" ? controller.resume : controller.pause)}>
+                {phase === "paused" ? <Play /> : <Pause />}
+                {phase === "paused" ? t("record.resume") : t("record.pause")}
               </Button>
-            </ShortcutTip>
-          ) : (
-            <>
-              <ShortcutTip label={phase === "paused" ? t("record.resume") : t("record.pause")} keys={keysOf("pause")}>
-                <Button data-testid="recorder-pause" variant="outline" size="lg" disabled={busy} onClick={() => void run("pause", phase === "paused" ? controller.resume : controller.pause)}>
-                  {phase === "paused" ? <Play /> : <Pause />}
-                  {phase === "paused" ? t("record.resume") : t("record.pause")}
+            </ShortcutTip></RowItem>}
+            {testing ? null : phase === "starting" ? (
+              <RowItem key="cancel"><Button data-testid="recorder-cancel-start" size="lg" variant="outline" className="min-w-40"
+                onClick={() => void controller.cancelStart().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"))}>
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" />{t("common:action.cancel")}
+              </Button></RowItem>
+            ) : phase === "idle" ? (
+              <RowItem key="start"><ShortcutTip label={t("record.start")} keys={input ? null : keysOf("start")}>
+                <Button data-testid="recorder-start" size="lg" className="min-w-40" disabled={listing || busy || !snapshot || (dual && !preferences.mix.system && !preferences.mix.input)} onClick={() => void start()}>
+                  {pending === "start" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Circle className="fill-current text-red-500" />}
+                  {t("record.start")}
                 </Button>
-              </ShortcutTip>
-              <ShortcutTip label={t("record.stop")} keys={keysOf("stop")}>
+              </ShortcutTip></RowItem>
+            ) : (
+              <RowItem key="stop"><ShortcutTip label={t("record.stop")} keys={keysOf("stop")}>
                 <Button data-testid="recorder-stop" size="lg" disabled={busy} onClick={() => void run("stop", controller.stop)}>
                   {pending === "stop" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Square className="fill-current" />}
                   {t("record.stop")}
                 </Button>
-              </ShortcutTip>
-              <ShortcutTip label={t("record.discard")} keys={keysOf("discard")} always>
-                <Button data-testid="recorder-discard" variant="ghost" size="icon-lg" disabled={busy} aria-label={t("record.discard")} onClick={() => setConfirmDiscard(true)}>
-                  <Trash2 />
-                </Button>
-              </ShortcutTip>
-            </>
-          )}
+              </ShortcutTip></RowItem>
+            )}
+            {active && <RowItem key="discard"><ShortcutTip label={t("record.discard")} keys={keysOf("discard")} always>
+              <Button data-testid="recorder-discard" variant="ghost" size="icon-lg" disabled={busy} aria-label={t("record.discard")} onClick={() => setConfirmDiscard(true)}>
+                <Trash2 />
+              </Button>
+            </ShortcutTip></RowItem>}
+          </AnimatePresence>
         </div>
 
         <ConfirmDialog

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Scissors, Captions, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { Scissors, Captions, ChevronDown, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { RECORDER_LIMITS, type Role, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,10 @@ import { showToast, toast } from "@/utils/toast";
 import { isMediaConverterSupported } from "../../_shared/toolMeta";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
-import { StudioTaskQueue, StudioTaskQueueRow } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
+import { DialogMotionRegion, DialogTransition } from "@/components/qiuye-ui/dialog-motion";
+import { Checkbox } from "@/components/ui/checkbox";
+import { TaskRow } from "../_shared/controls";
+import { StudioTaskQueue } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
 import { formatBytes, formatDurationMs } from "../MediaConverter/format";
 import { AUTO_STOP_LABELS, captureSummary, ERROR_LABELS, isMacRecorder, savedFormatSummary, STATUS_LABELS, warningLabel } from "./labels";
 
@@ -82,10 +86,11 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
       ) : undefined}
       footer={items.length ? <p data-testid="recorder-retention" className="py-1 text-[11px] leading-relaxed text-muted-foreground">{t("list.retention", { count: RECORDER_LIMITS.historyItems })}</p> : undefined}
     >
-      {items.length === 0 ? (
+      <DialogTransition transitionKey="empty">{items.length === 0 ? (
         <p data-testid="recorder-empty" className="px-3 py-8 text-center text-xs leading-5 text-muted-foreground">{t("list.empty")}</p>
-      ) : (
-        <StudioTaskQueue data-testid="recorder-list" aria-label={t("list.title")}>
+      ) : null}</DialogTransition>
+      <StudioTaskQueue data-testid="recorder-list" aria-label={t("list.title")} className={items.length ? "" : "hidden"}>
+        <AnimatePresence initial={false}>
           {items.map(item => (
             <RecordingRow
               key={item.id}
@@ -108,8 +113,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               onRemove={() => (item.status === "done" || item.status === "encoding" ? perform(() => controller.remove(item.id)) : setRemoving(item))}
             />
           ))}
-        </StudioTaskQueue>
-      )}
+        </AnimatePresence>
+      </StudioTaskQueue>
       <ConfirmDialog
         variant="default"
         open={recovering !== null}
@@ -118,7 +123,7 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
         description={<>
           {t("item.mix_choice")}
           <label className="mt-3 flex items-center gap-2">
-            <input type="checkbox" data-testid="recover-keep-tracks" checked={keepTracks} onChange={event => setKeepTracks(event.target.checked)} />
+            <Checkbox data-testid="recover-keep-tracks" checked={keepTracks} onCheckedChange={value => setKeepTracks(value === true)} />
             {t("item.recover_tracks")}
           </label>
         </>}
@@ -133,8 +138,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
           {trashing.fileName} — {mac ? t("item.trash_description_mac") : t("item.trash_description")}
           {trashing.tracks?.length ? <span className="mt-3 block">{t("dual.trash")}</span> : null}
           {trashing.tracks?.map(role => <label className="mt-2 flex items-center gap-2" key={role}>
-            <input type="checkbox" data-testid={"trash-" + role} checked={trashTracks.includes(role)}
-              onChange={e => setTrashTracks(e.target.checked ? [...trashTracks, role] : trashTracks.filter(r => r !== role))} />
+            <Checkbox data-testid={"trash-" + role} checked={trashTracks.includes(role)}
+              onCheckedChange={value => setTrashTracks(value === true ? [...trashTracks, role] : trashTracks.filter(r => r !== role))} />
             {role === "system" ? t("input.system") : t("input.source")} · {role}.wav
           </label>)}
         </> : ""}
@@ -175,6 +180,14 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
     : item.mix && item.warning === "source_ended" && item.gaps?.length ? null
     : warning ? t(warning) : item.autoStop ? t(AUTO_STOP_LABELS[item.autoStop]) : null;
   const unfinished = item.status === "failed" || item.status === "interrupted";
+  const present = useIsPresent();
+  // A recording that is saved while the page is open is pointed out once, where it landed.
+  const before = useRef(item.status);
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => {
+    if (item.status === "done" && before.current === "encoding") setFresh(true);
+    before.current = item.status;
+  }, [item.status]);
 
   const actions = <>
     {item.status === "done" && item.fileAvailable ? <>
@@ -200,13 +213,16 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
   </>;
 
   return (
-    <StudioTaskQueueRow
-      data-testid="recorder-item"
+    <TaskRow
+      data-testid={present ? "recorder-item" : undefined}
+      className="relative"
       data-status={item.status}
       name={item.fileName}
       icon={statusIcon}
       actions={actions}
       metadata={<>
+        {fresh && <motion.span aria-hidden className="pointer-events-none absolute inset-0 rounded-[8px] bg-[color-mix(in_oklab,var(--tool-media)_13%,transparent)]"
+          initial={{ opacity: 0 }} animate={{ opacity: [0, 1, 1, 0] }} transition={{ duration: 1.6, times: [0, 0.15, 0.45, 1], ease: "easeOut" }} onAnimationComplete={() => setFresh(false)} />}
         <span>{t(STATUS_LABELS[item.status])}</span>
         <span aria-hidden>·</span>
         <span>{meta}</span>
@@ -221,11 +237,23 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
           <FolderOpen />{role === "system" ? t("input.system") : t("input.source")} · WAV
         </Button>)}
       </div> : null}
-      {item.gaps?.length ? <details className="mt-1 pl-6 text-xs text-amber-700 dark:text-amber-400">
-        <summary>{t("dual.gap")} · {item.gaps.length}</summary>
-        {item.gaps.map((gap, i) => <p key={i}>{gap.role === "system" ? t("input.system") : t("input.source")} · {(gap.start / 48000).toFixed(2)} s · +{(gap.frames / 48000).toFixed(2)} s</p>)}
-      </details> : null}
+      {item.gaps?.length ? <Gaps gaps={item.gaps} /> : null}
       {note ? <p data-testid="recorder-item-note" className="mt-0.5 pl-[23px] text-[11px] leading-relaxed text-muted-foreground">{note}</p> : null}
-    </StudioTaskQueueRow>
+    </TaskRow>
   );
+}
+
+/** Where one of the two sources was missing and silence stands in for it. */
+function Gaps({ gaps }: { gaps: NonNullable<RecordingItem["gaps"]> }) {
+  const { t } = useTranslation("recorder");
+  const [open, setOpen] = useState(false);
+  return <div className="mt-0.5 pl-[17px] text-[11px] text-amber-700 dark:text-amber-400">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      className="flex items-center gap-1 rounded-md px-1.5 py-0.5 outline-none transition-colors hover:bg-amber-500/10 focus-visible:ring-2 focus-visible:ring-ring">
+      {t("dual.gap")} · {gaps.length}<ChevronDown aria-hidden className={"size-3 transition-transform duration-200 motion-reduce:transition-none" + (open ? " rotate-180" : "")} />
+    </button>
+    <DialogMotionRegion open={open} fade innerClassName="px-1.5 py-1 leading-5 tabular-nums">
+      {gaps.map((gap, i) => <p key={i}>{gap.role === "system" ? t("input.system") : t("input.source")} · {(gap.start / 48000).toFixed(2)} s · +{(gap.frames / 48000).toFixed(2)} s</p>)}
+    </DialogMotionRegion>
+  </div>;
 }

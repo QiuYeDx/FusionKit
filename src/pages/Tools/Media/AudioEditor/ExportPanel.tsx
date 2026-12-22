@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Captions, CheckCircle2, Download, FolderOpen, Play, Shuffle } from "lucide-react";
+import { Captions, Download, FolderOpen, Play, Shuffle } from "lucide-react";
 import type { Draft, Format, Job, OutputAction } from "@/audio-editor/contract";
 import { duration, formatTime, length, silent as isSilent } from "@/audio-editor/timeline";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
 import { showToast } from "@/utils/toast";
+import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
+import { DoneMark, JobBar } from "../_shared/controls";
 import { isMacRecorder } from "../AudioRecorder/labels";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 
@@ -61,8 +63,8 @@ export function ExportPanel({ draft, recording, busy, setBusy, stop, directory, 
     } catch { showToast(t("editor.outputError"), "error"); }
   }
 
-  return <ToolPanel title={t("editor.export")} icon={Download} bodyClassName="space-y-2 p-3"
-    actions={busy ? <Button size="sm" variant="outline" data-testid="editor-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.progress}%</Button>
+  return <ToolPanel title={t("editor.export")} icon={Download} bodyClassName="p-3"
+    actions={busy ? <Button size="sm" variant="outline" className="tabular-nums" data-testid="editor-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.progress}%</Button>
       : <Button size="sm" data-testid="editor-export" disabled={silent} onClick={() => void start()}><Download />{t("editor.export")} · {formatTime(range ? selected : duration(draft.edit.parts))}</Button>}>
     <div className="flex flex-wrap items-center gap-2">
       <Select disabled={busy} value={range ? "selection" : "all"} onValueChange={v => setSelection(v === "selection")}>
@@ -85,15 +87,17 @@ export function ExportPanel({ draft, recording, busy, setBusy, stop, directory, 
         <FolderOpen /><span className="truncate">{directory ?? t("editor.folder")}</span>
       </Button>
     </div>
-    {busy && <progress className="h-1 w-full accent-[var(--tool-media)]" max={100} value={job?.progress ?? 0} />}
-    {job?.failure && <p role="alert" className="text-xs text-destructive">{t("editor.exportError")}</p>}
-    {job?.cancelled && <p role="status" className="text-xs text-muted-foreground">{t("editor.cancelled")}</p>}
-    {job?.output && <div className="flex flex-wrap items-center gap-1 border-t pt-2" data-testid="editor-output">
-      <CheckCircle2 className="size-4 text-emerald-600" /><span className="mr-auto truncate text-xs" role="status">{job.output}</span>
-      <Button size="sm" variant="ghost" disabled={recording} onClick={() => void output("play")}><Play />{t("item.play")}</Button>
-      <Button size="sm" variant="ghost" onClick={() => void output("reveal")}><FolderOpen />{t("item.reveal")}</Button>
-      <Button size="sm" variant="ghost" data-testid="editor-transcribe" onClick={() => void output("transcribe")}><Captions />{t("item.transcribe")}</Button>
-      <Button size="sm" variant="ghost" data-testid="editor-convert" onClick={() => void output("convert")}><Shuffle />{t("item.convert")}</Button>
-    </div>}
+    <DialogTransition transitionKey={busy ? "busy" : job?.failure ? "failure" : job?.cancelled ? "cancelled" : job?.output ?? ""} stageClassName="pt-2.5">
+      {busy ? <JobBar value={job?.progress ?? 0} label={t("editor.export")} />
+        : job?.failure ? <p role="alert" className="text-xs text-destructive">{t("editor.exportError")}</p>
+        : job?.cancelled ? <p role="status" className="text-xs text-muted-foreground">{t("editor.cancelled")}</p>
+        : job?.output ? <div className="flex flex-wrap items-center gap-1 border-t pt-2.5" data-testid="editor-output">
+          <DoneMark /><span className="mr-auto min-w-0 truncate text-xs font-medium" role="status">{job.output}</span>
+          <Button size="sm" variant="ghost" disabled={recording} onClick={() => void output("play")}><Play />{t("item.play")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void output("reveal")}><FolderOpen />{t("item.reveal")}</Button>
+          <Button size="sm" variant="ghost" data-testid="editor-transcribe" onClick={() => void output("transcribe")}><Captions />{t("item.transcribe")}</Button>
+          <Button size="sm" variant="ghost" data-testid="editor-convert" onClick={() => void output("convert")}><Shuffle />{t("item.convert")}</Button>
+        </div> : null}
+    </DialogTransition>
   </ToolPanel>;
 }

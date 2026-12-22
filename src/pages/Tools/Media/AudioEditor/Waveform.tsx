@@ -1,11 +1,21 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { AnimatePresence, motion } from "motion/react";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import type { Draft } from "@/audio-editor/contract";
-import { BLOCK, duration, formatTime, length, RATE, slice, timeline, type Edit, type Span } from "@/audio-editor/timeline";
+import { BLOCK, formatTime, length, RATE, slice, timeline, type Edit, type Span } from "@/audio-editor/timeline";
+import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
+import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
+import { FADE, MOVE } from "../_shared/controls";
+import { share } from "../_shared/morph";
+import { useTimelineView, type TimelineView } from "../_shared/useTimelineView";
 
 const step = RATE / 100;
+/** A bar and the space after it, in pixels. */
+const BAR = 3;
+const GROW_MS = 380;
+
 function levels(peaks: number[]) {
   const result = [Float32Array.from(peaks)];
   for (let level = 1; level <= 3; level++) {
@@ -17,19 +27,19 @@ function levels(peaks: number[]) {
   return result;
 }
 
-function Bars({ draft, view, paused, role }: { role?: "system" | "input"; draft: Draft; view: Span; paused: boolean }) {
-  const { t } = useTranslation("recorder");
-  const cache = useRef(new Map<number, ReturnType<typeof levels>>());
+/** The peaks of the visible blocks, loaded in turn, and how far each has grown out of the middle line. */
+function usePeaks(draft: Draft, goal: { start: number; size: number }, paused: boolean, role?: "system" | "input") {
+  const reduce = useReducedMotionPreference();
+  const cache = useRef(new Map<number, { levels: ReturnType<typeof levels>; born: number }>());
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const { id, track, edit: { parts } } = draft;
-  const visible = useMemo(() => slice(parts, view.start, view.end), [parts, view.start, view.end]);
   const blocks = useMemo(() => {
     const ids = new Set<number>();
-    for (const part of visible) for (let b = Math.floor(part.start / BLOCK); b * BLOCK < part.end; b++) ids.add(b);
+    for (const part of slice(parts, goal.start, goal.start + goal.size)) for (let b = Math.floor(part.start / BLOCK); b * BLOCK < part.end; b++) ids.add(b);
     return Array.from(ids);
-  }, [visible]);
+  }, [parts, goal]);
   useEffect(() => {
     if (paused) return;
     let live = true;
@@ -38,152 +48,314 @@ function Bars({ draft, view, paused, role }: { role?: "system" | "input"; draft:
       for (const block of blocks) {
         if (cache.current.has(block)) continue;
         const peaks = await window.audioEditor!.peaks({ id, track, block, role });
+        // Kept even if the view has moved on: coming back must not read it again.
+        cache.current.set(block, { levels: levels(peaks), born: reduce ? -GROW_MS : performance.now() });
         if (!live) return;
-        cache.current.set(block, levels(peaks));
         setRevision(n => n + 1);
       }
     }
     void build().catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [id, track, blocks, paused, retry, role]);
-  const path = useMemo(() => {
-    const width = length(view);
-    const frameWidth = width / 480;
-    let d = "";
-    for (const part of timeline(visible)) {
-      const level = Math.min(3, Math.max(0, Math.floor(Math.log10(frameWidth / step))));
-      const unit = step * 10 ** level;
-      for (let x = Math.floor(part.start / frameWidth); x * frameWidth < part.end; x++) {
-        const from = part.source.start + Math.max(0, Math.floor(x * frameWidth) - part.start);
-        const to = Math.min(part.source.end, part.source.start + Math.ceil((x + 1) * frameWidth) - part.start);
-        let peak = -1;
-        for (let i = Math.floor(from / unit) * unit; i < to; i += unit) {
-          peak = Math.max(peak, cache.current.get(Math.floor(i / BLOCK))?.[level][Math.floor(i % BLOCK / unit)] ?? -1);
-        }
-        if (peak < 0) continue;
-        const h = Math.max(1, Math.round(Math.sqrt(peak) * 55));
-        d += "M" + (x * 3 + 1) + " " + (60 - h) + "v" + h * 2;
-      }
-    }
-    return d;
-  }, [visible, revision, view]);
+  }, [id, track, blocks, paused, retry, role, reduce]);
+  // Redraw while a new block is still growing.
+  useEffect(() => {
+    const now = performance.now();
+    if (!Array.from(cache.current.values()).some(entry => now - entry.born < GROW_MS)) return;
+    const next = requestAnimationFrame(() => setRevision(n => n + 1));
+    return () => cancelAnimationFrame(next);
+  }, [revision]);
   const loaded = blocks.filter(block => cache.current.has(block)).length;
-  return <>
-    <svg aria-hidden data-testid="editor-wave" className={role === "input" ? "absolute inset-0 size-full text-sky-600 dark:text-sky-400" : "absolute inset-0 size-full text-[var(--tool-media)]"} viewBox="0 0 1440 120" preserveAspectRatio="none">
-      <path d={path} fill="none" stroke="currentColor" strokeWidth="2" />
-    </svg>
-    {failed ? <button className="absolute right-2 top-1 z-20 rounded bg-card px-2 py-1 text-xs text-destructive" onPointerDown={e => e.stopPropagation()} onClick={() => setRetry(retry + 1)}>{t("editor.retry")}</button>
-      : loaded < blocks.length && <span className="absolute right-2 top-1 text-[11px] text-muted-foreground">{t("editor.loading")} {loaded}/{blocks.length}</span>}
-  </>;
+  return { cache, revision, failed, retry: () => setRetry(n => n + 1), loaded, count: blocks.length };
 }
 
-export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame }: {
-  film?: (view: Span) => ReactNode;
+const Bars = memo(function Bars({ draft, frame, width, paused, role }: { role?: "system" | "input"; draft: Draft; frame: TimelineView; width: number; paused: boolean }) {
+  const { t } = useTranslation("recorder");
+  const { cache, revision, failed, retry, loaded, count } = usePeaks(draft, frame.goal, paused, role);
+  const { view, shape, segments, progress } = frame;
+  const paths = useMemo(() => {
+    const bars = Math.max(1, Math.floor(width / BAR));
+    const frames = view.size / bars;
+    const now = performance.now();
+    // Bars belong to the timeline, not to the window: while it pans they slide and keep their height.
+    const first = Math.ceil(view.start / frames);
+    let still = "", moving = "", i = 0;
+    for (let k = first; k * frames < Math.min(shape.total, view.start + view.size); k++) {
+      const from = k * frames, to = from + frames;
+      while (i < segments.length - 1 && shape.offsets[i + 1] <= from) i++;
+      let peak = -1, part = 1;
+      for (let j = i; j < segments.length && shape.offsets[j] < to; j++) {
+        const visible = share(segments[j], progress);
+        if (visible <= 0) continue;
+        const { start, end } = segments[j];
+        const a = start + Math.max(0, from - shape.offsets[j]) / visible;
+        const b = Math.min(end, start + (to - shape.offsets[j]) / visible);
+        if (a >= b) continue;
+        if (j === i) part = visible;
+        const level = Math.min(3, Math.max(0, Math.floor(Math.log10((b - a) / step))));
+        const unit = step * 10 ** level;
+        for (let at = Math.floor(a / unit) * unit; at < b; at += unit) {
+          const entry = cache.current.get(Math.floor(at / BLOCK));
+          if (!entry) continue;
+          const age = Math.min(1, (now - entry.born) / GROW_MS);
+          peak = Math.max(peak, (entry.levels[level][Math.floor(at % BLOCK / unit)] ?? 0) * (1 - (1 - age) ** 3) ** 2);
+        }
+      }
+      if (peak < 0) continue;
+      const height = Math.max(0.8, Math.sqrt(peak) * 46);
+      const x = Math.round((from - view.start) / frames * BAR * 2) / 2 + 1;
+      const bar = "M" + x + " " + (50 - height).toFixed(1) + "v" + (height * 2).toFixed(1);
+      if (part < 1) moving += bar; else still += bar;
+    }
+    return { still, moving, opacity: Math.min(1, ...segments.map(s => share(s, progress)).filter(n => n > 0)) };
+  }, [cache, revision, width, view, shape, segments, progress]);
+  return <>
+    <svg aria-hidden data-testid="editor-wave" className={role === "input" ? "absolute inset-0 size-full text-sky-600 dark:text-sky-400" : "absolute inset-0 size-full text-[var(--tool-media)]"}
+      viewBox={`0 0 ${width || 1} 100`} preserveAspectRatio="none" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d={paths.still} />
+      {paths.moving && <path d={paths.moving} opacity={paths.opacity} />}
+    </svg>
+    {failed ? <button type="button" className="absolute right-2 top-2 z-20 rounded-md border bg-card px-2 py-1 text-xs text-destructive shadow-xs hover:bg-muted" onPointerDown={e => e.stopPropagation()} onClick={retry}>{t("editor.retry")}</button>
+      : loaded < count && !paused && <motion.span className="pointer-events-none absolute right-2 top-2 rounded-md bg-card/85 px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground"
+        initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ ...FADE, delay: 0.35 }}>{t("editor.loading")} {loaded}/{count}</motion.span>}
+  </>;
+});
+
+const STEPS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800, 86400];
+/** Marks on round times; they slide and thin out with the view instead of being relabelled in place. */
+function Ruler({ view, width, total }: { view: { start: number; size: number }; width: number; total: number }) {
+  if (!width) return <div className="h-5" />;
+  const every = (STEPS.find(seconds => seconds * RATE / view.size * width >= 84) ?? 86400) * RATE;
+  const marks: number[] = [];
+  for (let at = Math.ceil(view.start / every) * every; at <= Math.min(total, view.start + view.size); at += every) marks.push(at);
+  return <div aria-hidden className="relative h-5 overflow-hidden font-mono text-[10px] leading-4 text-muted-foreground">
+    {marks.map(at => {
+      const x = (at - view.start) / view.size * width;
+      return <span key={at} className="absolute bottom-0 h-1.5 border-l border-foreground/25" style={{ left: x }}>
+        {x < width - 44 && <span className="absolute bottom-0.5 left-1 whitespace-nowrap">{formatTime(at).slice(0, every < RATE ? -1 : -4)}</span>}
+      </span>;
+    })}
+  </div>;
+}
+
+/** Drag, or use the arrow keys, to move along a zoomed timeline. */
+function Scroller({ frame, label }: { frame: TimelineView; label: string }) {
+  const drag = useRef<{ x: number; start: number } | null>(null);
+  const { goal, view, total, fitted, show } = frame;
+  const left = Math.max(0, view.start / total), size = Math.min(1 - left, view.size / total);
+  return <div className="relative mt-1 h-2 transition-opacity duration-200" style={{ opacity: fitted ? 0 : 1 }} aria-hidden={fitted || undefined}>
+    <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted" />
+    <div role="scrollbar" aria-orientation="horizontal" aria-controls="media-timeline" aria-label={label} tabIndex={fitted ? -1 : 0}
+      aria-valuemin={0} aria-valuemax={total - goal.size} aria-valuenow={Math.round(goal.start)}
+      className="group absolute inset-y-0 cursor-grab touch-none outline-none active:cursor-grabbing" style={{ left: left * 100 + "%", width: `max(24px, ${size * 100}%)`, pointerEvents: fitted ? "none" : undefined }}
+      onPointerDown={e => { drag.current = { x: e.clientX, start: goal.start }; e.currentTarget.setPointerCapture(e.pointerId); }}
+      onPointerMove={e => {
+        if (!drag.current) return;
+        const width = e.currentTarget.parentElement!.clientWidth;
+        show({ size: goal.size, start: drag.current.start + (e.clientX - drag.current.x) / width * total }, false);
+      }}
+      onLostPointerCapture={() => { drag.current = null; }}
+      onKeyDown={e => {
+        const direction = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+        if (!direction) return;
+        e.preventDefault(); e.stopPropagation();
+        show({ size: goal.size, start: goal.start + direction * goal.size / 4 });
+      }}>
+      <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-foreground/30 transition-[height,background-color] duration-150 group-hover:h-1.5 group-hover:bg-foreground/45 group-focus-visible:h-1.5 group-focus-visible:bg-ring group-active:h-1.5 group-active:bg-foreground/55" />
+    </div>
+  </div>;
+}
+
+const Clips = memo(function Clips({ parts, selection, onPick }: { parts: Span[]; selection: Span; onPick: (clip: Span) => void }) {
+  const reduce = useReducedMotionPreference();
+  return <DialogTransition transitionKey="clips" stageClassName="pt-2">{parts.length > 1 ? <div className="relative flex gap-1 overflow-x-auto pb-1">
+    <AnimatePresence initial={false} mode="popLayout">
+      {timeline(parts).map((part, i) => <motion.button type="button" data-testid="editor-clip" key={part.source.start} layout={reduce ? false : "position"} layoutDependency={parts}
+        className="shrink-0 rounded-md border px-2 py-1 text-xs tabular-nums transition-colors hover:bg-muted aria-pressed:border-[color-mix(in_oklab,var(--tool-media)_45%,var(--border))] aria-pressed:bg-[color-mix(in_oklab,var(--tool-media)_10%,transparent)]"
+        initial={{ opacity: 0, scale: reduce ? 1 : 0.92 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: reduce ? 1 : 0.94, transition: { duration: 0.1 } }}
+        transition={{ ...FADE, layout: MOVE }}
+        aria-pressed={selection.start === part.start && selection.end === part.end} onClick={() => onPick({ start: part.start, end: part.end })}>
+        <span className="text-muted-foreground">{i + 1}</span> {formatTime(length(part)).slice(0, -2)}
+      </motion.button>)}
+    </AnimatePresence>
+  </div> : null}</DialogTransition>;
+});
+
+export interface FilmProps { frame: TimelineView; width: number }
+
+/**
+ * The timeline of an edit, for sound (bars) or a picture (`film`): the ruler, the selection and its
+ * handles, the playhead, and the clips. A cut closes in front of the user, so what went is never a guess.
+ */
+export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions }: {
+  film?: (props: FilmProps) => ReactNode;
   stepFrame?: (value: number, delta: number) => number;
+  /** In front of the time, and between it and the zoom. */
+  leading?: ReactNode; actions?: ReactNode;
   draft: Draft; cursor: number; change: (edit: Edit) => void; paused: boolean; stop: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const { edit } = draft;
-  const total = duration(edit.parts);
-  const [zoom, setZoom] = useState(1);
-  const [offset, setOffset] = useState(0);
+  const frame = useTimelineView(edit.parts);
+  const { view, goal, total, place, show, aim, segments, progress, shape, fitted } = frame;
+  const surface = useRef<HTMLDivElement>(null);
+  const ghost = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = surface.current!;
+    const measure = () => setWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const drag = useRef<{ anchor: number; x: number; handle: boolean } | null>(null);
-  const size = Math.min(total, Math.max(RATE, Math.round(total / zoom)));
-  const start = Math.min(offset, total - size);
-  const view = useMemo(() => ({ start, end: start + size }), [start, size]);
+  const [dragging, setDragging] = useState(false);
   const lastCursor = useRef(cursor);
   useEffect(() => {
     // Manual scrolling must leave the view alone until the cursor next moves.
-    if (lastCursor.current !== cursor && (cursor < start || cursor > start + size)) setOffset(Math.max(0, cursor - Math.floor(size / 2)));
+    if (lastCursor.current !== cursor && !drag.current && (cursor < goal.start || cursor > goal.start + goal.size)) {
+      // Playback runs over the edge: turn the page. Anything else is a jump: put it in the middle.
+      const over = cursor - goal.start - goal.size;
+      show({ size: goal.size, start: over > 0 && over < goal.size / 8 ? cursor - goal.size * 0.06 : cursor - goal.size / 2 });
+    }
     lastCursor.current = cursor;
-  }, [cursor, start, size]);
-  const position = (value: number) => ((value - start) / size * 100) + "%";
-  const frameAt = (e: PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return start + Math.round(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * size);
+  }, [cursor, goal, show]);
+
+  const percent = (value: number, end = false) => place(value, end) * 100 + "%";
+  const timeAt = (clientX: number) => {
+    const rect = surface.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(total, Math.round(view.start + Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * view.size)));
   };
   function begin(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
     stop();
     const handle = (e.target as HTMLElement).dataset.handle;
-    const anchor = handle === "start" ? edit.selection.end : handle === "end" ? edit.selection.start : frameAt(e);
+    const anchor = handle === "start" ? edit.selection.end : handle === "end" ? edit.selection.start : timeAt(e.clientX);
     drag.current = { anchor, x: e.clientX, handle: !!handle };
+    setDragging(true);
     e.currentTarget.setPointerCapture(e.pointerId);
-    e.currentTarget.focus();
+    // Focus for the arrow keys; the ring is for those who came by keyboard.
+    e.currentTarget.dataset.pointer = "";
+    e.currentTarget.focus({ preventScroll: true });
     if (!handle) change({ ...edit, cursor: anchor });
   }
   function move(e: PointerEvent<HTMLDivElement>) {
+    const at = timeAt(e.clientX);
+    if (ghost.current) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = Math.min(rect.width, Math.max(0, e.clientX - rect.left));
+      ghost.current.style.transform = `translateX(${x}px)`;
+      const label = ghost.current.firstElementChild as HTMLElement;
+      label.textContent = formatTime(at);
+      label.style.transform = `translateX(${x > rect.width - 84 ? "calc(-100% - 6px)" : "6px"})`;
+    }
     if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const { anchor, x, handle } = drag.current;
     if (!handle && Math.abs(e.clientX - x) < 2) return;
-    const frame = frameAt(e);
-    change({ ...edit, cursor: frame, selection: { start: Math.min(anchor, frame), end: Math.max(anchor, frame) } });
+    change({ ...edit, cursor: at, selection: { start: Math.min(anchor, at), end: Math.max(anchor, at) } });
   }
-  function scale(next: number) {
-    const center = cursor >= start && cursor <= view.end ? cursor : start + size / 2;
-    setZoom(next);
-    setOffset(Math.max(0, Math.round(center - total / next / 2)));
+  function zoomTo(size: number) {
+    const inside = cursor >= goal.start && cursor <= goal.start + goal.size;
+    const ratio = inside ? (cursor - goal.start) / goal.size : 0.5;
+    show({ size, start: (inside ? cursor : goal.start + goal.size / 2) - ratio * size });
   }
-  const ticks = size < RATE * 10 ? 4 : 6;
+  // Pinching a trackpad arrives as a wheel with Ctrl. React's wheel listener is passive and could not keep the page still.
+  const wheel = useRef<(e: WheelEvent) => void>(() => undefined);
+  wheel.current = e => {
+    const rect = surface.current!.getBoundingClientRect();
+    const goal = aim();
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const size = Math.min(total, Math.max(Math.min(RATE, total), goal.size * Math.exp(Math.max(-40, Math.min(40, e.deltaY)) * 0.012)));
+      // A mouse wheel comes in big steps and gets a spring; a pinch is already continuous.
+      show({ size, start: goal.start + ratio * (goal.size - size) }, Math.abs(e.deltaY) >= 40);
+      return;
+    }
+    const delta = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+    if (fitted || Math.abs(delta) <= Math.abs(e.shiftKey ? 0 : e.deltaY)) return;
+    e.preventDefault();
+    show({ size: goal.size, start: goal.start + delta / rect.width * goal.size }, false);
+  };
+  useEffect(() => {
+    const element = surface.current!;
+    const listen = (e: WheelEvent) => wheel.current(e);
+    element.addEventListener("wheel", listen, { passive: false });
+    return () => element.removeEventListener("wheel", listen);
+  }, []);
+  const pickRef = useRef<(clip: Span) => void>(() => undefined);
+  pickRef.current = clip => { stop(); change({ ...edit, selection: clip, cursor: clip.start }); };
+  const pick = useCallback((clip: Span) => pickRef.current(clip), []);
+
+  const selected = length(edit.selection);
+  const left = place(edit.selection.start), right = place(edit.selection.end, true);
+  const zoom = total / goal.size;
   return <div className="min-w-0 flex-1">
-    <div className="mb-1 flex items-center justify-between gap-2">
-      <div className="flex min-w-0 gap-1 font-mono text-xs tabular-nums">
-        <span data-testid="editor-cursor">{formatTime(cursor)}</span><span className="text-muted-foreground">/</span>
-        <span data-testid="editor-duration">{formatTime(total)}</span>
+    <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+      {leading}
+      <div className="flex min-w-0 items-baseline gap-1 font-mono text-xs tabular-nums">
+        <span data-testid="editor-cursor" className="text-sm font-medium">{formatTime(cursor)}</span><span className="text-muted-foreground">/</span>
+        <span data-testid="editor-duration" className="text-muted-foreground">{formatTime(total)}</span>
       </div>
-      <div className="flex items-center gap-1">
-        <StudioIconButton label={t("editor.zoomOut")} disabled={zoom === 1} onClick={() => scale(Math.max(1, zoom / 2))}><ZoomOut /></StudioIconButton>
-        <button type="button" className="min-w-10 text-xs tabular-nums" onClick={() => scale(1)}>{zoom}×</button>
-        <StudioIconButton label={t("editor.zoomIn")} disabled={size <= RATE} onClick={() => scale(zoom * 2)}><ZoomIn /></StudioIconButton>
+      <div className="ml-auto flex items-center gap-1">
+        {actions}
+        <StudioIconButton label={t("editor.zoomOut")} data-testid="editor-zoom-out" disabled={fitted} onClick={() => zoomTo(goal.size * 2)}><ZoomOut /></StudioIconButton>
+        <button type="button" data-testid="editor-zoom" title={t("editor.fit")} aria-label={t("editor.fit")} disabled={fitted}
+          className="h-7 min-w-10 rounded-md text-xs tabular-nums text-muted-foreground outline-none transition-colors enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => show(null)}>
+          {zoom < 10 ? Number(zoom.toFixed(1)) : Math.round(zoom)}×
+        </button>
+        <StudioIconButton label={t("editor.zoomIn")} data-testid="editor-zoom-in" disabled={goal.size <= RATE} onClick={() => zoomTo(goal.size / 2)}><ZoomIn /></StudioIconButton>
       </div>
     </div>
-    <div className="flex justify-between pb-1 font-mono text-[10px] text-muted-foreground">
-      {Array.from({ length: ticks + 1 }, (_, i) => <span key={i}>{formatTime(start + i * size / ticks).slice(0, size < RATE * 10 ? -2 : -4)}</span>)}
-    </div>
-    <div role="slider" tabIndex={0} data-testid="editor-timeline" aria-label={t("editor.seek")} aria-valuemin={0} aria-valuemax={total} aria-valuenow={cursor} aria-valuetext={formatTime(cursor)}
-      className="relative h-36 cursor-crosshair touch-none select-none overflow-hidden rounded-lg border bg-muted/35 outline-offset-2 focus-visible:outline-ring"
-      onPointerDown={begin} onPointerMove={move} onLostPointerCapture={() => { drag.current = null; }}
+    <Ruler view={view} width={width} total={shape.total} />
+    <div ref={surface} id="media-timeline" role="slider" tabIndex={0} data-testid="editor-timeline" data-moving={progress < 1 || undefined}
+      aria-label={t("editor.seek")} aria-valuemin={0} aria-valuemax={total} aria-valuenow={cursor} aria-valuetext={formatTime(cursor)}
+      className="group/line relative h-36 cursor-crosshair touch-none select-none overflow-hidden rounded-lg border bg-muted/35 outline-none focus-visible:not-data-pointer:ring-2 focus-visible:not-data-pointer:ring-ring focus-visible:not-data-pointer:ring-offset-2 focus-visible:not-data-pointer:ring-offset-card"
+      onPointerDown={begin} onPointerMove={move} onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
       onKeyDown={e => {
+        delete e.currentTarget.dataset.pointer;
         const step = e.shiftKey ? RATE : RATE / 100;
         const at = e.key === "ArrowLeft" ? (stepFrame ? stepFrame(cursor, -1) : cursor - step) :
           e.key === "ArrowRight" ? (stepFrame ? stepFrame(cursor, 1) : cursor + step) : e.key === "Home" ? 0 : e.key === "End" ? total : null;
         if (at !== null) {
           e.preventDefault();
           stop();
-          const next = Math.max(0, Math.min(total, at));
-          change({ ...edit, cursor: next });
-          if (next < start || next > view.end) setOffset(Math.max(0, next - Math.floor(size / 2)));
+          change({ ...edit, cursor: Math.max(0, Math.min(total, at)) });
         }
       }}>
-      <div className="absolute inset-x-0 top-1/2 border-t" />
-      {film ? film(view) : edit.stems ? (["system", "input"] as const).map(role => {
+      {!film && !edit.stems && <div className="absolute inset-x-0 top-1/2 border-t" />}
+      {film ? film({ frame, width }) : edit.stems ? (["system", "input"] as const).map(role => {
         const stem = edit.stems![role];
-        return <div key={role} className="relative h-1/2" style={{ opacity: stem.muted || !stem.gain ? 0.3 : 1 }}>
-          <Bars draft={draft} view={view} paused={paused} role={role} />
-          {timeline(edit.parts).flatMap(part => stem.silence.map(mute => {
-            const a = Math.max(mute.start, part.source.start), b = Math.min(mute.end, part.source.end);
-            return b > a ? <div key={a} className="absolute inset-y-0 border-x bg-card/85" style={{ left: position(part.start + a - part.source.start), width: ((b - a) / size * 100) + "%" }} /> : null;
-          }))}
-          <span className="absolute left-1 top-1 rounded bg-card/90 px-1 text-[10px]">{role === "input" ? t("input.source") : t("input.system")}</span>
+        return <div key={role} className="relative h-1/2 transition-opacity duration-200 first:border-b" style={{ opacity: stem.muted || !stem.gain ? 0.3 : 1 }}>
+          <Bars draft={draft} frame={frame} width={width} paused={paused} role={role} />
+          {stem.silence.map(mute => {
+            const a = (shape.at(mute.start) - view.start) / view.size, b = (shape.at(mute.end) - view.start) / view.size;
+            return b > a ? <motion.div key={mute.start} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE} className="absolute inset-y-0 border-x bg-card/85" style={{ left: a * 100 + "%", width: (b - a) * 100 + "%" }} /> : null;
+          })}
+          <span className="absolute left-1.5 top-1.5 rounded bg-card/90 px-1 text-[10px] leading-4">{role === "input" ? t("input.source") : t("input.system")}</span>
         </div>;
-      }) : <Bars draft={draft} view={view} paused={paused} />}
-      {timeline(edit.parts).slice(1).map(p => <i key={p.start} style={{ left: position(p.start) }} className="absolute inset-y-0 border-l-2 border-dashed border-foreground/60" />)}
-      {length(edit.selection) > 0 && <>
-        <div className="absolute inset-y-0 bg-[color-mix(in_oklab,var(--tool-media)_19%,transparent)]" style={{ left: position(edit.selection.start), width: (length(edit.selection) / size * 100) + "%" }} />
-        {(["start", "end"] as const).map(side => <div key={side} data-handle={side} className="absolute inset-y-0 w-4 -translate-x-1/2 cursor-ew-resize before:absolute before:inset-y-0 before:left-1/2 before:border-l-2 before:border-[var(--tool-media)]"
-          style={{ left: position(edit.selection[side]) }}>
-          <i className={"pointer-events-none absolute left-1 w-2 rounded-full bg-[var(--tool-media)] " + (side === "start" ? "top-0 h-5" : "bottom-0 h-5")} />
-        </div>)}
-      </>}
-      <i className="pointer-events-none absolute inset-y-0 w-px bg-foreground before:absolute before:left-1/2 before:-translate-x-1/2 before:border-x-[5px] before:border-t-[7px] before:border-x-transparent before:border-t-foreground" style={{ left: position(cursor) }} />
+      }) : <Bars draft={draft} frame={frame} width={width} paused={paused} />}
+      {progress < 1 && segments.map((segment, i) => segment.to < segment.from && <div key={segment.start} className="absolute inset-y-0 bg-destructive/20"
+        style={{ left: (shape.offsets[i] - view.start) / view.size * 100 + "%", width: length(segment) * share(segment, progress) / view.size * 100 + "%", opacity: 1 - progress }} />)}
+      {timeline(edit.parts).slice(1).map(p => <motion.i key={p.source.start} initial={{ opacity: 0, scaleY: 0.4 }} animate={{ opacity: 1, scaleY: 1 }} transition={{ ...FADE, delay: 0.12 }}
+        style={{ left: percent(p.start) }} className="pointer-events-none absolute inset-y-0 border-l border-dashed border-foreground/55" />)}
+      <AnimatePresence>
+        {selected > 0 && <motion.div key="selection" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}
+          className={"pointer-events-none absolute inset-y-0 bg-[color-mix(in_oklab,var(--tool-media)_20%,transparent)]" + (film ? " border-y-[3px] border-[var(--tool-media)]" : "")} style={{ left: left * 100 + "%", width: Math.max(0, right - left) * 100 + "%" }}>
+          {(right - left) * width > 88 && <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-md bg-card/90 px-1.5 py-0.5 font-mono text-[10px] tabular-nums shadow-xs">{formatTime(selected)}</span>}
+        </motion.div>}
+      </AnimatePresence>
+      <div ref={ghost} aria-hidden className={"pointer-events-none absolute inset-y-0 left-0 w-px bg-foreground/35 opacity-0 transition-opacity duration-150 " + (dragging ? "" : "group-hover/line:opacity-100")}>
+        <span className="absolute top-1.5 block whitespace-nowrap rounded-md bg-card/90 px-1.5 py-0.5 font-mono text-[10px] tabular-nums shadow-xs" />
+      </div>
+      {selected > 0 && (["start", "end"] as const).map(side => <div key={side} data-handle={side} className="group/handle absolute inset-y-0 w-4 -translate-x-1/2 cursor-ew-resize before:absolute before:inset-y-0 before:left-1/2 before:w-0.5 before:-translate-x-1/2 before:bg-[var(--tool-media)]"
+        style={{ left: (side === "start" ? left : right) * 100 + "%" }}>
+        <i className="pointer-events-none absolute left-1/2 top-1/2 flex h-8 w-2.5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--tool-media)] shadow-sm transition-transform duration-150 after:h-3 after:w-0.5 after:rounded-full after:bg-white/80 group-hover/handle:scale-110 group-active/handle:scale-125 motion-reduce:transition-none" />
+      </div>)}
+      <i className="pointer-events-none absolute inset-y-0 w-px bg-foreground before:absolute before:left-1/2 before:-translate-x-1/2 before:border-x-[5px] before:border-t-[7px] before:border-x-transparent before:border-t-foreground" style={{ left: percent(cursor) }} />
     </div>
-    {size < total && <input type="range" className="mt-1 h-3 w-full accent-[var(--tool-media)]" aria-label={t("editor.scroll")} min={0} max={total - size} value={start} onChange={e => setOffset(+e.target.value)} />}
-    {edit.parts.length > 1 && <div className="mt-2 flex gap-1 overflow-x-auto">
-      {timeline(edit.parts).map((part, i) => <button type="button" data-testid="editor-clip" key={part.start} className="shrink-0 rounded-md border px-2 py-1 text-xs hover:bg-muted aria-pressed:bg-muted"
-        aria-pressed={edit.selection.start === part.start && edit.selection.end === part.end}
-        onClick={() => { stop(); change({ ...edit, selection: { start: part.start, end: part.end }, cursor: part.start }); }}>
-        {i + 1} · {formatTime(length(part))}
-      </button>)}
-    </div>}
+    <Scroller frame={frame} label={t("editor.scroll")} />
+    <Clips parts={edit.parts} selection={edit.selection} onPick={pick} />
   </div>;
 }

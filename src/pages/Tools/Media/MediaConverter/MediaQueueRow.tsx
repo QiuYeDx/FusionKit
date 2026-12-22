@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useIsPresent } from "motion/react";
 import type { TFunction } from "i18next";
 import { Check, CircleAlert, CircleMinus, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Square, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,7 @@ import { useMediaConverterPreferences } from "@/store/tools/media/useMediaConver
 import { showToast } from "@/utils/toast";
 import { StudioDisclosure } from "../../Subtitle/SubtitleStudio/StudioDisclosure";
 import { StudioFileName, StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
-import { StudioTaskQueueRow } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
+import { TaskRow } from "../_shared/controls";
 import {
   formatBitRate,
   formatBytes,
@@ -428,11 +429,14 @@ export interface MediaQueueRowProps {
   startDisabled: boolean;
   /** Opens the failure details. */
   onDetails: (itemId: string) => void;
+  /** Too many rows to move them one by one. */
+  still?: boolean;
 }
 
 type PendingAction = "cancel" | "retry" | "remove";
 
-export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails }: MediaQueueRowProps) {
+export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails, still }: MediaQueueRowProps) {
+  const present = useIsPresent();
   const { t, i18n } = useTranslation("media");
   const language = i18n.language;
   // The row's own element is the shared row's; its metadata line stands for it.
@@ -594,8 +598,9 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   // Several outputs, or the ones a failure or a cancel left: each can be shown in its folder.
   const outputList = outputs.length > 1 || (outputs.length > 0 && status !== "succeeded");
 
-  return <StudioTaskQueueRow
-    data-testid="media-queue-row"
+  return <TaskRow
+    still={still}
+    data-testid={present ? "media-queue-row" : undefined}
     tabIndex={item.fromRecorder ? -1 : undefined}
     data-item-id={item.id}
     data-state={rowState}
@@ -681,7 +686,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
           : <p className="text-[11px] leading-[18px] text-muted-foreground">{t("plan.loading")}</p>}
       </StudioDisclosure>
     </div> : null}
-  </StudioTaskQueueRow>;
+  </TaskRow>;
 });
 
 /** The encoders and the output format in one phrase: "OpenH264 (CPU), AAC → MP4". */

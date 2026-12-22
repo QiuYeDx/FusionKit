@@ -5,6 +5,7 @@ import {
   BITRATES_KBPS, MAX_DURATION_MINUTES, RECORDING_FORMATS, SILENCE_STOP_SECONDS, isLossyFormat,
   type BitrateKbps, type MaxDurationMinutes, type RecorderPhase, type RecorderSnapshot, type SilenceStopSeconds,
 } from "@/audio-recorder/contract";
+import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -49,31 +50,33 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
   return (
     <div data-testid="recorder-settings" data-locked={locked || undefined}>
       <ToolConfigPanel icon={Settings2} title={t("settings.title")}>
-        <ToolField label={t("settings.format_label")}>
-          <ToolRadioButtonGroup
-            value={preferences.format}
-            ariaLabel={t("settings.format_label")}
-            disabled={locked}
-            options={(window.audioRecorder?.formats ?? RECORDING_FORMATS).map(value => ({ value, label: RECORDING_FORMAT_SHORT_NAMES[value], testId: `recorder-format-${value}` }))}
-            onValueChange={preferences.setFormat}
-          />
-          <p data-testid="recorder-format-hint" className={HINT}>{t(FORMAT_HINT_LABELS[preferences.format])}</p>
-        </ToolField>
-
-        {lossy ? (
-          <ToolField label={t("settings.quality_label")} htmlFor="recorder-quality">
-            <Select
-              value={String(preferences.bitrateKbps)}
+        <div>
+          <ToolField label={t("settings.format_label")}>
+            <ToolRadioButtonGroup
+              value={preferences.format}
+              ariaLabel={t("settings.format_label")}
               disabled={locked}
-              onValueChange={value => preferences.setBitrate(Number(value) as BitrateKbps)}
-            >
-              <SelectTrigger id="recorder-quality" data-testid="recorder-quality" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {BITRATES_KBPS.map(kbps => <SelectItem key={kbps} value={String(kbps)}>{t("settings.quality_option", { kbps })}</SelectItem>)}
-              </SelectContent>
-            </Select>
+              options={(window.audioRecorder?.formats ?? RECORDING_FORMATS).map(value => ({ value, label: RECORDING_FORMAT_SHORT_NAMES[value], testId: `recorder-format-${value}` }))}
+              onValueChange={preferences.setFormat}
+            />
+            <p data-testid="recorder-format-hint" className={HINT}>{t(FORMAT_HINT_LABELS[preferences.format])}</p>
           </ToolField>
-        ) : null}
+          {/* The region clips; the extra room keeps the focus ring whole. */}
+          <DialogTransition transitionKey="quality" className="-mx-1 -mb-1" stageClassName="px-1 pt-4 pb-1">{lossy ? (
+            <ToolField label={t("settings.quality_label")} htmlFor="recorder-quality">
+              <Select
+                value={String(preferences.bitrateKbps)}
+                disabled={locked}
+                onValueChange={value => preferences.setBitrate(Number(value) as BitrateKbps)}
+              >
+                <SelectTrigger id="recorder-quality" data-testid="recorder-quality" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {BITRATES_KBPS.map(kbps => <SelectItem key={kbps} value={String(kbps)}>{t("settings.quality_option", { kbps })}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </ToolField>
+          ) : null}</DialogTransition>
+        </div>
 
         <ToolField label={t("settings.channels_label")} hint={t("settings.channels_hint")}>
           <ToolRadioButtonGroup
@@ -90,7 +93,7 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
           action={directory && !directory.isDefault ? (
             <Tooltip delayDuration={350}>
               <TooltipTrigger asChild>
-                <Button data-testid="recorder-output-reset" type="button" variant="ghost" size="icon-sm" className="-my-1.5 size-6" aria-label={t("settings.output_reset")} onClick={resetDirectory}>
+                <Button data-testid="recorder-output-reset" type="button" variant="ghost" size="icon-sm" className="-my-2 size-6" aria-label={t("settings.output_reset")} onClick={resetDirectory}>
                   <RotateCcw className="size-3" />
                 </Button>
               </TooltipTrigger>

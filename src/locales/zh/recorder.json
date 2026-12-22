@@ -17,7 +17,6 @@
     "noAudio": "移除音频",
     "previewError": "预览失败，请缩短选区或更换音轨。",
     "stillOnly": "当前素材仅支持静帧预览和快速裁剪。",
-    "shortcuts": "← / → 逐帧　I / O 设置起止点　空格 播放或暂停　Delete 删除选区　Ctrl / ⌘ + Z 撤销　·　自动保存草稿",
     "byText": "按文字选段",
     "saveText": "导出字幕与映射",
     "loadText": "导入字幕",
@@ -50,7 +49,13 @@
     "copyAudio": "所选音轨无法确认覆盖整个裁剪范围。可更换音轨或移除音频。",
     "useExact": "切换到精确裁剪",
     "badAudio": "该音轨无法直接复制到 MP4，请选择其他音轨、移除音频或使用精确裁剪。",
-    "exportError": "未能生成通过时间校验的视频。请检查保存位置或改用精确裁剪。"
+    "exportError": "未能生成通过时间校验的视频。请检查保存位置或改用精确裁剪。",
+    "key_frame": "逐帧",
+    "audio": "音轨",
+    "uncheck": "取消勾选",
+    "prev_page": "上一页",
+    "next_page": "下一页",
+    "reset": "恢复原片"
   },
   "dual": {
     "title": "同时录制",
@@ -83,7 +88,6 @@
     "reset": "恢复原音轨",
     "undo": "撤销",
     "redo": "重做",
-    "keys": "空格 播放或暂停　I / O 设置起止点　Delete 删除选区　Ctrl / ⌘ + Z 撤销　·　自动保存最近一次剪辑",
     "volume": "音量",
     "mute": "静音",
     "fadeIn": "淡入",
@@ -126,7 +130,15 @@
     "decodeError": "无法试听，请检查原文件是否发生变化。",
     "saveError": "未能保存草稿，请检查磁盘空间。",
     "exportError": "导出失败，请检查原文件、保存目录和磁盘空间后重试。",
-    "outputError": "无法打开成品，请确认文件仍在原位置。"
+    "outputError": "无法打开成品，请确认文件仍在原位置。",
+    "select_hint": "在时间轴上拖动，选出一段",
+    "autosaved": "自动保存草稿",
+    "fit": "显示全部",
+    "reset_gain": "双击恢复 100%",
+    "key_play": "播放 / 暂停",
+    "key_mark": "设起点 / 终点",
+    "key_wheel": "滚轮",
+    "key_zoom": "缩放"
   },
   "title": "录音",
   "description": "录制系统声音或输入设备，也可同时录制，保存混音和独立原轨。",

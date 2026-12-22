@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { motion } from "motion/react";
 import { Download, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -7,6 +8,9 @@ import { duration, formatTime, length, RATE, type Span } from "@/audio-editor/ti
 import { copyIssue, lowerBound, reviewCount, planCuts, type Captions, type Mode, type Scope } from "@/media-editing/timeline";
 import type { VideoDraft, VideoJob, VideoProject } from "@/media-editing/contract";
 import { showToast } from "@/utils/toast";
+import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DoneMark, JobBar } from "../_shared/controls";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 
@@ -30,14 +34,14 @@ function KeyframePreview({ project, range }: { project: VideoProject; range: Spa
   }, [project.id, range.start, last]);
   return <div className="flex flex-wrap gap-3" data-testid="trim-copy-frames">
     {[range.start, last].map((at, i) => <div key={i} className="flex items-center gap-2">
-      <div className="h-14 w-24 overflow-hidden rounded-md bg-muted">{images[i] && <img className="size-full object-contain" alt={t("trim.frame")} src={images[i]} />}</div>
+      <div className="h-14 w-24 overflow-hidden rounded-md bg-muted">{images[i] && <motion.img initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }} className="size-full object-contain" alt={t("trim.frame")} src={images[i]} />}</div>
       <span className="tabular-nums">{i ? t("trim.lastFrame") : t("trim.firstFrame")} · {formatTime(at)}</span>
     </div>)}
   </div>;
 }
 
-export function ExportPanel({ project, draft, busy, setBusy, stop, captions }: {
-  project: VideoProject; draft: VideoDraft; busy: boolean; setBusy: (value: boolean) => void; stop: () => void; captions?: Captions;
+export function ExportPanel({ project, draft, busy, setBusy, stop, captions, setAudio }: {
+  project: VideoProject; draft: VideoDraft; setAudio: (value: number | null) => void; busy: boolean; setBusy: (value: boolean) => void; stop: () => void; captions?: Captions;
 }) {
   const { t } = useTranslation("recorder");
   const api = window.videoTrimmer!;
@@ -77,8 +81,8 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions }: {
     } catch { showToast(t("trim.exportError"), "error"); }
   }
   const delta = (n: number) => (n >= 0 ? "+" : "") + Math.round(n * 1000 / RATE) + " ms";
-  return <ToolPanel icon={Download} title={t("editor.export")} bodyClassName="space-y-3 p-3 text-xs"
-    actions={busy ? <Button size="sm" variant="outline" data-testid="trim-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.elapsed ?? 0} s</Button> :
+  return <ToolPanel icon={Download} title={t("editor.export")} bodyClassName="p-3 text-xs"
+    actions={busy ? <Button size="sm" variant="outline" className="tabular-nums" data-testid="trim-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.elapsed ?? 0} s</Button> :
       <Button size="sm" data-testid="trim-export" disabled={!plans.length || !!issue || (copy && confirmed !== signature)} onClick={() => void start()}>
         <Download />{t("editor.export")} · {formatTime(plans.reduce((sum, p) => sum + duration(p.parts), 0))}
       </Button>}>
@@ -97,6 +101,13 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions }: {
           <SelectItem value="split">{t("trim.splitFiles")}</SelectItem>
         </SelectContent>
       </Select>
+      <Select value={String(draft.audio ?? -1)} disabled={busy} onValueChange={value => setAudio(+value < 0 ? null : +value)}>
+        <SelectTrigger size="sm" className="max-w-56" data-testid="trim-audio" aria-label={t("trim.audio")}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {project.audioTracks.map(a => <SelectItem key={a.index} value={String(a.index)}>{t("trim.audio")} {a.label}</SelectItem>)}
+          <SelectItem value="-1">{t("trim.noAudio")}</SelectItem>
+        </SelectContent>
+      </Select>
       {!copy && <Select value={quality} disabled={busy} onValueChange={v => setQuality(v as typeof quality)}>
         <SelectTrigger aria-label={t("trim.quality")} size="sm"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value="standard">{t("trim.standard")}</SelectItem><SelectItem value="high">{t("trim.high")}</SelectItem></SelectContent>
@@ -106,35 +117,39 @@ export function ExportPanel({ project, draft, busy, setBusy, stop, captions }: {
         <FolderOpen /><span className="truncate">{directory ?? t("editor.folder")}</span>
       </Button>
     </div>
-    <div className="space-y-1 leading-5 text-muted-foreground">
+    <div className="space-y-1 pt-3 leading-5 text-muted-foreground">
       <p>{copy ? t("trim.copyHint") : t("trim.exactHint")}</p>
       <p>{t("trim.streams", { audio: project.audioTracks.length, subs: project.embedded, chapters: project.chapters })}
-        {" · "}{draft.audio === null ? t("trim.noAudio") : project.audioTracks.find(a => a.index === draft.audio)?.label}
         {" · HDR "}{project.hdr === "none" ? "—" : project.hdr + " · " + t("trim.hdrHint")}</p>
       {captions && <p>{t("trim.sidecars")} · {t("trim.review")} {reviews}</p>}
     </div>
-    {!plans.length || issue ? <div role="alert" data-testid="trim-plan-issue" className="flex flex-wrap items-center gap-2 text-amber-700 dark:text-amber-400">
-      <p>{issue === "frames" ? t("trim.copyFrames") : issue === "audio" ? t("trim.copyAudio") : issue === "codec" ? t("trim.badAudio") : t("trim.noPlan")}</p>
-      {copy && project.exact && <Button size="sm" variant="outline" disabled={busy} data-testid="trim-use-exact"
-        onClick={() => { setMode("exact"); setConfirmed(""); }}>{t("trim.useExact")}</Button>}
-    </div> : copy && <>
-      <div data-testid="trim-bounds" className="max-h-32 overflow-auto rounded-lg border bg-muted/40 p-2 text-xs tabular-nums">
-        {plans.map(({ parts: [actual], wanted: [wanted] }, i) => <div key={i} className="py-1">
-          {formatTime(wanted.start)} – {formatTime(wanted.end)} → <strong>{formatTime(actual.start)} – {formatTime(actual.end)}</strong>
-          {"  ("}{delta(actual.start - wanted.start)} / {delta(actual.end - wanted.end)}{")"}
-        </div>)}
-      </div>
-      {plans.length === 1 && <KeyframePreview project={project} range={plans[0].parts[0]} />}
-      <label className="flex items-center gap-2"><input type="checkbox" data-testid="trim-confirm" checked={confirmed === signature} disabled={busy}
-        onChange={e => setConfirmed(e.target.checked ? signature : "")} />{t("trim.confirm")}</label>
-    </>}
-    {busy && <progress value={job?.progress ?? 0} max={100} className="h-1 w-full" />}
-    {job?.failure && <p role="alert" className="text-destructive">{t("trim.exportError")}</p>}
-    {job?.cancelled && <p role="status">{t("editor.cancelled")}</p>}
-    {!!job?.files.length && <div data-testid="trim-outputs" className="flex flex-wrap items-center gap-1 border-t pt-2">
-      {job.files.map((file, i) => <Button className="min-w-0 max-w-full" variant="ghost" size="sm" key={file}
-        onClick={() => void api.reveal(i).catch(() => showToast(t("editor.outputError"), "error"))}><FolderOpen /><span className="truncate">{file}</span></Button>)}
-      <span className="ml-auto text-muted-foreground">{job.elapsed} s</span>
-    </div>}
+    <DialogTransition transitionKey={!plans.length || issue ? issue ?? "none" : copy ? "bounds" : ""} stageClassName="space-y-3 pt-3">
+      {!plans.length || issue ? <div role="alert" data-testid="trim-plan-issue" className="flex flex-wrap items-center gap-2 text-amber-700 dark:text-amber-400">
+        <p>{issue === "frames" ? t("trim.copyFrames") : issue === "audio" ? t("trim.copyAudio") : issue === "codec" ? t("trim.badAudio") : t("trim.noPlan")}</p>
+        {copy && project.exact && <Button size="sm" variant="outline" disabled={busy} data-testid="trim-use-exact"
+          onClick={() => { setMode("exact"); setConfirmed(""); }}>{t("trim.useExact")}</Button>}
+      </div> : copy ? <>
+        <div data-testid="trim-bounds" className="max-h-32 overflow-auto rounded-lg border bg-muted/40 p-2 text-xs tabular-nums">
+          {plans.map(({ parts: [actual], wanted: [wanted] }, i) => <div key={i} className="py-1">
+            {formatTime(wanted.start)} – {formatTime(wanted.end)} → <strong>{formatTime(actual.start)} – {formatTime(actual.end)}</strong>
+            {"  ("}{delta(actual.start - wanted.start)} / {delta(actual.end - wanted.end)}{")"}
+          </div>)}
+        </div>
+        {plans.length === 1 && <KeyframePreview project={project} range={plans[0].parts[0]} />}
+        <label className="flex w-fit cursor-pointer items-center gap-2 pb-px pl-px"><Checkbox data-testid="trim-confirm" checked={confirmed === signature} disabled={busy}
+          onCheckedChange={value => setConfirmed(value === true ? signature : "")} />{t("trim.confirm")}</label>
+      </> : null}
+    </DialogTransition>
+    <DialogTransition transitionKey={busy ? "busy" : job?.failure ? "failure" : job?.cancelled ? "cancelled" : job?.files.join() ?? ""} stageClassName="pt-3">
+      {busy ? <JobBar value={job?.progress ?? 0} label={t("editor.export")} />
+        : job?.failure ? <p role="alert" className="text-destructive">{t("trim.exportError")}</p>
+        : job?.cancelled ? <p role="status">{t("editor.cancelled")}</p>
+        : job?.files.length ? <div data-testid="trim-outputs" className="flex flex-wrap items-center gap-1 border-t pt-2.5">
+          <DoneMark />
+          {job.files.map((file, i) => <Button className="min-w-0 max-w-full" variant="ghost" size="sm" key={file} title={t("item.reveal")}
+            onClick={() => void api.reveal(i).catch(() => showToast(t("editor.outputError"), "error"))}><FolderOpen /><span className="truncate">{file}</span></Button>)}
+          <span className="ml-auto tabular-nums text-muted-foreground">{job.elapsed} s</span>
+        </div> : null}
+    </DialogTransition>
   </ToolPanel>;
 }

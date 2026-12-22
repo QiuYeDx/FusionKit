@@ -37,6 +37,12 @@ describe("tool boolean controls", () => {
 
   it("keeps checkboxes for selections and explicit staged confirmations", () => {
     expect(collectCheckboxConsumers(toolsRoot).sort()).toEqual([
+      // Which original tracks go to the trash, and whether a recovery keeps them: staged in the confirmation.
+      "Media/AudioRecorder/RecordingsList.tsx",
+      // Selects the lines to keep.
+      "Media/VideoTrimmer/CaptionPanel.tsx",
+      // Confirms the real bounds of a keyframe copy before it can be exported.
+      "Media/VideoTrimmer/ExportPanel.tsx",
       // Name translator rows select which entries are renamed.
       "Rename/NameTranslator/components/EntryRow.tsx",
       "Subtitle/LocalSubtitleTranscriber/index.tsx",

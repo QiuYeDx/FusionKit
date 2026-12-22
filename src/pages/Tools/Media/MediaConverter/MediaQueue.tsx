@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AnimatePresence } from "motion/react";
 import { useLocation } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Check, Eraser, Info, ListVideo, LoaderCircle, Play, Square, TriangleAlert } from "lucide-react";
@@ -596,8 +597,9 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
       className="media-queue"
     >
       <StudioTaskQueue data-testid="media-queue" aria-label={t("queue.title")}>
-        {items.map(item => <MediaQueueRow
+        <AnimatePresence initial={false}>{items.map(item => <MediaQueueRow
           key={item.id}
+          still={items.length > 40}
           item={item}
           controller={controller}
           planSettings={planSettings}
@@ -606,7 +608,7 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
           onStart={onStart}
           startDisabled={startDisabled}
           onDetails={onDetails}
-        />)}
+        />)}</AnimatePresence>
       </StudioTaskQueue>
     </ToolPanel>
     <StartConfirmDialog flow={flow} items={items} settings={flow.review?.override ?? settings} />

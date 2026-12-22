@@ -11,6 +11,8 @@ import { ToolDetailLayout } from "../../_shared/ui/ToolDetailLayout";
 import { useToolFileDropTarget } from "../../_shared/ui/ToolFileDropScope";
 import { ToolFilePickerSurface } from "../../_shared/ui/ToolFilePickerSurface";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
+import { Arrive } from "../_shared/controls";
+import { UnsupportedTool } from "../_shared/UnsupportedTool";
 import { Workspace } from "./Workspace";
 
 export default function AudioEditor() {
@@ -60,7 +62,7 @@ export default function AudioEditor() {
     </Button> : null} />;
   return <div data-testid="audio-editor" {...dropProps}>
     <ToolDetailLayout header={header} aside={null} asideClassName="hidden" className="lg:[&>div.grid]:grid-cols-1">
-      {!api?.supported ? <p>{t("unsupported.title")}</p> : !project ? <>
+      {!api?.supported ? <UnsupportedTool /> : !project ? <>
         {missing && <div className="flex flex-wrap items-center gap-3 text-sm" role="alert">
           {t("editor.missing")}<Button variant="outline" size="sm" data-testid="editor-relink" disabled={loading} onClick={() => void open(undefined, true)}>{t("editor.relink")}</Button>
         </div>}
@@ -68,7 +70,7 @@ export default function AudioEditor() {
           description={t("editor.types")} icon={<AudioLines />} actionLabel={loading ? t("editor.loading") : t("editor.open")}
           disabled={loading} dragging={dragging} onSelect={() => void open()} />
       </> : choose || !project.edit || !track ?
-        <ToolPanel title={project.name} icon={AudioLines} bodyClassName="flex flex-col gap-2 p-4">
+        <Arrive key="tracks"><ToolPanel title={project.name} icon={AudioLines} bodyClassName="flex flex-col gap-2 p-4">
           <p className="text-sm text-muted-foreground">{t("editor.pickTrack")}</p>
           {project.tracks.map((item, i) => <Button variant="outline" key={item.index} data-testid="editor-track" className="justify-start"
             onClick={() => {
@@ -77,9 +79,9 @@ export default function AudioEditor() {
             }}>
             <AudioLines /><span className="truncate">{i + 1} · {item.label}</span><span className="ml-auto">{formatTime(item.frames)}</span>
           </Button>)}
-        </ToolPanel> :
-        <Workspace key={project.id + track.index} project={project} track={track} busy={busy} setBusy={setBusy}
-          chooseTrack={(edit, directory, captions) => { setProject({ ...project, edit, directory, captions }); setChoose(true); }} />}
+        </ToolPanel></Arrive> :
+        <Arrive key={project.id + track.index}><Workspace project={project} track={track} busy={busy} setBusy={setBusy}
+          chooseTrack={(edit, directory, captions) => { setProject({ ...project, edit, directory, captions }); setChoose(true); }} /></Arrive>}
     </ToolDetailLayout>
   </div>;
 }

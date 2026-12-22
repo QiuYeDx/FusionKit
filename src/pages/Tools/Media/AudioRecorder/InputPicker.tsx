@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import type { RecorderController } from "@/services/audio-recorder/controller";
 import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
+import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 
 export function InputPicker({ input, dual, locked, label, controller, onListing }: {
@@ -30,14 +31,16 @@ export function InputPicker({ input, dual, locked, label, controller, onListing 
   }, [controller, generation, input, locked, onListing]);
 
   const missing = inputId !== "default" && !devices.some(item => item.id === inputId);
-  return <div className="flex min-w-0 flex-col gap-2.5 border-b pb-3">
+  return <div className="min-w-0 border-b pb-3">
     <ToolRadioButtonGroup value={dual ? "dual" : input ? "input" : "system"} ariaLabel={t("input.title")} disabled={locked || (input && state === "loading")}
       options={[
         { value: "system", label: <span className="flex items-center gap-1.5"><Monitor className="size-3.5" />{t("input.system")}</span>, testId: "recorder-source-system" },
         { value: "input", label: <span className="flex items-center gap-1.5"><Mic className="size-3.5" />{t("input.source")}</span>, testId: "recorder-source-input" },
         { value: "dual", label: <span className="flex items-center gap-1.5"><AudioLines className="size-3.5" />{t("dual.title")}</span>, testId: "recorder-source-dual" },
       ]} onValueChange={next => setInputMode(next !== "system", next === "dual")} />
-    {input && (locked ? <span data-testid="recorder-active-device" className="truncate text-xs text-muted-foreground" title={label}>{label || t("input.connecting")}</span>
+    <DialogTransition transitionKey={locked ? "device" : "devices"} className="-mx-1" stageClassName="px-1 pt-2.5 pb-1">
+      {!input ? null : locked ? <p data-testid="recorder-active-device" className="flex h-8 items-center gap-1.5 text-xs text-muted-foreground" title={label}>
+        <Mic aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{label || t("input.connecting")}</span></p>
       : <>
         <div className="flex min-w-0 items-center gap-2">
           <Select value={inputId} onValueChange={setInputId} disabled={state === "loading"}>
@@ -54,9 +57,10 @@ export function InputPicker({ input, dual, locked, label, controller, onListing 
           </Button>
         </div>
         {state !== "loading" && (state === "error" || missing || !devices.length) &&
-          <p className="text-xs text-amber-700 dark:text-amber-400" role="status">
+          <p className="pt-2 text-xs text-amber-700 dark:text-amber-400" role="status">
             {t(state === "error" ? "errors.input_failed" : missing ? "errors.input_missing" : "input.unknown")}
           </p>}
-      </>)}
+      </>}
+    </DialogTransition>
   </div>;
 }
