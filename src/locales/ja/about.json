@@ -58,6 +58,6 @@
     "pkg": "パッケージマネージャ",
     "ui": "UI"
   },
-  "license_note": "本プロジェクトは PolyForm Noncommercial License 1.0.0 で公開されており、非商用利用のみ許可されています。",
+  "license_note": "本プロジェクトは PolyForm Noncommercial License 1.0.0 で公開されており、非商用利用のみ許可されています。同梱の FFmpeg などのサードパーティ製コンポーネントには、それぞれのライセンスが適用されます。",
   "eyebrow": "バージョンと情報"
 }

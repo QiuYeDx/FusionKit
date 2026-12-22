@@ -7,10 +7,10 @@ import { exportAudio, peaks, render, type Input } from '../../electron/main/audi
 import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime';
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
 import { initialEdit, RATE } from '../../src/audio-editor/timeline';
-import { BUNDLED_FFMPEG, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, BUNDLED_FFMPEG, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
 import { createTestRun } from '../support/testRun';
 
-describe.runIf(process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E === '1')('continuous decode reference', () => {
+describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('continuous decode reference', () => {
   it.each([['mp3','libmp3lame',44100], ['m4a','aac',44100], ['wav','pcm_s16le',48000]] as const)(
     'preserves %s waveform across preview blocks, export blocks and fractional seams', async (ext, codec, sampleRate) => {
       const run = await createTestRun(path.resolve('test-results/audio-editor'), 'decode-');

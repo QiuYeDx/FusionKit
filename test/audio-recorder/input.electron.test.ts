@@ -2,11 +2,11 @@ import { mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { launchMediaApp, openRoute, setAppearance, settle, stubDialogs } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, launchMediaApp, openRoute, setAppearance, settle, stubDialogs } from '../media-converter/helpers/media-ui';
 import { parseWavHeader } from '../../electron/main/audio-recorder/wav';
 
 const route = '/tools/media/recorder';
-const enabled = process.platform === 'win32' && process.env.FUSIONKIT_RECORDER_INPUT_E2E === '1';
+const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_RECORDER_INPUT_E2E === '1';
 describe.runIf(enabled)('audio input in Electron', () => {
   it.each(['chromium', 'synthetic'])('tests and records an explicitly selected %s input', async backend => {
     const previous = process.env.FUSIONKIT_TEST_RECORDER_SOURCE;

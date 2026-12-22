@@ -103,8 +103,10 @@ Group terms, translation requirements and background into a collection per title
 | **Subtitle format conversion** | Converts between SRT, VTT, LRC, ASS, SSA and SBV, keeping ASS / SSA styling and alignment where possible |
 | **Subtitle language extraction** | Extracts one language from bilingual subtitles, keeping the original format |
 | **Local subtitle transcription** | Batch-transcribes audio and video to SRT / LRC with local Whisper models and can hand the results to subtitle translation |
-| **Media Converter** (Windows) | Compresses video, converts formats and extracts audio; three levels from best quality to smallest size, hardware encoders when available, everything on your computer |
-| **Audio Recorder** (Windows / macOS 14.2+) | Record system sound or a selected microphone or line input. Check levels for 10 seconds, start and stop automatically, recover interrupted recordings and send audio for transcription. Save M4A, FLAC or WAV, plus MP3 and Opus on Windows. The global start shortcut records system sound only. |
+| **Media Converter** | Compresses video, converts formats and extracts audio; three levels from best quality to smallest size, hardware encoders when available, everything on your computer |
+| **Audio Recorder** (Windows / macOS 14.2+) | Record system sound, a microphone or line input, or both at once with the two original tracks kept. Check levels for 10 seconds, start and stop automatically, recover interrupted recordings and send audio for transcription. Save M4A, FLAC or WAV, plus MP3 and Opus on Windows. The global start shortcut records system sound only. |
+| **Audio Editor** | Delete, keep or split parts on the waveform and hear the joint before exporting. Opens recordings, audio files or one audio track of a video, and can select by subtitle line. The original file never changes |
+| **Video Trimmer** | Pick start and end frame by frame and keep or remove several parts. Re-encode for exact cuts, or cut quickly at keyframes. Subtitle times are remapped to the result |
 | **File and folder name translation** | AI-translates the names you select; review and edit before renaming. Renames run deepest-first, roll back on failure and can be undone |
 | **Long text translation** (Beta) | TXT, Markdown or pasted text, read side by side segment by segment; sample runs, re-translate or lock single segments, pause and resume, re-translate from any segment, export translation only or bilingual |
 
@@ -264,7 +266,7 @@ node scripts/readme-screenshots/capture.mjs en
 
 ## License
 
-FusionKit is released under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may read, use, modify and share the source, **for noncommercial purposes only**. Third-party components shipped with the app keep their own licenses.
+FusionKit is released under the [PolyForm Noncommercial License 1.0.0](LICENSE): you may read, use, modify and share the source, **for noncommercial purposes only**. Third-party components shipped with the app keep their own licenses; those of FFmpeg and its libraries are listed in the [media component notices](public/licenses/media-tools.md).
 
 ## Acknowledgements
 

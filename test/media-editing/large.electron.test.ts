@@ -5,9 +5,10 @@ import { expect, it } from 'vitest';
 import { fingerprint } from '../../electron/main/media-editing/files';
 import { initialEdit, RATE } from '../../src/audio-editor/timeline';
 import { createTestRun } from '../support/testRun';
-import { launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, settle } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, settle } from '../media-converter/helpers/media-ui';
+import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 
-const enabled = process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E === '1';
+const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1';
 const route = '/tools/media/trimmer';
 
 it.runIf(enabled)('migrates the old inline audio last.json without losing track choice, captions or cuts', async () => {
@@ -48,7 +49,7 @@ it.runIf(enabled)('migrates the old inline audio last.json without losing track 
 it.runIf(enabled)('migrates 100k inline cues, drags across 32 cuts, previews and restores without rewriting caption text', async () => {
   const run = await createTestRun(path.resolve('test-results/media-round3'), 'scale-');
   const directory = path.join(run, 'profile', 'video-trimmer');
-  const file = await makeMedia(run, 'video.mp4', [...lavfi.video({ seconds: 32 }), '-c:v','libopenh264','-b:v','400k','-g','50']);
+  const file = await makeMedia(run, 'video.mp4', [...lavfi.video({ seconds: 32 }), '-c:v',FIXTURE_H264,'-b:v','400k','-g','50']);
   const key = await fingerprint(file);
   const parts = Array.from({ length: 32 }, (_, i) => ({ start: i * RATE, end: (i + 1) * RATE }));
   const cues = Array.from({ length: 100000 }, (_, i) => ({ start: i * 15, end: i * 15 + 20, text: '大工程测试 ' + i }));

@@ -2,13 +2,13 @@ import { once } from 'node:events';
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { launchMediaApp, openRoute, setAppearance, settle, shellCalls, stubDialogs, stubShell, waitForApp } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, launchMediaApp, openRoute, setAppearance, settle, shellCalls, stubDialogs, stubShell, waitForApp } from '../media-converter/helpers/media-ui';
 import { createTestRun } from '../support/testRun';
 import { parseWavHeader, wavHeader, WAV_HEADER_BYTES } from '../../electron/main/audio-recorder/wav';
 import { SessionStore } from '../../electron/main/audio-recorder/store';
 
 // Explicit opt-in. Only terminate the Electron child launched here, after verifying the profile and PID.
-const enabled = process.platform === 'win32' && process.env.FUSIONKIT_RECORDER_RECOVERY_E2E === '1';
+const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_RECORDER_RECOVERY_E2E === '1';
 const route = '/tools/media/recorder';
 describe.runIf(enabled)('recorder process recovery', () => {
   it('cancels a pending capture and requires a decision before recovering unknown stems', async () => {
@@ -71,7 +71,7 @@ describe.runIf(enabled)('recorder process recovery', () => {
       await writeFile(target, mix);
       await page.getByTestId('recorder-item-more').click();
       await page.getByTestId('recorder-item-trash').click();
-      await page.getByRole('dialog').getByRole('button', { name: '移到回收站' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: process.platform === 'darwin' ? '移到废纸篓' : '移到回收站' }).click();
       await page.locator('[data-sonner-toast]', { hasText: '无法确认这是原来保存的文件' }).waitFor({ timeout: 6000 });
       expect((await shellCalls(app)).filter(call => call.kind === 'trashItem')).toEqual([]);
       expect((await readFile(target)).equals(mix)).toBe(true);

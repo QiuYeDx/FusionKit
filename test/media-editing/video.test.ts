@@ -6,13 +6,14 @@ import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
 import { indexVideo, exportVideos, previewVideo, type VideoInput } from '../../electron/main/media-editing/video';
 import { createTestRun } from '../support/testRun';
-import { BUNDLED_FFMPEG, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, BUNDLED_FFMPEG, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 
-describe.runIf(process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E === '1')('timestamp-verified exports', () => {
+describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('timestamp-verified exports', () => {
   it('verifies VFR frame presentation times and supports cancellation before publication', async () => {
     const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'engine-');
     const file = await makeMedia(run, 'input.mp4', [...lavfi.video({ seconds: 12, rate: 30, size: '640x360' }),
-      '-vf', "select='if(lt(t,5),not(mod(n,3)),1)'", '-fps_mode','vfr','-c:v','libopenh264','-b:v','1M','-g','90']);
+      '-vf', "select='if(lt(t,5),not(mod(n,3)),1)'", '-fps_mode','vfr','-c:v',FIXTURE_H264,'-b:v','1M','-g','90']);
     const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run,'work') });
     const prober = new MediaProber({ runtime });
     const result = await prober.probe(file);

@@ -12,7 +12,7 @@ describe("help navigation", () => {
     expect(helpAnchorId("download-failed")).toBe("help-download-failed");
     expect(HELP_SECTION_IDS).toEqual([
       "quick-start", "cannot-open", "models-and-cost", "download-failed",
-      "transcription-failed", "proxy", "external-agent", "system-requirements",
+      "transcription-failed", "recording", "proxy", "external-agent", "system-requirements",
     ]);
   });
 

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,6 +9,9 @@ import { releaseFiles, startReleaseServer, type ReleaseServer } from './app-upda
 
 const artifacts = path.resolve('test-results/update-dialog');
 const skip = process.platform === 'linux' || process.env.CODEX_SANDBOX === 'seatbelt' || process.env.FUSIONKIT_SKIP_E2E === '1';
+
+/** Without the built overwrite component FusionKit refuses to install an update, by design (overwriteProductionRuntime.test.ts). */
+const cannotInstall = !existsSync(path.resolve('build/local-subtitle-resources/local-subtitle'));
 
 const CHANGELOG = ['# Changelog', '', '## [9.9.9] - 2026-10-20', '', '### 新功能', '- 应用内下载并安装更新', '- 连不上 GitHub 时自动改用国内镜像', ''].join('\n');
 
@@ -53,7 +57,7 @@ async function checkFromAbout(page: Page) {
 afterEach(async () => { await closeAllServers(); });
 
 describe.skipIf(skip)('update dialog', () => {
-  it('finds a new version through a mirror at launch, downloads it with progress and restarts into the installer', async () => {
+  it.skipIf(cannotInstall)('finds a new version through a mirror at launch, downloads it with progress and restarts into the installer', async () => {
     await mkdir(artifacts, { recursive: true });
     const root = await createTestRun(artifacts);
     const files = releaseFiles('9.9.9', 3 * 1024 * 1024);
@@ -278,7 +282,7 @@ describe.skipIf(skip)('update dialog', () => {
     }
   }, 120_000);
 
-  it('offers "restart FusionKit" when the installer did not take over', async () => {
+  it.skipIf(cannotInstall)('offers "restart FusionKit" when the installer did not take over', async () => {
     await mkdir(artifacts, { recursive: true });
     const root = await createTestRun(artifacts);
     const server = await startReleaseServer(releaseFiles(), {});

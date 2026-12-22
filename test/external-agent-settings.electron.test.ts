@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { _electron as electron, expect as uiExpect, type ElectronApplication, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { EXTERNAL_PERMISSION_CODES } from '@/agent/external/contract';
 
 const artifacts = path.resolve('test-results/external-agent-settings');
 
@@ -103,7 +104,7 @@ describe('external agent settings', () => {
 
       // Desktop clients. Claude Desktop only takes the stdio bridge; FusionKit writes its entry into each
       // client's own file, keeping the other entries and a backup, and leaves an unreadable file alone.
-      const claudeFile = path.join(home, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json');
+      const claudeFile = path.join(home, ...(process.platform === 'darwin' ? ['Library', 'Application Support'] : ['AppData', 'Roaming']), 'Claude', 'claude_desktop_config.json');
       await mkdir(path.dirname(claudeFile), { recursive: true });
       await writeFile(claudeFile, JSON.stringify({ mcpServers: { other: { command: 'other-server' } } }, null, 2));
       await page.getByRole('tab', { name: 'Claude 桌面端' }).click();
@@ -192,7 +193,7 @@ describe('external agent settings', () => {
       await page.locator('#setting-external-trust-custom').click();
       const permissions = page.getByTestId('setting-external-permissions');
       await uiExpect(permissions).toBeVisible();
-      await uiExpect(page.getByTestId('setting-external-permission')).toHaveCount(13);
+      await uiExpect(page.getByTestId('setting-external-permission')).toHaveCount(EXTERNAL_PERMISSION_CODES.length);
       await page.getByTestId('setting-external-permission-import_studio_subtitles-deny').click();
       await expect.poll(async () => (await savedSettings())?.permissions.import_studio_subtitles).toBe('deny');
       const denied = await claude.callTool({ name: 'import_studio_subtitles', arguments: { paths: [root] } }) as { isError?: boolean; content: { text: string }[] };

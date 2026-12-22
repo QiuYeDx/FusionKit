@@ -1,10 +1,13 @@
 import {
+  AudioLines,
   BookOpen,
   Check,
   Clapperboard,
   FileInput,
   FilePenLine,
   FileText,
+  FileVideo,
+  Film,
   HardDrive,
   Headphones,
   KeyRound,
@@ -12,16 +15,17 @@ import {
   LayoutPanelLeft,
   ListChecks,
   ListTodo,
-  Plus,
-  Plug,
+  type LucideIcon,
   Mic,
+  Plug,
+  Plus,
   RefreshCw,
+  Scissors,
   ShieldCheck,
   Sparkles,
   SquareTerminal,
   Undo2,
   Wrench,
-  type LucideIcon,
 } from 'lucide-react'
 import { AnimatePresence, motion, useInView, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
@@ -40,6 +44,10 @@ const TOOL_ICONS: Record<ToolKey, LucideIcon> = {
   transcribe: Clapperboard,
   rename: FilePenLine,
   longText: BookOpen,
+  media: FileVideo,
+  recorder: AudioLines,
+  audioEditor: Scissors,
+  trimmer: Film,
 }
 
 export function Pillars() {
@@ -496,7 +504,7 @@ export function Tools() {
           })}
           <motion.li
             variants={item}
-            // Six tools leave two cells: the extras fill them, so both rows end flush.
+            // Ten tools leave two cells: the extras fill them, so every row ends flush.
             className="flex h-full flex-col rounded-2xl border border-dashed p-6 sm:col-span-2"
           >
             <Plus className="size-5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />

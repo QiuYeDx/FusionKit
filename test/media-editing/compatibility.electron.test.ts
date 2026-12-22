@@ -2,17 +2,18 @@ import path from 'node:path';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { dropFiles, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, settle, stubDialogs } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, dropFiles, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, settle, stubDialogs } from '../media-converter/helpers/media-ui';
+import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 
 const route = '/tools/media/trimmer';
-const enabled = process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E === '1';
+const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1';
 
 describe.runIf(enabled)('trim preflight and shared clocks in Electron', () => {
   it('blocks unsafe keyframes and missing audio before confirmation, then switches to exact export', async () => {
     const run = await createTestRun(path.resolve('test-results/media-round3'), 'preflight-');
     const video = await makeMedia(run, 'bframes.mp4', [...lavfi.video({ seconds: 8 }), '-c:v', 'mpeg4', '-bf', '2', '-g', '50']);
     const delayed = await makeMedia(run, 'delayed.mp4', [...lavfi.video({ seconds: 8 }), '-itsoffset', '1.5', ...lavfi.tone({ seconds: 6 }),
-      '-c:v','libopenh264','-b:v','500k','-g','50','-c:a','aac']);
+      '-c:v',FIXTURE_H264,'-b:v','500k','-g','50','-c:a','aac']);
     const sub = path.join(run, 'lines.srt');
     await writeFile(sub, '1\n00:00:00,010 --> 00:00:00,015\n短句\n\n2\n00:00:01,500 --> 00:00:02,000\n开始发声\n');
     const media = await launchMediaApp({ run, size: { width: 1100, height: 880 } });

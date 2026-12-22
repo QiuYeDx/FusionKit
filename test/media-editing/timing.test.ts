@@ -9,9 +9,10 @@ import { render, peaks, exportAudio } from '../../electron/main/audio-editor/ren
 import { initialEdit, RATE } from '../../src/audio-editor/timeline';
 import { copyIssue, mapCaptions } from '../../src/media-editing/timeline';
 import { createTestRun } from '../support/testRun';
-import { makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 
-describe.runIf(process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E === '1')('video clocks and stream copy preflight', () => {
+describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('video clocks and stream copy preflight', () => {
   it.each(['bframes', 'delayed', 'mp4', 'mkv', 'fractional-mkv', 'fractional-mp4'])('guards %s and checks the resulting frames', async kind => {
     const run = await createTestRun(path.resolve('test-results/media-round3'), 'cuts-');
     const b = kind === 'bframes', late = kind === 'delayed';
@@ -19,7 +20,7 @@ describe.runIf(process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E ==
     const file = await makeMedia(run, 'test.' + (kind.endsWith('mkv') ? 'mkv' : 'mp4'), [
       '-f','lavfi','-i','testsrc2=size=320x180:rate=' + fps + ':duration=8',
       ...(late ? ['-itsoffset', '1.5'] : []), ...lavfi.tone({ seconds: late ? 6 : 8 }),
-      '-c:v', b ? 'mpeg4' : 'libopenh264', '-b:v','500k','-g','50', ...(b ? ['-bf','2'] : []), '-c:a','aac']);
+      '-c:v', b ? 'mpeg4' : FIXTURE_H264, '-b:v','500k','-g','50', ...(b ? ['-bf','2'] : []), '-c:a','aac']);
     const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
     const prober = new MediaProber({ runtime });
     try {
@@ -53,7 +54,7 @@ describe.runIf(process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E ==
       ...(early ? ['-itsoffset', '1'] : []), ...lavfi.video({ seconds }),
       ...(late || long ? ['-itsoffset', long ? '31.5' : '1.5'] : []), ...lavfi.tone({ seconds: kind === 'short' ? 2 : 6 }),
       ...lavfi.tone({ seconds: seconds + 1, frequency: 880 }), '-map','0:v','-map','1:a','-map','2:a',
-      '-c:v','libopenh264','-b:v','400k','-c:a','aac']);
+      '-c:v',FIXTURE_H264,'-b:v','400k','-c:a','aac']);
     const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
     const prober = new MediaProber({ runtime });
     try {

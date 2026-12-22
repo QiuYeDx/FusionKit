@@ -1,6 +1,5 @@
 import { createServer as createNetServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { _electron as electron, expect as uiExpect, type ElectronApplication, type Page } from '@playwright/test';
@@ -85,7 +84,8 @@ function seededHistory(now: number): string {
 describe('external agent activity', () => {
   it('records what external agents did, tells the user about changes made without asking, and keeps the record across restarts', async () => {
     await mkdir(artifacts, { recursive: true });
-    const root = await mkdtemp(path.join(os.tmpdir(), 'fusionkit-external-activity-'));
+    // Not the system's temporary folder: on macOS it is under /var, where FusionKit refuses to rename.
+    const root = await mkdtemp(path.join(artifacts, 'activity-'));
     const profile = path.join(root, 'profile');
     const subtitles = path.join(root, 'subtitles');
     const classic = path.join(root, 'classic');

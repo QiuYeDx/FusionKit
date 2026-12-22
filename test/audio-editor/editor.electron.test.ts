@@ -2,11 +2,15 @@ import path from 'node:path';
 import { readFile, readdir, rename } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, setWindowSize, settle, stubDialogs } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, setWindowSize, settle, stubDialogs } from '../media-converter/helpers/media-ui';
 import { parseWavHeader } from '../../electron/main/audio-recorder/wav';
 
 const route = '/tools/media/editor';
-const enabled = process.platform === 'win32' && process.env.FUSIONKIT_EDITOR_E2E === '1';
+const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_EDITOR_E2E === '1';
+// Edited copies are WAV only on a Mac.
+const mac = process.platform === 'darwin';
+const formats = mac ? ['WAV'] : ['FLAC', 'MP3'];
+const copy = 'music-剪辑.' + formats[0].toLowerCase();
 describe.runIf(enabled)('audio editor in Electron', () => {
   it('returns continuous MP3 samples through the preview bridge and the exported WAV', async () => {
     const run = await createTestRun(path.resolve('test-results/audio-editor'), 'seams-');
@@ -111,7 +115,8 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await id('scope').click();
       await page.getByRole('option').last().click();
       await id('export').click();
-      await id('output').waitFor();
+      // The first copy stays listed until this export ends.
+      await expect.poll(() => id('output').allTextContents()).toEqual([expect.stringContaining('旁白-剪辑 (1).wav')]);
       expect(await readdir(path.dirname(file))).toHaveLength(3);
       const name = (await readdir(path.dirname(file))).find(name => name.includes('剪辑') && name !== path.basename(copy))!;
       expect(name).toBe('旁白-剪辑 (1).wav');
@@ -194,7 +199,7 @@ describe.runIf(enabled)('audio editor in Electron', () => {
     } finally { await again.close(); }
   }, 100000);
 
-  it('renders MP3 and FLAC, restores per-source edits, protects against changed media and forged requests', async () => {
+  it('renders the offered formats, restores per-source edits, protects against changed media and forged requests', async () => {
     const run = await createTestRun(path.resolve('test-results/audio-editor'), 'encode-');
     const original = await makeMedia(run, 'music.mp3', [...lavfi.tone({ seconds: 36, sampleRate: 44100 }), '-ac', '2', '-c:a', 'libmp3lame']);
     const bytes = await readFile(original);
@@ -222,15 +227,18 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await id('fadeOut').click();
       const edited = await id('duration').innerText();
       await page.getByRole('button', { name: '保存到原文件夹' }).click();
-      for (const format of ['FLAC', 'MP3']) {
-        await id('format').click();
-        await page.getByRole('option', { name: new RegExp(format) }).click();
+      for (const format of formats) {
+        if (mac) expect(await id('format').isDisabled()).toBe(true);
+        else {
+          await id('format').click();
+          await page.getByRole('option', { name: new RegExp(format) }).click();
+        }
         await id('export').click();
         await expect.poll(() => id('output').allTextContents(), { timeout: 15000 }).toEqual([expect.stringContaining('music-剪辑.' + format.toLowerCase())]);
       }
       expect((await readFile(original)).equals(bytes)).toBe(true);
-      await dropFiles(page, '[data-testid=editor-timeline]', [path.join(run, 'music-剪辑.flac')]);
-      await page.getByText('music-剪辑.flac', { exact: true }).waitFor();
+      await dropFiles(page, '[data-testid=editor-timeline]', [path.join(run, copy)]);
+      await page.getByText(copy, { exact: true }).waitFor();
       expect(await id('fadeOut').isChecked()).toBe(false);
       await dropFiles(page, '[data-testid=editor-timeline]', [original]);
       await page.getByText('music.mp3', { exact: true }).waitFor();

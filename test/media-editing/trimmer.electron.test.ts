@@ -3,12 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, readdir, rename } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { BUNDLED_FFMPEG, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, setWindowSize, settle, stubDialogs } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, BUNDLED_FFMPEG, BUNDLED_FFPROBE, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, setWindowSize, settle, stubDialogs } from '../media-converter/helpers/media-ui';
+import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 
 const route = '/tools/media/trimmer';
 const srt = '1\n00:00:01,000 --> 00:00:03,000\n保留 甲\n\n2\n00:00:07,000 --> 00:00:12,000\n跨越切点\n\n3\n00:00:08,500 --> 00:00:10,500\n删除 中间\n\n4\n00:00:12,000 --> 00:00:14,000\n保留 乙\n';
-const enabled = process.platform === 'win32' && process.env.FUSIONKIT_TRIM_E2E === '1';
-const probe = (file: string) => JSON.parse(execFileSync(path.join(path.dirname(BUNDLED_FFMPEG), 'ffprobe.exe'),
+const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1';
+const probe = (file: string) => JSON.parse(execFileSync(BUNDLED_FFPROBE,
   ['-v','error','-show_streams','-show_format','-of','json',file], { windowsHide: true, encoding: 'utf8' }));
 const pcm = (file: string) => execFileSync(BUNDLED_FFMPEG, ['-v','error','-i',file,'-map','0:a','-t','2','-ac','1','-ar','48000','-f','s16le','pipe:1'], { windowsHide: true });
 
@@ -18,7 +19,7 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
     const sub = path.join(run, 'dialogue.srt');
     await writeFile(sub, srt);
     const file = await makeMedia(run, '双音轨.mp4', [...lavfi.video({ seconds: 24 }), ...lavfi.tone({ seconds: 24 }), ...lavfi.tone({ seconds: 24, frequency: 880 }),
-      '-i', sub, '-map','0:v','-map','1:a','-map','2:a','-map','3:s','-c:v','libopenh264','-g','100','-b:v','600k','-c:a','aac','-c:s','mov_text']);
+      '-i', sub, '-map','0:v','-map','1:a','-map','2:a','-map','3:s','-c:v',FIXTURE_H264,'-g','100','-b:v','600k','-c:a','aac','-c:s','mov_text']);
     const original = await readFile(file);
     const media = await launchMediaApp({ run, size: { width: 1180, height: 975 } });
     const { page, app } = media;
@@ -35,8 +36,14 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       await id('editor-' + field).press('Enter');
     }
     async function save() {
+      // The previous export stays listed until this one ends, so its files are not ours.
+      const before = (await page.evaluate(() => window.videoTrimmer!.status()))?.files ?? [];
       await id('trim-export').click();
-      await id('trim-outputs').waitFor({ timeout: 20000 });
+      await expect.poll(async () => {
+        const job = await page.evaluate(() => window.videoTrimmer!.status());
+        return !!job && !job.running && (job.failure || job.files.join() !== before.join());
+      }, { timeout: 20000 }).toBe(true);
+      await id('trim-outputs').waitFor();
       const job = await page.evaluate(() => window.videoTrimmer!.status());
       expect(job?.failure).not.toBe(true);
       return job!.files.map(n => path.join(path.dirname(file), n));
@@ -123,7 +130,7 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
   it('handles VFR, silent video, cancellation, restart, relink and audio text selection', async () => {
     const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'vfr-');
     const file = await makeMedia(run, 'vfr.mp4', [...lavfi.video({ seconds: 12, rate: 30, size: '640x360' }),
-      '-vf', "select='if(lt(t,5),not(mod(n,3)),1)'", '-fps_mode','vfr','-c:v','libopenh264','-b:v','1M','-g','90']);
+      '-vf', "select='if(lt(t,5),not(mod(n,3)),1)'", '-fps_mode','vfr','-c:v',FIXTURE_H264,'-b:v','1M','-g','90']);
     const sub = path.join(run, 'external.srt');
     await writeFile(sub, srt);
     const media = await launchMediaApp({ run });

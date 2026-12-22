@@ -393,7 +393,12 @@ export async function dropVirtualFiles(page: Page, target: string, files: { name
 
 // ── Media ──────────────────────────────────────────────────────────────────────────────────────
 
-export const BUNDLED_FFMPEG = path.resolve('build/subtitle-studio-resources/transcription/win-x64/media/ffmpeg.exe');
+/** The platforms with media tools: the audio editor, the video trimmer and their tests run on both. */
+export const MEDIA_TOOLS_HOST = process.platform === 'win32' || (process.platform === 'darwin' && process.arch === 'arm64');
+export const BUNDLED_FFMPEG = path.resolve(process.platform === 'darwin'
+  ? 'build/media-tools-resources/media-tools/ffmpeg'
+  : 'build/subtitle-studio-resources/transcription/win-x64/media/ffmpeg.exe');
+export const BUNDLED_FFPROBE = path.join(path.dirname(BUNDLED_FFMPEG), process.platform === 'darwin' ? 'ffprobe' : 'ffprobe.exe');
 const FFMPEG_DEADLINE_MS = 60_000;
 
 /** lavfi sources: 2 s at most and 640×360 at most unless a test needs otherwise. */

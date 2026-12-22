@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeft, ArrowRight, AudioLines, Copy, DownloadCloud, ExternalLink, FolderDown, Globe, Home, KeyRound, LucideIcon,
-  MonitorCheck, Plug, Rocket, Search, Settings, ShieldQuestion, Sparkles, Wallet, X,
+  MonitorCheck, Plug, Rocket, Scissors, Search, Settings, ShieldQuestion, Sparkles, Wallet, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,7 @@ const SECTIONS = [
   { id: "models-and-cost", titleKey: "help:sections.models_and_cost.title", icon: KeyRound, tone: "violet" },
   { id: "download-failed", titleKey: "help:sections.download_failed.title", icon: DownloadCloud, tone: "blue" },
   { id: "transcription-failed", titleKey: "help:sections.transcription_failed.title", icon: AudioLines, tone: "teal" },
+  { id: "recording", titleKey: "help:sections.recording.title", icon: Scissors, tone: "orange" },
   { id: "proxy", titleKey: "help:sections.proxy.title", icon: Globe, tone: "cyan" },
   { id: "external-agent", titleKey: "help:sections.external_agent.title", icon: Plug, tone: "green" },
   { id: "system-requirements", titleKey: "help:sections.system_requirements.title", icon: MonitorCheck, tone: "neutral" },
@@ -42,7 +43,7 @@ const normalize = (value: string) => value.toLocaleLowerCase().replace(/\s+/g, "
 
 /**
  * Help for new users: getting started, opening an unsigned app, keys and cost, failed downloads and
- * transcriptions, proxies, external agents and system requirements. Notices elsewhere link to a section
+ * transcriptions, recording and editing, proxies, external agents and system requirements. Notices elsewhere link to a section
  * with `/help?section=<id>`; the page then scrolls to it and marks it for a moment. The contents rail
  * follows the reading position, and the search box keeps only the topics that mention the words.
  */
@@ -186,6 +187,17 @@ const Help: React.FC = () => {
         {
           titleKey: "help:sections.transcription_failed.cpu_title", bodyKeys: ["help:sections.transcription_failed.cpu_body"],
           extra: <HelpActions>{action(t("help:sections.transcription_failed.open_resources"), FolderDown, () => navigate(studioResourcesPath()))}</HelpActions>,
+        },
+      ],
+    },
+    recording: {
+      items: [
+        { titleKey: "help:sections.recording.permission_title", bodyKeys: ["help:sections.recording.permission_body", "help:sections.recording.permission_input"] },
+        { titleKey: "help:sections.recording.recover_title", bodyKeys: ["help:sections.recording.recover_body"] },
+        { titleKey: "help:sections.recording.trim_title", bodyKeys: ["help:sections.recording.trim_body"] },
+        {
+          titleKey: "help:sections.recording.original_title", bodyKeys: ["help:sections.recording.original_body"],
+          extra: <HelpActions>{action(t("help:sections.recording.open_tools"), ArrowRight, () => navigate("/tools"))}</HelpActions>,
         },
       ],
     },

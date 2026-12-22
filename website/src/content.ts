@@ -7,6 +7,10 @@ export type ToolKey =
   | 'transcribe'
   | 'rename'
   | 'longText'
+  | 'media'
+  | 'recorder'
+  | 'audioEditor'
+  | 'trimmer'
 
 type Item = { title: string; body: string }
 
@@ -129,7 +133,7 @@ export const content: Record<Lang, Content> = {
       skip: '跳到正文',
     },
     hero: {
-      notice: '新：长文本翻译重写，转写更适合安静与嘈杂的音频',
+      notice: '新：音视频转换、录音与剪辑，日语 / ASMR 转写',
       title: '字幕与翻译，\u200b一站完成。',
       subtitle: '转写、翻译、校对、导出，都在一个工作台里。\u200b剩下的，说一句交给 Agent。',
       download: { mac: '下载 macOS 版', windows: '下载 Windows 版', other: '下载 FusionKit' },
@@ -237,6 +241,10 @@ export const content: Record<Lang, Content> = {
         { key: 'transcribe', title: '批量转写', body: '用本地 Whisper 批量生成 SRT / LRC。' },
         { key: 'rename', title: '文件名翻译', body: 'AI 翻译名称，核对后重命名，可以撤销。' },
         { key: 'longText', title: '长文本翻译', beta: 'Beta', body: '小说与长文档逐段对照，先试译再翻全文，边译边改。' },
+        { key: 'media', title: '音视频转换与压缩', body: '压缩视频、转换格式、提取音频，全程在本机处理。' },
+        { key: 'recorder', title: '录音', body: '录制系统声音、麦克风，或两者同时录制，录完直接转写。' },
+        { key: 'audioEditor', title: '音频剪辑', body: '在波形或台词上选段，先试听接缝再导出，原文件不变。' },
+        { key: 'trimmer', title: '视频裁剪', body: '逐帧选取片段，精确或快速裁剪，字幕时间随之对齐。' },
       ],
       extrasTitle: '此外',
       extras: ['深色 / 浅色主题', '简繁中文、English、日本語界面', '应用内自动更新', '系统 / 自定义代理', '完成通知与防休眠'],
@@ -318,7 +326,7 @@ export const content: Record<Lang, Content> = {
       skip: 'Skip to content',
     },
     hero: {
-      notice: 'New: a rewritten long text translator and better transcription for quiet or noisy audio',
+      notice: 'New: media conversion, recording and trimming, plus Japanese / ASMR transcription',
       title: 'Subtitles and translation. \u200bAll in one place.',
       subtitle: 'Transcribe, translate, proofread and export in one workspace. For everything else, just ask the Agent.',
       download: { mac: 'Download for macOS', windows: 'Download for Windows', other: 'Download FusionKit' },
@@ -426,6 +434,10 @@ export const content: Record<Lang, Content> = {
         { key: 'transcribe', title: 'Batch transcription', body: 'Local Whisper to SRT / LRC, in bulk.' },
         { key: 'rename', title: 'File name translation', body: 'AI-translated names, reviewed before renaming, undoable.' },
         { key: 'longText', title: 'Long text translation', beta: 'Beta', body: 'Novels and long documents side by side: try a sample, then translate and fix as you read.' },
+        { key: 'media', title: 'Media converter', body: 'Compress video, convert formats and extract audio, all on your computer.' },
+        { key: 'recorder', title: 'Audio recorder', body: 'Record system sound, a microphone or both at once, then transcribe it.' },
+        { key: 'audioEditor', title: 'Audio editor', body: 'Select on the waveform or by line, hear the joint, export a copy.' },
+        { key: 'trimmer', title: 'Video trimmer', body: 'Pick parts frame by frame, cut exactly or quickly, and keep subtitles in time.' },
       ],
       extrasTitle: 'Also included',
       extras: ['Dark and light themes', 'Four interface languages', 'In-app updates', 'System or custom proxy', 'Notifications, no sleep mid-task'],

@@ -54,4 +54,11 @@ $env:FUSIONKIT_TRIM_E2E = '1'
 node node_modules/vitest/vitest.mjs run --minWorkers=1 --maxWorkers=1 test/media-editing
 ```
 
-[映射测试](../../../test/media-editing/timeline.test.ts) 验证半开区间、多段选取、切点复核和多种字幕解析。[引擎测试](../../../test/media-editing/video.test.ts) 比较变帧率原片、预览和成品的首尾及拼接处画面。[Electron 测试](../../../test/media-editing/trimmer.electron.test.ts) 覆盖长 GOP、双音轨、内嵌与外部字幕、关键帧偏差、分段导出、取消清理、草稿重新定位及音频页按文字选段。macOS、HDR 实片及特殊编码仍需另行验收。
+[映射测试](../../../test/media-editing/timeline.test.ts) 验证半开区间、多段选取、切点复核和多种字幕解析。[引擎测试](../../../test/media-editing/video.test.ts) 比较变帧率原片、预览和成品的首尾及拼接处画面。[Electron 测试](../../../test/media-editing/trimmer.electron.test.ts) 覆盖长 GOP、双音轨、内嵌与外部字幕、关键帧偏差、分段导出、取消清理、草稿重新定位及音频页按文字选段。2026-12-21 起，引擎和 Electron 测试也在 Apple 芯片 Mac 上通过。HDR 实片及特殊编码仍需另行验收。
+
+在搭载 Apple 芯片的 Mac 上，先按[媒体工具构建说明](../../../scripts/media-tools/build-macos-arm64.mjs)准备 `build/media-tools-resources`，再在仓库根目录运行：
+
+```bash
+node_modules/.bin/vite build --mode=test && node scripts/check-preload-bundle.mjs
+FUSIONKIT_TEST_WINDOW=quiet FUSIONKIT_TRIM_E2E=1 node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=1 test/media-editing
+```

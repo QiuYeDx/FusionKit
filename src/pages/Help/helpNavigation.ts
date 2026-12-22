@@ -8,6 +8,7 @@ export const HELP_SECTION_IDS = [
   "models-and-cost",
   "download-failed",
   "transcription-failed",
+  "recording",
   "proxy",
   "external-agent",
   "system-requirements",

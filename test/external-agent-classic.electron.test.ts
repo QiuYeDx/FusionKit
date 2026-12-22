@@ -1,6 +1,5 @@
 import { createServer as createNetServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { _electron as electron, expect as uiExpect, type ElectronApplication, type Page } from '@playwright/test';
@@ -55,7 +54,8 @@ const ass = (line: string) => `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]
 describe('external agents use the classic tools without an API key', () => {
   it('converts, extracts, renames with its own names and undoes, each confirmed as the trust level says', async () => {
     await mkdir(artifacts, { recursive: true });
-    const root = await mkdtemp(path.join(os.tmpdir(), 'fusionkit-external-classic-'));
+    // Not the system's temporary folder: on macOS it is under /var, where FusionKit refuses to rename.
+    const root = await mkdtemp(path.join(artifacts, 'classic-'));
     const profile = path.join(root, 'profile');
     const subs = path.join(root, 'subs');
     const names = path.join(root, 'names');

@@ -36,3 +36,10 @@ node node_modules/vitest/vitest.mjs run --minWorkers=1 --maxWorkers=1 test/audio
 ```
 
 [单元测试](../../../test/audio-editor/timeline.test.ts) 覆盖切点映射、接缝、时间精度、增益和参数校验。[Electron 测试](../../../test/audio-editor/editor.electron.test.ts) 校验 24 秒删去 3 秒的实际音频、重名副本、输出交接、视频音轨、三小时素材首尾分块、取消、重启和重新定位。[录音交接测试](../../../test/audio-recorder/input.electron.test.ts) 使用 Chromium 虚拟麦克风和合成线路输入。
+
+在搭载 Apple 芯片的 Mac 上，先按[媒体工具构建说明](../../../scripts/media-tools/build-macos-arm64.mjs)准备 `build/media-tools-resources`，再在仓库根目录运行：
+
+```bash
+node_modules/.bin/vite build --mode=test && node scripts/check-preload-bundle.mjs
+FUSIONKIT_TEST_WINDOW=quiet FUSIONKIT_EDITOR_E2E=1 FUSIONKIT_RECORDER_INPUT_E2E=1 FUSIONKIT_TEST_RECORDER_SOURCE=synthetic node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=1 test/audio-editor test/audio-recorder/input.electron.test.ts
+```

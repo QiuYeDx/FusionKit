@@ -9,7 +9,7 @@ import { releaseFiles, startReleaseServer, type ReleaseServer } from './app-upda
 const artifacts = path.resolve('test-results/help');
 const skip = process.platform === 'linux' || process.env.CODEX_SANDBOX === 'seatbelt' || process.env.FUSIONKIT_SKIP_E2E === '1';
 
-const SECTIONS = ['quick-start', 'cannot-open', 'models-and-cost', 'download-failed', 'transcription-failed', 'proxy', 'external-agent', 'system-requirements'];
+const SECTIONS = ['quick-start', 'cannot-open', 'models-and-cost', 'download-failed', 'transcription-failed', 'recording', 'proxy', 'external-agent', 'system-requirements'];
 const XATTR = 'xattr -dr com.apple.quarantine /Applications/FusionKit.app';
 
 type Look = { theme: 'light' | 'dark'; size: [number, number]; hash: string };
@@ -87,13 +87,18 @@ describe.skipIf(skip)('help page', () => {
       await uiExpect(page.getByTestId('help-xattr-command')).toHaveText(XATTR);
       await page.getByTestId('help-copy-xattr').click();
       await uiExpect.poll(async () => (await app!.evaluate(({ clipboard }) => clipboard.readText())).trim()).toBe(XATTR);
-      await uiExpect(page.getByText('已复制，粘贴到“终端”里按回车')).toBeVisible();
+      // The toast repeats its text for screen readers.
+      await uiExpect(page.getByText('已复制，粘贴到“终端”里按回车').first()).toBeVisible();
       await shot(page, '02-help-cannot-open-light-786x540');
 
       // An address with a section opens the page there (what notices link to).
       await page.evaluate(() => { location.hash = '/help?section=proxy'; });
       await uiExpect.poll(() => inView(page, 'proxy')).toBe(true);
       await uiExpect(page.locator('#help-proxy')).toContainText('Clash');
+      await page.evaluate(() => { location.hash = '/help?section=recording'; });
+      await uiExpect.poll(() => inView(page, 'recording')).toBe(true);
+      await uiExpect(page.locator('#help-recording')).toContainText('录屏与系统录音');
+      await shot(page, '02-help-recording-light-786x540');
       // An unknown section is simply the page from the top.
       await page.evaluate(() => { location.hash = '/help?section=nope'; });
       await uiExpect(page.getByTestId('help-page')).toBeVisible();

@@ -58,6 +58,6 @@
     "pkg": "套件管理器",
     "ui": "介面"
   },
-  "license_note": "本專案採用 PolyForm Noncommercial License 1.0.0 發佈，僅允許非商業使用。",
+  "license_note": "本專案採用 PolyForm Noncommercial License 1.0.0 發佈，僅允許非商業使用。應用程式附帶的 FFmpeg 及其他第三方元件遵循各自的授權條款。",
   "eyebrow": "版本與資訊"
 }

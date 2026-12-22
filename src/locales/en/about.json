@@ -58,6 +58,6 @@
     "pkg": "Package Manager",
     "ui": "Interface"
   },
-  "license_note": "Released under PolyForm Noncommercial License 1.0.0. Non-commercial use only.",
+  "license_note": "Released under PolyForm Noncommercial License 1.0.0. Non-commercial use only. FFmpeg and the other third-party components shipped with the app keep their own licenses.",
   "eyebrow": "Version & info"
 }

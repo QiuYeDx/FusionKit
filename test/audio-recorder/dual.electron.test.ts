@@ -7,6 +7,8 @@ import { createTestRun } from '../support/testRun';
 import { launchMediaApp, openRoute, setAppearance, settle, stubDialogs, hasHorizontalOverflow, setWindowSize } from '../media-converter/helpers/media-ui';
 
 const route = '/tools/media/recorder';
+// A Mac records M4A, FLAC and WAV; MP3 is offered on Windows only.
+const lossy = process.platform === 'darwin' ? 'm4a' : 'mp3';
 const enabled = process.env.FUSIONKIT_RECORDER_DUAL_E2E === '1' && process.env.FUSIONKIT_TEST_RECORDER_SOURCE === 'synthetic';
 function frequency(bytes: Buffer) {
   let count = 0;
@@ -153,14 +155,14 @@ describe.runIf(enabled)('dual audio capture and linked editing in Electron', () 
       await id('dual-keep').uncheck();
       expect(await hasHorizontalOverflow(page)).toBe(false);
       await shot('narrow');
-      await id('recorder-format-mp3').click();
+      await id('recorder-format-' + lossy).click();
       await id('recorder-start').click();
       await page.waitForSelector('[data-testid=recorder-panel][data-phase=recording]');
       await page.waitForTimeout(1000);
       await id('recorder-stop').click();
       await expect.poll(() => page.locator('[data-testid=recorder-item][data-status=done]').count(), { timeout: 10000 }).toBe(2);
       expect((await readdir(output)).filter(name => name.endsWith('.tracks'))).toHaveLength(1);
-      expect((await readdir(output)).filter(name => name.endsWith('.mp3'))).toHaveLength(1);
+      expect((await readdir(output)).filter(name => name.endsWith('.' + lossy))).toHaveLength(1);
       const sessions = path.join(run, 'profile', 'audio-recorder', 'sessions');
       for (const session of await readdir(sessions)) {
         expect((await readdir(path.join(sessions, session))).filter(f => f.endsWith('.wav'))).toEqual([]);

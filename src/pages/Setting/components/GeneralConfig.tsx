@@ -11,6 +11,14 @@ import { Switch } from "@/components/ui/switch";
 import { Bell, Languages, MousePointer2, SunMoon } from "lucide-react";
 import { Panel, PanelRow, PageSection } from "@/pages/components/page-kit";
 
+/** Each language in its own words: readable whatever the interface language is, and short enough for the smallest window. */
+const INTERFACE_LANGUAGES = [
+  { value: LangEnum.ZH, label: "简体中文" },
+  { value: LangEnum.ZH_HANT, label: "繁體中文" },
+  { value: LangEnum.JA, label: "日本語" },
+  { value: LangEnum.EN, label: "English" },
+];
+
 function GeneralConfig() {
   const { t } = useTranslation();
   const { language, changeLanguage } = useLanguage();
@@ -24,12 +32,7 @@ function GeneralConfig() {
       <Panel>
         <PanelRow icon={Languages} tone="blue" label={t("setting:fields.language")} description={t("setting:fields.language_hint")} wide
           control={<SegmentedControl size="sm" fullWidth className="min-w-0 flex-1" itemClassName="px-0.5" value={language} aria-label={t("setting:fields.language")}
-            items={[
-              { value: LangEnum.ZH, label: t("common:lang.zh", { defaultValue: "简体中文" }) },
-              { value: LangEnum.ZH_HANT, label: t("common:lang.zh-Hant", { defaultValue: "繁體中文" }) },
-              { value: LangEnum.JA, label: t("common:lang.ja", { defaultValue: "日本語" }) },
-              { value: LangEnum.EN, label: t("common:lang.en", { defaultValue: "English" }) },
-            ]}
+            items={INTERFACE_LANGUAGES}
             onValueChange={(value) => changeLanguage(value as LangEnum)} />} />
         <PanelRow icon={SunMoon} tone="violet" label={t("setting:fields.theme")} description={t("setting:fields.theme_hint")} wide
           control={<SegmentedControl size="sm" fullWidth className="min-w-0 flex-1" value={theme} aria-label={t("setting:fields.theme")}

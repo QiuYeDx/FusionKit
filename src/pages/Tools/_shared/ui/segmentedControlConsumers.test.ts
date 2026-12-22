@@ -35,7 +35,13 @@ describe("segmented control consumers", () => {
           source,
         ),
     );
-    expect(legacySelectedButtons.map(([file]) => relativePath(toolsRoot, file))).toEqual([]);
+    // Mute and solo are independent on/off toggles (`aria-pressed`), not one choice out of several.
+    const toggles = ["Media/AudioEditor/StemMixer.tsx"];
+    expect(legacySelectedButtons.map(([file]) => relativePath(toolsRoot, file))).toEqual(toggles);
+    for (const [file, source] of legacySelectedButtons) {
+      expect(source, file).toContain("aria-pressed={stem.muted}");
+      expect(source, file).toContain("aria-pressed={solo}");
+    }
   });
 
   it("uses SegmentedControl for settings-page radio groups", () => {

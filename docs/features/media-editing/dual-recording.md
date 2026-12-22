@@ -49,3 +49,10 @@ $env:FUSIONKIT_RECORDER_DUAL_E2E = '1'
 $env:FUSIONKIT_RECORDER_STABILITY = '1'
 node node_modules/vitest/vitest.mjs run --minWorkers=1 --maxWorkers=1 test/audio-recorder/dual-host.test.ts test/audio-recorder/dual-worklet.test.ts test/audio-recorder/service.test.ts test/audio-recorder/dual.electron.test.ts
 ```
+
+在搭载 Apple 芯片的 Mac 上，先按[媒体工具构建说明](../../../scripts/media-tools/build-macos-arm64.mjs)准备 `build/media-tools-resources`，再在仓库根目录运行：
+
+```bash
+node_modules/.bin/vite build --mode=test && node scripts/check-preload-bundle.mjs
+FUSIONKIT_TEST_WINDOW=quiet FUSIONKIT_TEST_RECORDER_SOURCE=synthetic FUSIONKIT_RECORDER_DUAL_E2E=1 FUSIONKIT_RECORDER_STABILITY=1 node_modules/.bin/vitest run --minWorkers=1 --maxWorkers=1 test/audio-recorder/dual-host.test.ts test/audio-recorder/dual-worklet.test.ts test/audio-recorder/service.test.ts test/audio-recorder/dual.electron.test.ts
+```

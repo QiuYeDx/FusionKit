@@ -72,6 +72,19 @@
       "cpu_body": "Without an NVIDIA card, or when acceleration does not work, \"Automatic\" under \"Processor\" uses the CPU: the result is the same, only slower. When a transcription fails, read the reason and buttons in the notice first; to report a problem, copy the diagnostic information from the notice and send it to the developer.",
       "open_resources": "Open local resources"
     },
+    "recording": {
+      "title": "Recording and editing",
+      "permission_title": "No sound is recorded on a Mac",
+      "permission_body": "Recording system sound needs macOS 14.2 or later. Choose Allow when the system asks at the first recording. If you declined before, open System Settings → Privacy & Security → Screen & System Audio Recording, allow FusionKit, then reopen it.",
+      "permission_input": "To record a microphone, allow FusionKit under Privacy & Security → Microphone. On Windows, check the system’s microphone privacy settings.",
+      "recover_title": "The app closed while recording",
+      "recover_body": "The audio recorded so far is kept. Open Audio Recorder again, find the recording in the list and choose “Recover and save”.",
+      "trim_title": "Frame accurate or stream copy",
+      "trim_body": "Use “Frame accurate” when the result must start and end exactly on the frames you picked. It re-encodes, so it takes longer. “Stream copy” is fast because it copies the video as it is, but the cuts move to nearby keyframes and the result can be slightly longer than your selection.",
+      "original_title": "Are my original files changed?",
+      "original_body": "No. The converter, audio editor and video trimmer always save a new file and, by default, number it if the name is taken. Everything is processed on this computer.",
+      "open_tools": "Open tools"
+    },
     "proxy": {
       "title": "Proxy settings",
       "system_title": "What \"system proxy\" means",

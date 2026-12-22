@@ -1,6 +1,6 @@
 import { createServer as createNetServer } from 'node:net';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,7 +35,7 @@ const text = (result: unknown) => JSON.parse((result as { content: { text: strin
 
 describe('external agents reach FusionKit through the stdio bridge', () => {
   it('runs the bridge with FusionKit\'s own executable and starts FusionKit when it is not running', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'fusionkit-external-stdio-'));
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'fusionkit-external-stdio-')));
     const profile = path.join(root, 'profile');
     const endpointPath = path.join(profile, 'external-agent', 'endpoint.json');
     let app: ElectronApplication | undefined;
