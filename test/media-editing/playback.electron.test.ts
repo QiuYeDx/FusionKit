@@ -190,4 +190,47 @@ describe.runIf(enabled)('playing an edit straight from the file', () => {
       throw error;
     } finally { await media.close(); }
   }, 90000);
+
+  it('shows the picture under the pointer and saves a selection as a GIF', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'gif-');
+    const file = await makeMedia(run, '演示.mp4', [...lavfi.video({ seconds: 80, size: '640x360' }), '-c:v', FIXTURE_H264, '-b:v', '900k', '-g', '50']);
+    const media = await launchMediaApp({ run, size: { width: 1180, height: 900 } });
+    const { page } = media;
+    const id = (name: string) => page.getByTestId(name);
+    page.setDefaultTimeout(15000);
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await dropFiles(page, '[data-testid=trim-picker]', [file]);
+      await id('trim-frame').waitFor();
+      await page.waitForTimeout(800);
+      const line = (await id('editor-timeline').boundingBox())!;
+      const cursor = await id('editor-cursor').innerText();
+      await page.mouse.move(line.x + line.width / 2, line.y + 50, { steps: 4 });
+      await id('trim-hover').waitFor();
+      expect(await id('trim-hover').innerText()).toMatch(/^00:(39|40)\./);
+      await expect.poll(() => page.evaluate(() => { const card = document.querySelector<HTMLCanvasElement>('[data-testid=trim-hover] canvas')!; return Array.from(card.getContext('2d')!.getImageData(card.width / 2, card.height / 2, 40, 20).data).some((n, i) => i % 4 < 3 && n > 40); })).toBe(true);
+      await page.screenshot({ path: path.join(run, 'hover.png'), scale: 'css' });
+      expect(await id('editor-cursor').innerText()).toBe(cursor);
+      await page.mouse.move(line.x + line.width / 2, line.y - 200);
+      await id('trim-hover').waitFor({ state: 'detached' });
+      await id('trim-gif').click();
+      // 80 seconds are too many.
+      expect(await id('trim-plan-issue').innerText()).toContain('60 秒');
+      expect(await id('trim-export').isDisabled()).toBe(true);
+      await id('editor-start').fill('10'); await id('editor-start').press('Enter');
+      await id('editor-end').fill('13'); await id('editor-end').press('Enter');
+      await id('trim-scope').click();
+      await page.getByRole('option').nth(1).click();
+      expect(await id('trim-result').innerText()).toContain('480 × 270');
+      await id('trim-result').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: path.join(run, 'gif.png'), scale: 'css' });
+      await id('trim-export').click();
+      await expect.poll(async () => { const job = await page.evaluate(() => window.videoTrimmer!.status()); return !!job && !job.running && (job.failure ? 'failed' : job.files.join()); }, { timeout: 30000 }).toBe('演示-裁剪.gif');
+      expect(media.errors).toEqual([]);
+    } catch (error) {
+      console.log(run, (await page.locator('body').innerText()).slice(-700), media.errors, media.mainLog.slice(-5));
+      throw error;
+    } finally { await media.close(); }
+  }, 60000);
 });

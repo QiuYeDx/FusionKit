@@ -19,6 +19,7 @@ export class Thumbnails {
   private seen = new Map<number, Thumbnail>();
   private frames: number[] = [];
   private queue: number[] = [];
+  private pointed: number | null = null;
   private video: HTMLVideoElement | null = null;
   private running = false;
   private closed = false;
@@ -49,10 +50,18 @@ export class Thumbnails {
     for (const frame of frames) { const picture = this.raw.get(frame); if (picture) { this.raw.delete(frame); this.raw.set(frame, picture); } }
     if (!this.running) { this.running = true; void this.work().finally(() => { this.running = false; }); }
   }
+  /** One the hand points at, before all others. */
+  peek(frame: number) {
+    if (this.raw.has(frame)) return;
+    this.pointed = frame;
+    if (!this.running) { this.running = true; void this.work().finally(() => { this.running = false; }); }
+  }
   private async work() {
-    while (this.queue.length && !this.closed) {
+    while ((this.queue.length || this.pointed !== null) && !this.closed) {
       if (this.busy()) { await new Promise(resolve => setTimeout(resolve, 80)); continue; }
-      const frame = this.queue.shift()!;
+      const frame = this.pointed ?? this.queue.shift()!;
+      this.pointed = null;
+      if (this.raw.has(frame)) continue;
       const picture = await (this.direct ? this.grab(frame) : this.fetch(frame)).catch(() => null);
       if (this.closed) return;
       if (!picture) continue;

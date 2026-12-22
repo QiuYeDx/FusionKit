@@ -48,6 +48,18 @@ export function outputSize(look: Look, picture: Picture, size: Size = null) {
   return scale < 1 ? { width: even(width * scale), height: even(height * scale) } : { width, height };
 }
 
+/** Moving pictures without sound. Their size grows with every second, so they stay short. */
+export const GIF_WIDTHS = [320, 480, 640, 800] as const, GIF_RATES = [10, 15, 20] as const, GIF_SECONDS = 60;
+export const gifSchema = z.object({ width: z.literal([...GIF_WIDTHS]), fps: z.literal([...GIF_RATES]) }).strict();
+export type Gif = z.infer<typeof gifSchema>;
+/** A GIF has square pixels, and is never larger than the picture. */
+export function gifSize(look: Look, picture: Picture, width: number) {
+  const whole = outputSize(look, picture);
+  const across = whole.width * (sideways(look) ? 1 / picture.aspect : picture.aspect);
+  const scale = Math.min(1, width / across);
+  return { width: even(across * scale), height: even(whole.height * scale) };
+}
+
 /** A rectangle in parts of a picture, 0 to 1. */
 export interface Rect { x: number; y: number; width: number; height: number }
 export const WHOLE: Rect = { x: 0, y: 0, width: 1, height: 1 };

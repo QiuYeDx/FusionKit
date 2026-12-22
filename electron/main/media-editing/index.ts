@@ -4,7 +4,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
-import { BLOCK, MAX_PARTS, RATE, clips, editSchema, initialEdit, spanSchema, treated, validEdit, validSample, type Edit } from '../../../src/audio-editor/timeline';
+import { BLOCK, MAX_PARTS, RATE, clips, duration, editSchema, initialEdit, spanSchema, treated, validEdit, validSample, type Edit } from '../../../src/audio-editor/timeline';
 import { audioCoverage } from './timing';
 import { copyIssue, lowerBound, MAX_FILES, planCuts } from '../../../src/media-editing/timeline';
 import { segment } from '../../../src/media-editing/segments';
@@ -20,7 +20,7 @@ import { wavHeader } from '../audio-recorder/wav';
 import { fingerprint, stamp } from './files';
 import { mediaUrl, serveMedia, type Media } from './stream';
 import { captionRequest, exportText, readCaptions, textRequest } from './captions';
-import { isPlain, lookSchema, PLAIN, SIZES, validLook } from '../../../src/media-editing/look';
+import { GIF_SECONDS, gifSchema, isPlain, lookSchema, PLAIN, SIZES, validLook } from '../../../src/media-editing/look';
 import { embeddedText, exportVideos, indexVideo, picture, previewVideo, shownAs, snapshot, soundInput, validBoundaries, type VideoInput } from './video';
 
 const filePath = z.string().max(32767).refine(s => path.isAbsolute(s) && !s.includes('\0'));
@@ -269,13 +269,15 @@ export function registerVideoTrimmer(options: {
     return folder;
   });
   handle('start', draft.extend({ scope: z.enum(['all', 'selection', 'split']), mode: z.enum(['exact', 'copy']),
-    quality: z.enum(['standard', 'high']), size: z.literal([...SIZES]), confirmed: z.array(z.array(spanSchema).max(MAX_PARTS)).max(MAX_FILES) }), request => {
+    gif: gifSchema.optional(), quality: z.enum(['standard', 'high']), size: z.literal([...SIZES]), confirmed: z.array(z.array(spanSchema).max(MAX_PARTS)).max(MAX_FILES) }), request => {
     if (opening || exporting) throw new Error('Busy');
     const session = checked(request);
     const { project } = session;
-    const { mode, audio, scope, quality, look, size } = request;
+    const { mode, scope, quality, look, size, gif } = request;
+    const audio = gif ? null : request.audio;
     const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
     if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
+      (gif && (mode === 'copy' || plans.some(plan => duration(plan.parts) * 100 / look.speed > GIF_SECONDS * RATE))) ||
       (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || (audio !== null && treated(request.edit)) || size !== null)) ||
       JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
       plans.some(plan => !validBoundaries(project, plan.parts))) throw new Error('Invalid plan');
@@ -291,7 +293,7 @@ export function registerVideoTrimmer(options: {
     const input = { ...session, project: { ...project }, signal: stop.signal };
     const heard = treated(edit) && audio !== null ? session.loudness.prepare(soundInput(input, audio, 2), edit) : Promise.resolve(null);
     const done = heard.then(sound => exportVideos(input, prober,
-      plans.map(({ parts }, i) => ({ treated: sound ? { edit, start: starts[i], curve: sound.curve } : undefined, parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state))
+      plans.map(({ parts }, i) => ({ gif, treated: sound ? { edit, start: starts[i], curve: sound.curve } : undefined, parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state))
       .then(async files => {
         outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })));
         state.files = files.map(file => path.basename(file));

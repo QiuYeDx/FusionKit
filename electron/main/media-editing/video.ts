@@ -5,7 +5,7 @@ import path from 'node:path';
 import { BLOCK, duration, formatTime, initialEdit, length, RATE, timeline, type Edit, type Span } from '../../../src/audio-editor/timeline';
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
 import { lowerBound, mappedFiles, type Index, type Mode } from '../../../src/media-editing/timeline';
-import { CLOSEST, outputSize, PLAIN, samePicture, savedFrames, type Look, type Size } from '../../../src/media-editing/look';
+import { CLOSEST, gifSize, outputSize, PLAIN, samePicture, savedFrames, type Gif, type Look, type Size } from '../../../src/media-editing/look';
 import type { VideoProject, VideoJob } from '../../../src/media-editing/contract';
 import { LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY } from '../subtitle-studio/transcription/native/media-process';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
@@ -148,7 +148,7 @@ export function shownAs({ width, height, rotation, sampleAspectRatio }: VideoStr
 
 /** The sound as the audio editor treats it: `edit` is the whole of it, this render beginning at `start` of its timeline. */
 export type Treated = { edit: Edit; start: number; curve?: Float32Array };
-export type Render = { treated?: Treated; parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
+export type Render = { gif?: Gif; treated?: Treated; parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
 /** Clips this close are read by one decoder that skips what is between them; more decoders than this never run at once. */
 const NEAR = 10 * RATE, DECODERS = 24;
 function decoders(parts: Span[]) {
@@ -165,8 +165,10 @@ function sum(terms: string[]): string {
 
 /** The arguments before and after the filter, which can be too long for a command line. */
 interface Command { before: string[]; filter: string; after: string[] }
+/** A GIF is made in two rounds: the colours of all its pictures first, then the pictures in them. */
+type GifStage = Gif & { palette: string; draw: boolean };
 /** `sound`: the finished sound of these parts, as 16-bit samples (see `renderSound`). */
-function videoCommand(source: VideoInput, render: Render, preview: boolean, sound: { file: string; channels: number } | null): Command {
+function videoCommand(source: VideoInput, render: Render, preview: boolean, sound: { file: string; channels: number } | null, gif?: GifStage): Command {
   const { path, info, video, project, offset } = source;
   const { parts, look = PLAIN } = render;
   const { frames } = project;
@@ -203,6 +205,17 @@ function videoCommand(source: VideoInput, render: Render, preview: boolean, soun
     ...speed > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
     ...pictureFilters(look), ...size.width === whole.width && size.height === whole.height ? [] : [`scale=${size.width}:${size.height}:flags=lanczos`],
   ];
+  if (gif) {
+    const { width, height } = gifSize(look, project, gif.width);
+    filters.push(`${videos.join('')}${join}${changes.join(',')},fps=${gif.fps},scale=${width}:${height}:flags=lanczos,setsar=1[v]`);
+    if (gif.draw) {
+      before.push('-protocol_whitelist', 'file', '-i', 'file:' + gif.palette);
+      filters.push(`[v][${videos.length}:v]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle[g]`);
+      return { before, filter: filters.join(';'), after: ['-map', '[g]', '-c:v', 'gif', '-loop', '0', '-f', 'gif'] };
+    }
+    filters.push('[v]palettegen=stats_mode=diff[p]');
+    return { before, filter: filters.join(';'), after: ['-map', '[p]', '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe'] };
+  }
   const mac = process.platform === 'darwin';
   const pixels = mac ? 'nv12' : 'yuv420p';
   filters.push(videos.join('') + join + changes.join(',') + ',format=' + pixels + '[v]');
@@ -264,10 +277,10 @@ async function renderSound(source: VideoInput, render: Render, file: string, pro
 }
 
 const INLINE = 6000;
-async function encode(source: VideoInput, { before, filter, after }: Command, script: string, output: string[], timeoutMs?: number) {
+async function encode(source: VideoInput, { before, filter, after }: Command, script: string, output: string[], timeoutMs?: number, container = FILE) {
   // Hundreds of clips do not fit into a Windows command line.
-  if (filter.length > INLINE) await writeFile(script, filter, { flag: 'wx' });
-  await run(source.runtime, 'ffmpeg', [...before, ...filter.length > INLINE ? ['-/filter_complex', script] : ['-filter_complex', filter], ...after, ...FILE, ...output], source.signal, 65536, timeoutMs);
+  if (filter.length > INLINE) await writeFile(script, filter);
+  await run(source.runtime, 'ffmpeg', [...before, ...filter.length > INLINE ? ['-/filter_complex', script] : ['-filter_complex', filter], ...after, ...container, ...output], source.signal, 65536, timeoutMs);
 }
 
 /** Small and quick to jump around in, for what the page cannot play itself. `target` must not exist yet. */
@@ -281,6 +294,7 @@ export async function previewVideo(source: VideoInput, render: Render, target: s
   } finally { await Promise.allSettled([temp, pcm, script].map(file => rm(file, { force: true }))); }
 }
 
+const reporting = ({ before, ...rest }: Command, log: string): Command => ({ ...rest, before: [...before.slice(0, flags.length), '-progress', 'file:' + log, '-stats_period', '0.4', ...before.slice(flags.length)] });
 /** Follows the report ffmpeg keeps writing, as a part of `total` frames of time. */
 function watch(file: string, total: number, report: (part: number) => void) {
   const timer = setInterval(() => {
@@ -290,6 +304,15 @@ function watch(file: string, total: number, report: (part: number) => void) {
     }, () => undefined);
   }, 400);
   return () => clearInterval(timer);
+}
+
+async function verifyGif({ runtime, signal, project }: VideoInput, { gif, look = PLAIN, parts }: Render, file: string) {
+  const report = JSON.parse((await run(runtime, 'ffprobe', ['-v', 'error', '-count_packets', '-show_entries', 'stream=codec_name,width,height,nb_read_packets:format=duration', '-of', 'json', ...input(file, 'gif')], signal)).toString('utf8'));
+  const [stream] = report.streams;
+  const size = gifSize(look, project, gif!.width), seconds = duration(parts) / RATE * 100 / look.speed;
+  if (stream.codec_name !== 'gif' || stream.width !== size.width || stream.height !== size.height) throw new Error('Unexpected picture size');
+  // Pictures that look the same become one that stands longer, so only the length says that all is there.
+  if (!Number(stream.nb_read_packets) || Math.abs(Number(report.format.duration) - seconds) > 0.25) throw new Error('Unexpected length');
 }
 
 export async function verifyOutput(source: VideoInput, render: Render, file: string, prober: MediaProber) {
@@ -328,13 +351,28 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
       const saved = own * 100 / (render.look?.speed ?? 100);
       const spanned = render.parts[render.parts.length - 1].end - render.parts[0].start;
       const timeout = Math.min(LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY.maxTimeoutMs, Math.max(120000, Math.ceil(Math.max(saved, own, spanned) / RATE * 20000)));
+      if (render.gif) {
+        const palette = path.join(temp, i + '.png');
+        scratch.push(palette);
+        for (const draw of [false, true]) {
+          await rm(log, { force: true });
+          const command = videoCommand(source, render, false, null, { ...render.gif, palette, draw });
+          const stop = watch(log, saved, part => report((draw ? 0.4 : 0) + part * (draw ? 0.56 : 0.4)));
+          try { await encode(source, reporting(command, log), script, ['file:' + (draw ? file : palette)], timeout, []); } finally { stop(); }
+        }
+        await verifyGif(source, render, file);
+        done += own;
+        report(0);
+        staged.push({ file, suffix: suffix + '.gif' });
+        continue;
+      }
       if (render.mode === 'copy') await run(runtime, 'ffmpeg', [...copyArgs(source, render), ...FILE, 'file:' + file], signal, 65536, timeout);
       else {
         // The sound takes a small part of the time, the picture nearly all of it.
         const sound = await renderSound(source, render, pcm, part => report(part * 0.08));
         const command = videoCommand(source, render, false, sound);
         const stop = watch(log, saved, part => report(0.08 + part * 0.88));
-        try { await encode(source, { ...command, before: [...command.before.slice(0, flags.length), '-progress', 'file:' + log, '-stats_period', '0.4', ...command.before.slice(flags.length)] }, script, ['file:' + file], timeout); }
+        try { await encode(source, reporting(command, log), script, ['file:' + file], timeout); }
         finally { stop(); }
         await rm(pcm, { force: true });
       }

@@ -1,6 +1,6 @@
 import type { Measured } from "../audio-editor/contract";
 import type { Edit, Span } from "../audio-editor/timeline";
-import type { Look, Picture, Size } from "./look";
+import type { Gif, Look, Picture, Size } from "./look";
 import type { Captions, Index, Mode, Scope } from "./timeline";
 
 export type Choice = { copy?: boolean; coverage?: Span; index: number; label: string };
@@ -23,7 +23,9 @@ export type VideoProject = Index & VideoState & Picture & {
   captions?: Captions; directory?: string;
 };
 export type VideoDraft = VideoState & { id: string };
-export type ExportRequest = VideoDraft & { mode: Mode; scope: Scope; confirmed: Span[][]; quality: "standard" | "high"; size: Size };
+export type ExportRequest = VideoDraft & { mode: Mode; scope: Scope; confirmed: Span[][]; quality: "standard" | "high"; size: Size;
+  /** Moving pictures instead of videos. */
+  gif?: Gif };
 export type VideoJob = { progress: number; total: number; files: string[]; running: boolean; cancelled?: boolean; failure?: boolean; elapsed: number };
 export interface TrimmerApi extends TextApi {
   supported: boolean;

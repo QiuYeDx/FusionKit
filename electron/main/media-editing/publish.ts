@@ -34,7 +34,7 @@ export function pieceSuffix(base: string, index: number, count: number, name: st
 /** One suffix number for the whole set. Existence checks are hints, exclusive creation decides races. */
 export async function publishGroup(directory: string, base: string, staged: { file: string; suffix: string }[], signal?: AbortSignal) {
   const suffixes = new Set(staged.map(item => item.suffix));
-  if (!staged.length || suffixes.size !== staged.length || staged.some(item => !/^(?:-\d+(?: [^<>:"/\\|?*\u0000-\u001f]{1,80})?)?\.(?:mp4|png|srt|map\.json|wav|mp3|flac|m4a|opus)$/.test(item.suffix)))
+  if (!staged.length || suffixes.size !== staged.length || staged.some(item => !/^(?:-\d+(?: [^<>:"/\\|?*\u0000-\u001f]{1,80})?)?\.(?:mp4|gif|png|srt|map\.json|wav|mp3|flac|m4a|opus)$/.test(item.suffix)))
     throw new Error('Invalid companion names');
   for (let n = 0; n < 1000; n++) {
     signal?.throwIfAborted();

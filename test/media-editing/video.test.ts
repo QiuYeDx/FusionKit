@@ -6,7 +6,7 @@ import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
 import { indexVideo, exportVideos, previewVideo, shownAs, snapshot, soundInput, type VideoInput } from '../../electron/main/media-editing/video';
 import { createTestRun } from '../support/testRun';
-import { MEDIA_TOOLS_HOST, BUNDLED_FFMPEG, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, BUNDLED_FFMPEG, BUNDLED_FFPROBE, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
 import { initialEdit, RATE } from '../../src/audio-editor/timeline';
 import { Loudness } from '../../electron/main/audio-editor/leveling';
 import { PLAIN, type Look } from '../../src/media-editing/look';
@@ -196,6 +196,32 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
       for (const at of [0.5, 1.5, 3]) expect(Math.abs(level(later, at) - level(whole, 5 + at))).toBeLessThan(0.2);
       // Evened out: the source rises by some 6 dB over these four seconds.
       expect(Math.abs(level(later, 3) - level(later, 0.5))).toBeLessThan(2);
+    } finally { prober.dispose(); }
+  }, 40000);
+
+  it('makes a looping GIF of joined clips in the asked size and rate', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'gif-');
+    const file = await makeMedia(run, 'demo.mp4', [...lavfi.video({ seconds: 8, size: '640x360' }), '-c:v', FIXTURE_H264, '-b:v', '1M', '-g', '50']);
+    const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
+    const prober = new MediaProber({ runtime });
+    try {
+      const result = await prober.probe(file);
+      if (!result.ok) throw new Error('Probe failed');
+      const { signal } = new AbortController();
+      const data = await indexVideo(runtime, file, result.info, signal);
+      const source: VideoInput = { ...data, runtime, info: result.info, path: file, signal, project: { ...data, ...shownAs(data.video), fps: 25 } as unknown as VideoInput['project'] };
+      const state = { files: [], running: true, elapsed: 0, progress: 0, total: 2 };
+      const base = { audio: null, mode: 'exact' as const, quality: 'standard' as const };
+      const files = await exportVideos(source, prober, [
+        { ...base, parts: [{ start: 0, end: RATE }, { start: 4 * RATE, end: 7 * RATE }], look: { ...PLAIN, rotate: 90, speed: 200 }, gif: { width: 320, fps: 10 } },
+        { ...base, parts: [{ start: 2 * RATE, end: 3 * RATE }], gif: { width: 480, fps: 20 }, name: '第二段' }], path.dirname(file), async () => {}, state);
+      expect(files.map(name => path.basename(name))).toEqual(['demo-裁剪-01.gif', 'demo-裁剪-02 第二段.gif']);
+      const seen = files.map(name => { const { streams: [stream], format } = JSON.parse(execFileSync(BUNDLED_FFPROBE, ['-v', 'error', '-count_frames', '-show_entries', 'stream=width,height,nb_read_frames:format=duration', '-of', 'json', name], { windowsHide: true, encoding: 'utf8' })); return [stream.width, stream.height, Number(stream.nb_read_frames), Number(Number(format.duration).toFixed(1))]; });
+      expect(seen).toEqual([[320, 568, 20, 2], [480, 270, 20, 1]]);
+      // It repeats for ever, and nothing else stays in the folder.
+      expect((await readFile(files[0])).includes('NETSCAPE2.0')).toBe(true);
+      expect((await readdir(path.dirname(file))).sort()).toEqual(['demo-裁剪-01.gif', 'demo-裁剪-02 第二段.gif', 'demo.mp4']);
+      expect(state.progress).toBeGreaterThan(90);
     } finally { prober.dispose(); }
   }, 40000);
 });

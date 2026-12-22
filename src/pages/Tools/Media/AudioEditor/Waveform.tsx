@@ -428,7 +428,7 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
         </motion.div>}
       </AnimatePresence>
       <div ref={ghost} aria-hidden className={"pointer-events-none absolute inset-y-0 left-0 w-px bg-foreground/35 opacity-0 transition-opacity duration-150 " + (dragging ? "" : "group-hover/line:opacity-100")}>
-        <span className="absolute top-1.5 block whitespace-nowrap rounded-md bg-card/90 px-1.5 py-0.5 font-mono text-[10px] tabular-nums shadow-xs" />
+        <span className={"absolute top-1.5 block whitespace-nowrap rounded-md bg-card/90 px-1.5 py-0.5 font-mono text-[10px] tabular-nums shadow-xs" + (film ? " hidden" : "")} />
       </div>
       {selected > 0 && (["start", "end"] as const).map(side => <div key={side} data-handle={side} className="group/handle absolute inset-y-0 w-4 -translate-x-1/2 cursor-ew-resize before:absolute before:inset-y-0 before:left-1/2 before:w-0.5 before:-translate-x-1/2 before:bg-[var(--tool-media)]"
         style={{ left: (side === "start" ? left : right) * 100 + "%" }}>

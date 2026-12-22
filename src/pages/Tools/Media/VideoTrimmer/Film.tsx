@@ -1,9 +1,10 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { length, type Span } from "@/audio-editor/timeline";
+import { formatTime, length, type Span } from "@/audio-editor/timeline";
 import type { VideoProject } from "@/media-editing/contract";
 import type { Look } from "@/media-editing/look";
-import { lowerBound } from "@/media-editing/timeline";
+import { lowerBound, snap, sourceAt } from "@/media-editing/timeline";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import type { FilmProps } from "../AudioEditor/Waveform";
 import { share } from "../_shared/morph";
@@ -99,6 +100,47 @@ export const Film = memo(function Film({ project, parts, look, mode, player, fra
     return () => cancelAnimationFrame(next);
   }, [project, look, view, shape, segments, progress, step, width, revision, reduce]);
 
+  // What is under the pointer, without moving the playhead there. Pressed, the picture above shows it.
+  const [pointed, setPointed] = useState<{ x: number; top: number; at: number } | null>(null);
+  const card = useRef<HTMLCanvasElement>(null);
+  const now = useRef({ parts, view });
+  now.current = { parts, view };
+  useEffect(() => {
+    const line = canvas.current!.closest<HTMLElement>("#media-timeline");
+    if (!line) return;
+    const leave = () => setPointed(null);
+    const move = (event: globalThis.PointerEvent) => {
+      if (event.pointerType === "touch" || event.buttons) { leave(); return; }
+      const box = line.getBoundingClientRect(), { parts, view } = now.current;
+      const at = snap(parts, project.frames, Math.round(view.start + Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * view.size));
+      setPointed({ x: event.clientX, top: box.top, at });
+    };
+    line.addEventListener("pointermove", move);
+    line.addEventListener("pointerdown", leave);
+    line.addEventListener("pointerleave", leave);
+    window.addEventListener("scroll", leave, true);
+    return () => {
+      line.removeEventListener("pointermove", move);
+      line.removeEventListener("pointerdown", leave);
+      line.removeEventListener("pointerleave", leave);
+      window.removeEventListener("scroll", leave, true);
+    };
+  }, [project]);
+  const frame = pointed && project.frames[Math.min(lowerBound(project.frames, sourceAt(parts, pointed.at)), project.frames.length - 2)];
+  useEffect(() => {
+    if (frame === null) return;
+    const timer = setTimeout(() => thumbnails.current?.peek(frame), 30);
+    return () => clearTimeout(timer);
+  }, [frame]);
+  useLayoutEffect(() => {
+    const element = card.current, found = frame !== null && thumbnails.current?.get(frame, step * 2, look);
+    if (!element || !found) return;
+    const { picture } = found;
+    if (element.width !== picture.width) element.width = picture.width;
+    if (element.height !== picture.height) element.height = picture.height;
+    element.getContext("2d")!.drawImage(picture, 0, 0);
+  }, [frame, revision, look, step]);
+
   const marks = useMemo(() => {
     const result: number[] = [];
     for (const p of parts) {
@@ -112,5 +154,10 @@ export const Film = memo(function Film({ project, parts, look, mode, player, fra
   return <div className="pointer-events-none absolute inset-0 select-none">
     <canvas ref={canvas} data-testid="trim-film" aria-hidden className="absolute inset-x-0 top-0 h-[calc(100%-1.25rem)] w-full bg-muted" />
     {marks.map(mark => <i key={mark} title={t("trim.keys")} className="absolute bottom-1.5 size-1.5 -translate-x-1/2 rotate-45 bg-[var(--tool-media)]" style={{ left: mark * 100 + "%" }} />)}
+    {pointed && createPortal(<div data-testid="trim-hover" className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full overflow-hidden rounded-lg border bg-card p-1 shadow-md"
+      style={{ left: Math.min(window.innerWidth - 96, Math.max(96, pointed.x)), top: pointed.top - 26 }}>
+      <canvas ref={card} className="block h-[90px] max-w-[176px] rounded-sm bg-black object-contain" />
+      <span className="block pt-0.5 text-center font-mono text-[11px] tabular-nums text-muted-foreground">{formatTime(pointed.at)}</span>
+    </div>, document.body)}
   </div>;
 });
