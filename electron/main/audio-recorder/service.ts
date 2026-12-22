@@ -1,8 +1,8 @@
-import { lstat, rm, stat } from 'node:fs/promises';
+import { link, lstat, rename, rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { recordingIdentity } from './ownership';
 import { deliver, resumeDelivery } from './delivery';
-import { Stems, mixBlock, assetPath, repairPair, recoverMix, clearSpools, type Pair } from './dual';
+import { Stems, mixBlock, assetDirectory, assetPath, repairPair, recoverMix, clearSpools, type Pair } from './dual';
 import { INPUT_TEST_MS, type Role, type InputDevice } from '../../../src/audio-recorder/contract';
 import {
   CAPTURE_BIT_DEPTH, DEFAULT_BITRATE_KBPS, RECORDER_LIMITS, type AutoStopReason, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
@@ -106,6 +106,29 @@ interface ActiveRecording {
 }
 
 const UNSAFE_NAME = /[<>:"/\\|?*\u0000-\u001f]/g;
+/** What the user typed as a file name every system takes; empty if nothing is left of it. */
+export function givenName(text: string): string {
+  const clean = Array.from(text.normalize('NFC').replace(UNSAFE_NAME, ' ').replace(/\s+/g, ' ').trim());
+  while (Buffer.byteLength(clean.join('')) > 200) clean.pop();
+  // Windows takes neither a dot at the end nor the names of its old devices; a dot in front hides the file.
+  const name = clean.join('').replace(/^\.+/, '').replace(/[. ]+$/, '').trim();
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(name) ? '_' + name : name;
+}
+const inode = (file: string) => lstat(file, { bigint: true }).then(info => info.dev + '/' + info.ino, error => {
+  if (error.code === 'ENOENT') return null;
+  throw error;
+});
+/** Never over a file that turned up in the meantime, except on disks without hard links, where the check before has to do. */
+async function move(from: string, to: string) {
+  try { await link(from, to); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
+    await rename(from, to);
+    return;
+  }
+  try { await unlink(from); }
+  catch (error) { await unlink(to).catch(() => undefined); throw error; }
+}
 const pad2 = (value: number) => String(value).padStart(2, '0');
 
 /** `Recording 2026-12-12 16.45.12`; the prefix is cleaned, the time is local and has no colons. */
@@ -899,6 +922,45 @@ export class RecorderService {
       this.#deps.log('Cannot finish moving the recording.', error);
       throw new RecorderError('trash_failed', 'Cannot move all selected files.', { cause: error });
     } finally { this.#trashing.delete(id); }
+  }
+
+  /** Gives a saved recording another name, and the folder of its two tracks with it. Nothing is ever replaced. */
+  async rename(id: string, text: string): Promise<string> {
+    const journal = this.#journals.get(id);
+    const file = journal?.publishedPath;
+    if (!journal || !file || journal.state !== 'published') throw new RecorderError('not_found', 'Unknown recording.');
+    if (this.#trashing.has(id) || journal.cleanupPending) throw new RecorderError('busy', 'Recording is busy.');
+    const baseName = givenName(text);
+    if (!baseName) throw new RecorderError('invalid_request', 'No usable name.');
+    const target = path.join(path.dirname(file), baseName + path.extname(file));
+    if (target === file) return path.basename(file);
+    this.#trashing.add(id);
+    try {
+      if (journal.identities?.mix) await this.#verifiedPath(journal);
+      const folders = journal.tracks?.length ? { from: assetDirectory(file), to: assetDirectory(target) } : null;
+      for (const role of journal.tracks ?? []) await this.#verifiedPath(journal, role);
+      // Only another way to write the same name: the file finds itself there.
+      const same = (await inode(file)) === (await inode(target));
+      if (!same && (await inode(target) || (folders && await inode(folders.to)))) throw new RecorderError('name_taken', 'The name is taken.');
+      if (folders) await rename(folders.from, folders.to);
+      try { await (same ? rename(file, target) : move(file, target)); }
+      catch (error) {
+        if (folders) await rename(folders.to, folders.from).catch(problem => this.#deps.log('The track folder keeps its new name.', problem));
+        throw error;
+      }
+      const renamed: Journal = { ...journal, baseName, publishedPath: target,
+        ...journal.identities?.mix ? { identities: { ...journal.identities, mix: await recordingIdentity(target) } } : {} };
+      this.#journals.set(id, renamed);
+      await this.#deps.store.write(renamed);
+      return path.basename(target);
+    } catch (error) {
+      if (error instanceof RecorderError) throw error;
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new RecorderError('name_taken', 'The name is taken.', { cause: error });
+      throw new RecorderError('output_dir_unwritable', 'The recording cannot be renamed.', { cause: error });
+    } finally {
+      this.#trashing.delete(id);
+      this.#publish();
+    }
   }
 
   /** Tries again to save a recording that failed or was interrupted, into the folder chosen now. */

@@ -197,6 +197,8 @@ export class RecorderController {
   remove = async (id: string): Promise<void> => { await this.#invoke(api => api.remove({ id })); };
   reveal = async (id: string, role?: import("@/audio-recorder/contract").Role): Promise<void> => { await this.#invoke(api => api.reveal({ id, role })); };
   open = async (id: string): Promise<void> => { await this.#invoke(api => api.open({ id })); };
+  listen = (id: string) => this.#invoke(api => api.listen({ id }));
+  rename = (id: string, name: string) => this.#invoke(api => api.rename({ id, name }));
   /** Where a saved recording is, to hand it to Subtitle Studio. */
   transcriptionSource = async (id: string): Promise<string> => (await this.#invoke(api => api.transcriptionSource({ id }))).path;
   openPrivacySettings = async (): Promise<void> => { await this.#invoke(api => api.openPrivacySettings()); };

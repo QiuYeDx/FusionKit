@@ -114,6 +114,8 @@ export interface RecorderHandlerDependencies {
   shell: Pick<Shell, 'showItemInFolder' | 'trashItem' | 'openPath' | 'openExternal'>;
   /** Adds a recording to the media converter's queue; false when the converter cannot take it. */
   addToConverter: (filePath: string) => Promise<RecorderValues['openInConverter'] | null>;
+  /** The address at which the page may play a recording. */
+  mediaUrl?: (id: string) => string;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -186,6 +188,13 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
       if (problem) throw new RecorderError('unknown', problem);
       return {};
     },
+    listen: async ({ id }) => {
+      if (service.snapshot().activeId) throw new RecorderError('busy', 'A recording runs.');
+      await existingFile(id);
+      if (!dependencies.mediaUrl) throw new RecorderError('platform_unsupported', 'No player.');
+      return { url: dependencies.mediaUrl(id) };
+    },
+    rename: async ({ id, name }) => { await existingFile(id); return { fileName: await service.rename(id, name) }; },
     transcriptionSource: async ({ id }) => ({ path: await existingFile(id) }),
     openPrivacySettings: async () => {
       if (dependencies.platform !== 'darwin') throw new RecorderError('platform_unsupported', 'Only macOS asks for this permission.');

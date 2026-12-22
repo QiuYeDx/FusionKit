@@ -74,6 +74,7 @@ export const RECORDER_ERROR_CODES = [
   'empty_recording',
   'not_found',
   'file_changed',
+  'name_taken',
   'trash_failed',
   'unknown',
 ] as const;
@@ -277,6 +278,8 @@ const idRequestSchema = z.object({ id: z.string().min(1).max(80) }).strict();
 const emptyRequestSchema = z.object({}).strict();
 
 /** Every request and the value it answers with; the schemas are what the main process validates. */
+/** Of a name the user gives a recording, without its extension. */
+export const RECORDING_NAME_MAX = 120;
 export const recorderRequestSchemas = {
   listInputs: emptyRequestSchema,
   testInput: z.object({ inputId: inputIdSchema }).strict(),
@@ -293,6 +296,8 @@ export const recorderRequestSchemas = {
   remove: idRequestSchema,
   reveal: idRequestSchema.extend({ role: z.enum(roles).optional() }),
   open: idRequestSchema,
+  listen: idRequestSchema,
+  rename: idRequestSchema.extend({ name: z.string().min(1).max(RECORDING_NAME_MAX) }),
   transcriptionSource: idRequestSchema,
   openPrivacySettings: emptyRequestSchema,
   openInConverter: idRequestSchema,
@@ -323,6 +328,9 @@ export interface RecorderValues {
   remove: Record<string, never>;
   reveal: Record<string, never>;
   open: Record<string, never>;
+  /** Where the page can play it from; `busy` while a recording runs, which would record it. */
+  listen: { url: string };
+  rename: { fileName: string };
   /** The one place a path leaves the main process: the user sends this file to Subtitle Studio, whose own import takes paths. */
   transcriptionSource: { path: string };
   openPrivacySettings: Record<string, never>;
@@ -360,6 +368,8 @@ export interface RecorderApi {
   reveal(request: { id: string; role?: Role }): Promise<RecorderResult<RecorderValues['reveal']>>;
   /** Plays the file in the system's default player. */
   open(request: { id: string }): Promise<RecorderResult<RecorderValues['open']>>;
+  listen(request: { id: string }): Promise<RecorderResult<RecorderValues['listen']>>;
+  rename(request: { id: string; name: string }): Promise<RecorderResult<RecorderValues['rename']>>;
   transcriptionSource(request: { id: string }): Promise<RecorderResult<RecorderValues['transcriptionSource']>>;
   /** macOS: the pane where the system sound is allowed. */
   openPrivacySettings(): Promise<RecorderResult<RecorderValues['openPrivacySettings']>>;

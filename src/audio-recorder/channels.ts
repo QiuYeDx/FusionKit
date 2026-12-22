@@ -21,6 +21,8 @@ export const RECORDER_CHANNELS = {
   remove: 'audio-recorder:remove',
   reveal: 'audio-recorder:reveal',
   open: 'audio-recorder:open',
+  listen: 'audio-recorder:listen',
+  rename: 'audio-recorder:rename',
   transcriptionSource: 'audio-recorder:transcription-source',
   openPrivacySettings: 'audio-recorder:open-privacy-settings',
   openInConverter: 'audio-recorder:open-in-converter',

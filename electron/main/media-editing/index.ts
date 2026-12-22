@@ -144,7 +144,7 @@ export function registerVideoTrimmer(options: {
       }
     } };
   }
-  const unserve = mediaConverterSupported(process.platform, process.arch) ? serveMedia(async (id, [kind, track, index, ...sample]) => {
+  const unserve = mediaConverterSupported(process.platform, process.arch) ? serveMedia('trim', async (id, [kind, track, index, ...sample]) => {
     const session = resolve(id);
     await unchanged(session);
     if (kind === 'source') return session.path;
@@ -179,7 +179,7 @@ export function registerVideoTrimmer(options: {
       const subtitles = info.subtitles.filter(s => s.kind === 'text').map(s => ({ index: s.index, label: [String(s.typeIndex + 1), s.title, s.language, s.codec.toUpperCase()].filter(Boolean).join(' · ') }));
       const id = randomUUID();
       const project: VideoProject = {
-        id, media: mediaUrl(id), offset, name: path.basename(file), look: PLAIN, ...shownAs(video), codec: video.codec,
+        id, media: mediaUrl('trim', id), offset, name: path.basename(file), look: PLAIN, ...shownAs(video), codec: video.codec,
         hdr: video.hdr.format, vfr: video.isVfr, fps: video.fps ?? 25, frames, keys, unsafeKeys, audioTracks, subtitles,
         embedded: info.subtitles.length, chapters: info.chapters, edit: initialEdit(end),
         audio: info.audio.find(a => a.default)?.index ?? audioTracks[0]?.index ?? null,

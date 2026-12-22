@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECORDER_LIMITS, recorderSnapshotSchema, type LevelEvent, type RecorderSnapshot, type ShortcutsState, type StartRequest } from '../../src/audio-recorder/contract';
 import { FinalizeError, RecordingFinalizer, type FfmpegRunner } from '../../electron/main/audio-recorder/finalize';
 import type { PcmBlock } from '../../electron/main/audio-recorder/pcm';
-import { RecorderError, RecorderService, recordingBaseName } from '../../electron/main/audio-recorder/service';
+import { givenName, RecorderError, RecorderService, recordingBaseName } from '../../electron/main/audio-recorder/service';
 import { SourceStartError, type PcmFrameSource, type SourceEndReason, type SourceOrigin, type SourceStart } from '../../electron/main/audio-recorder/source';
 import { SessionStore } from '../../electron/main/audio-recorder/store';
 import { Spool } from '../../electron/main/audio-recorder/spool';
@@ -346,6 +346,42 @@ describe('paired capture uses one timeline and recoverable stereo stems', () => 
     expect(trash).not.toHaveBeenCalled();
     expect(await readFile(file, 'utf8')).toBe('UNRELATED');
   });
+
+  it('renames a pair with its track folder, keeps what proves the files and never replaces another', async () => {
+    const { id, service } = await recordPair();
+    const mix = service.publishedPath(id)!;
+    const extension = path.extname(mix), taken = path.join(path.dirname(mix), '已有' + extension);
+    await writeFile(taken, 'UNRELATED');
+    await expect(service.rename(id, '已有')).rejects.toMatchObject({ code: 'name_taken' });
+    await expect(service.rename(id, ' .. ')).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(service.publishedPath(id)).toBe(mix);
+    expect(await readFile(taken, 'utf8')).toBe('UNRELATED');
+    expect(await service.rename(id, ' 周会: 第一部分/甲. ')).toBe('周会 第一部分 甲' + extension);
+    expect(service.snapshot().recordings[0].fileName).toBe('周会 第一部分 甲' + extension);
+    await expect(readFile(mix)).rejects.toMatchObject({ code: 'ENOENT' });
+    for (const role of ['system', 'input'] as const) expect((await readFile(service.publishedPath(id, role)!)).length).toBeGreaterThan(44);
+    // Only the case differs: the same file on most disks.
+    expect(await service.rename(id, '周会 第一部分 a')).toBe('周会 第一部分 a' + extension);
+    expect(await service.rename(id, '周会 第一部分 A')).toBe('周会 第一部分 A' + extension);
+    expect((await readdir(path.dirname(mix))).filter(name => name.startsWith('周会'))).toEqual(expect.arrayContaining(['周会 第一部分 A' + extension]));
+    await service.shutdown();
+    const next = createService();
+    await next.initialize();
+    const moved: string[] = [];
+    await next.trashRecording(id, ['system', 'input'], async file => { moved.push(path.basename(file)); await rename(file, file + '.moved'); });
+    expect(moved).toEqual(['system.wav', 'input.wav', '周会 第一部分 A' + extension]);
+  });
+
+  it('will not rename a file that took the place of the recording', async () => {
+    const { id, service } = await recordPair();
+    const mix = service.publishedPath(id)!;
+    await rename(mix, mix + '.old');
+    await writeFile(mix, 'UNRELATED');
+    await expect(service.rename(id, 'other')).rejects.toMatchObject({ code: 'file_changed' });
+    expect(await readFile(mix, 'utf8')).toBe('UNRELATED');
+  });
+
+  it.each([['CON', '_CON'], ['a/b\\c', 'a b c'], ['名'.repeat(200), '名'.repeat(66)], ['...x...', 'x'], ['\u0000 ', '']])('makes a file name of %j', (text, name) => { expect(givenName(text)).toBe(name); });
 
   it('persists each successful move, excludes concurrent operations and retries only what remains', async () => {
     const { id, service } = await recordPair();

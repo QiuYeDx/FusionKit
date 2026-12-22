@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { Scissors, Captions, ChevronDown, CircleAlert, Ellipsis, Eraser, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
+import { Scissors, Captions, ChevronDown, CircleAlert, Ellipsis, Eraser, Pencil, ChevronUp, FileAudio, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Shuffle, Trash2, X } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { RECORDER_LIMITS, type Role, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
+import { RECORDER_LIMITS, RECORDING_NAME_MAX, type Role, type RecorderSnapshot, type RecordingItem } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
 import { AUDIO_EDITOR_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -16,6 +16,8 @@ import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { DialogMotionRegion, DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { RecordingPlayer } from "./RecordingPlayer";
 import { TaskRow } from "../_shared/controls";
 import { StudioTaskQueue } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
 import { formatBytes, formatDurationMs } from "../MediaConverter/format";
@@ -36,6 +38,10 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   const [trashing, setTrashing] = useState<RecordingItem | null>(null);
   const [trashTracks, setTrashTracks] = useState<Role[]>([]);
   const [clearing, setClearing] = useState(false);
+  /** One at a time is heard. */
+  const [heard, setHeard] = useState<{ id: string; url: string } | null>(null);
+  const [speed, setSpeed] = useState(1);
+  const recording = !!snapshot?.activeId;
   const items = snapshot?.recordings ?? [];
   const finished = items.filter(item => item.status === "done" && !item.cleanupPending).length;
 
@@ -100,7 +106,16 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
                 await window.audioEditor!.recording(item.id);
                 navigate(AUDIO_EDITOR_ROUTE);
               })}
-              onPlay={() => perform(() => controller.open(item.id))}
+              player={heard?.id === item.id ? <RecordingPlayer url={heard.url} seconds={item.durationMs / 1000} blocked={recording} speed={speed} setSpeed={setSpeed}
+                failed={t("item.play_failed")} onOutside={() => perform(() => controller.open(item.id))} /> : null}
+              quiet={recording}
+              onPlay={() => { if (heard?.id === item.id) setHeard(null); else perform(async () => setHeard({ id: item.id, ...await controller.listen(item.id) })); }}
+              onRename={async name => {
+                // The page must let go of the file first: Windows does not rename one that is being read.
+                setHeard(previous => previous?.id === item.id ? null : previous);
+                try { await controller.rename(item.id, name); return true; }
+                catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); return false; }
+              }}
               onTranscribe={() => void transcribe(item)}
               onReveal={() => perform(() => controller.reveal(item.id))}
               onTrack={role => perform(() => controller.reveal(item.id, role))}
@@ -158,8 +173,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   );
 }
 
-function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
-  item: RecordingItem; language: string; onTrack: (role: Role) => void; onEdit: () => void; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
+function RecordingRow({ item, language, player, quiet, onRename, onTrack, onEdit, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
+  item: RecordingItem; language: string; player: ReactNode; quiet: boolean; onRename: (name: string) => Promise<boolean>; onTrack: (role: Role) => void; onEdit: () => void; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const statusIcon = item.status === "encoding" ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
@@ -181,6 +196,15 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
     : warning ? t(warning) : item.autoStop ? t(AUTO_STOP_LABELS[item.autoStop]) : null;
   const unfinished = item.status === "failed" || item.status === "interrupted";
   const present = useIsPresent();
+  const [naming, setNaming] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const nameField = useRef<HTMLInputElement>(null);
+  async function rename() {
+    if (naming === null || saving || !naming.trim()) return;
+    setSaving(true);
+    if (await onRename(naming)) setNaming(null);
+    setSaving(false);
+  }
   // A recording that is saved while the page is open is pointed out once, where it landed.
   const before = useRef(item.status);
   const [fresh, setFresh] = useState(false);
@@ -191,7 +215,7 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
 
   const actions = <>
     {item.status === "done" && item.fileAvailable ? <>
-      <StudioIconButton data-testid="recorder-item-play" label={t("item.play")} onClick={onPlay}><Play /></StudioIconButton>
+      <StudioIconButton data-testid="recorder-item-play" label={player ? t("item.close_player") : t("item.play")} aria-expanded={!!player} disabled={quiet && !player} onClick={onPlay}>{player ? <ChevronUp /> : <Play />}</StudioIconButton>
       {typeof window !== "undefined" && window.audioEditor?.supported && <StudioIconButton data-testid="recorder-item-edit" label={t("editor.title")} onClick={onEdit}><Scissors /></StudioIconButton>}
       <StudioIconButton data-testid="recorder-item-transcribe" label={t("item.transcribe")} onClick={onTranscribe}><Captions /></StudioIconButton>
       <StudioIconButton data-testid="recorder-item-reveal" label={t("item.reveal")} onClick={onReveal}><FolderOpen /></StudioIconButton>
@@ -199,7 +223,8 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="icon-sm" data-testid="recorder-item-more" aria-label={t("item.more")} title={t("item.more")}><Ellipsis /></Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (nameField.current) { event.preventDefault(); nameField.current.focus(); } }}>
+          <DropdownMenuItem disabled={item.cleanupPending} data-testid="recorder-item-rename" onSelect={() => setNaming(item.fileName.replace(/\.[^.]+$/, ""))}><Pencil />{t("item.rename")}</DropdownMenuItem>
           {isMediaConverterSupported() ? <DropdownMenuItem data-testid="recorder-item-convert" onSelect={onConvert}><Shuffle />{t("item.convert")}</DropdownMenuItem> : null}
           <DropdownMenuItem disabled={item.cleanupPending} data-testid="recorder-item-remove" onSelect={onRemove}><X />{t("item.remove")}</DropdownMenuItem>
           <DropdownMenuItem disabled={!item.canTrash} data-testid="recorder-item-trash" variant="destructive" onSelect={onTrash}><Trash2 />{isMacRecorder() ? t("item.trash_mac") : t("item.trash")}</DropdownMenuItem>
@@ -230,6 +255,15 @@ function RecordingRow({ item, language, onTrack, onEdit, onPlay, onTranscribe, o
         <span data-testid="recorder-item-spec" className="tabular-nums">{captureSummary(t, item.capture)}</span>
       </>}
     >
+      <DialogTransition transitionKey={naming === null ? "" : "name"}>{naming === null ? null : <form className="mt-1.5 ml-[23px] flex items-center gap-1.5" onSubmit={event => { event.preventDefault(); void rename(); }}>
+        <Input ref={nameField} data-testid="recorder-name" aria-label={t("item.rename")} className="h-7 max-w-md flex-1 text-xs md:text-xs" maxLength={RECORDING_NAME_MAX} value={naming} disabled={saving}
+          onFocus={event => event.target.select()} onChange={event => setNaming(event.target.value)}
+          onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); setNaming(null); } }} />
+        <span className="text-xs text-muted-foreground">{item.fileName.match(/\.[^.]+$/)?.[0]}</span>
+        <Button type="submit" size="sm" data-testid="recorder-name-save" disabled={saving || !naming.trim()}>{t("item.rename_save")}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setNaming(null)}>{t("item.rename_cancel")}</Button>
+      </form>}</DialogTransition>
+      <DialogTransition transitionKey={player ? "player" : ""}>{player}</DialogTransition>
       {item.inputLabel !== undefined ? <p data-testid="recording-input" className="mt-0.5 truncate pl-[23px] text-[11px] text-muted-foreground">{item.mix ? t("dual.title") : t("input.source")} · {item.inputLabel || t("input.default")}</p> : null}
       {item.tracks?.length ? <div className="flex flex-wrap items-center gap-1 pl-5">
         {item.tracks.map(role => <Button size="sm" className="h-6 px-1.5 text-[11px]" variant="ghost" key={role}

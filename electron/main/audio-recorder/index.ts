@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { statfs } from 'node:fs/promises';
+import { lstat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { app, dialog, globalShortcut, ipcMain, Notification, powerSaveBlocker, shell, type BrowserWindow, type Dialog, type IpcMainInvokeEvent, type Shell } from 'electron';
 import { recorderUnsupportedReason, recordingFormatsFor, type RecorderValues } from '../../../src/audio-recorder/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import { mainWindowTrust } from '../media-converter/ipc';
+import { mediaUrl, serveMedia } from '../media-editing/stream';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { AppMute } from './app-mute';
@@ -71,6 +72,8 @@ export interface AudioRecorderRegistration {
   shutdown(reason?: ApplicationShutdownReason): Promise<void>;
 }
 
+/** The recorder's part of the page's media addresses. */
+const MEDIA = 'recording';
 const defaultLog = (message: string, error?: unknown) => console.warn(`[audio-recorder] ${message}`, error ?? '');
 
 /** Test builds only: a tone instead of the system sound. Never in a packaged app. */
@@ -127,13 +130,21 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
     .then(() => undefined, error => log('The audio recorder could not get ready.', error));
   const handlers = createRecorderHandlers({
     platform, service, settings, shortcuts, preferences, dialog: options.dialog ?? dialog, getWindow, shell: options.shell ?? shell, addToConverter: options.addToConverter, log,
+    mediaUrl: id => mediaUrl(MEDIA, id),
   });
   const registration = registerRecorderIpc({ ipc, handlers, ready, trust, log });
 
+  const unserve = serveMedia(MEDIA, async id => {
+    const file = service.publishedPath(id);
+    // Not through a link: the page may only read what the recorder wrote.
+    if (!file || !(await lstat(file)).isFile()) throw new Error('No such recording');
+    return file;
+  });
   let stopping: Promise<void> | undefined;
   const shutdown = () => stopping ??= (async () => {
     registration.close();
     shortcuts.dispose();
+    unserve();
     try { await service.shutdown(); }
     catch (error) { log('The audio recorder did not shut down cleanly.', error); }
     finally { appMute?.dispose(); await source.stop().catch(() => undefined); }

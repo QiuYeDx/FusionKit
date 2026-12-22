@@ -4,17 +4,17 @@ import { Readable } from 'node:stream';
 import { app, protocol } from 'electron';
 
 /**
- * How the page plays a video without waiting for ffmpeg: it reads the file itself, piece by piece as the
+ * How the page plays a file without waiting for ffmpeg: it reads the file itself, piece by piece as the
  * player asks. Both calls must come before the app is ready, so they run when this module is loaded.
  */
 const SCHEME = 'fusionkit-media';
-const HOST = 'trim';
 // Absent in unit tests, which have no Electron around them.
 protocol?.registerSchemesAsPrivileged?.([{ scheme: SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }]);
 // To play another sound track than the first one of a file.
 app?.commandLine?.appendSwitch('enable-blink-features', 'AudioVideoTracks');
 
-export const mediaUrl = (id: string) => `${SCHEME}://${HOST}/${id}/`;
+/** `host` is the tool that serves it. */
+export const mediaUrl = (host: string, id: string) => `${SCHEME}://${host}/${id}/`;
 
 const HEADERS = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Type': 'application/octet-stream' };
 
@@ -44,15 +44,19 @@ async function send(media: Media, request: Request) {
     headers: { ...HEADERS, 'Content-Length': String(end - start + 1), ...partial ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {} } });
 }
 
+type Find = (id: string, rest: string[]) => Promise<Media>;
+const tools = new Map<string, Find>();
 /** `find` answers with what is behind a path, or throws if there is nothing the page may read. */
-export function serveMedia(find: (id: string, rest: string[]) => Promise<Media>) {
-  protocol.handle(SCHEME, async request => {
+export function serveMedia(host: string, find: Find) {
+  if (!tools.size) protocol.handle(SCHEME, async request => {
     try {
       const url = new URL(request.url);
-      if (request.method !== 'GET' || url.hostname !== HOST) throw new Error('Unknown media');
+      const tool = tools.get(url.hostname);
+      if (request.method !== 'GET' || !tool) throw new Error('Unknown media');
       const [id, ...rest] = url.pathname.split('/').filter(Boolean);
-      return await send(await find(id, rest), request);
+      return await send(await tool(id, rest), request);
     } catch { return new Response(null, { status: 404, headers: HEADERS }); }
   });
-  return () => { protocol.unhandle(SCHEME); };
+  tools.set(host, find);
+  return () => { if (tools.delete(host) && !tools.size) protocol.unhandle(SCHEME); };
 }

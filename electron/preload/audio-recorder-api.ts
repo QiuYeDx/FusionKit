@@ -44,6 +44,8 @@ export function createAudioRecorderApi(ipc: RecorderIpcRenderer, platform: strin
     remove: request => ipc.invoke(C.remove, { id: request?.id }),
     reveal: request => ipc.invoke(C.reveal, { id: request?.id, role: request?.role }),
     open: request => ipc.invoke(C.open, { id: request?.id }),
+    listen: request => ipc.invoke(C.listen, { id: request?.id }),
+    rename: request => ipc.invoke(C.rename, { id: request?.id, name: request?.name }),
     transcriptionSource: request => ipc.invoke(C.transcriptionSource, { id: request?.id }),
     openPrivacySettings: () => ipc.invoke(C.openPrivacySettings, {}),
     openInConverter: request => ipc.invoke(C.openInConverter, { id: request?.id }),
