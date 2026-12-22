@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BetweenVerticalStart, ChevronLeft, ChevronRight, Eye, Film as FilmIcon, FolderOpen, LoaderCircle, Redo2, RotateCcw, Scissors, Trash2, Undo2 } from "lucide-react";
 import { cut, duration, formatTime, initialEdit, length, MAX_PARTS, point, RATE, type Cut, type Edit, type Span } from "@/audio-editor/timeline";
@@ -29,7 +29,8 @@ import { isPlain, PLAIN, samePicture, type Crop, type Look } from "@/media-editi
 import { LookBar, ratioOf, type Shape } from "./LookBar";
 import { CaptionPanel } from "./CaptionPanel";
 import { ExportPanel } from "./ExportPanel";
-import { Film, usePreview } from "./Preview";
+import { Film } from "./Film";
+import { usePreview } from "./Preview";
 
 export default function VideoTrimmer() {
   const { t } = useTranslation("recorder");
@@ -101,9 +102,9 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
   const { id, frames } = project;
   const original = frames[frames.length - 1];
   const total = duration(edit.parts);
-  const draft = { id, edit, audio, look };
+  const draft = useMemo(() => ({ id, edit, audio, look }), [id, edit, audio, look]);
   // Only what the timeline draws: its pictures must not redraw for anything else.
-  const waveDraft = { id, track: project.audio ?? 0, edit };
+  const waveDraft = useMemo(() => ({ id, track: project.audio ?? 0, edit }), [id, project.audio, edit]);
   const recording = !!useRecorderState().snapshot?.activeId;
   const preview = usePreview(project, draft, recording);
   const { undo, redo } = useRef({ undo: [] as Step[], redo: [] as Step[] }).current;
@@ -136,8 +137,6 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
     redo.length = 0;
   }
   function changeLook(next: Look) {
-    // Crop, turn and speed are how the page shows the frame; only the volume is in the preview itself.
-    if (next.volume !== look.volume) preview.stop();
     // A held shape would no longer be the one on the screen.
     if (next.rotate !== look.rotate) setShape("free");
     remember(look);
@@ -171,7 +170,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
     const { start, end } = remove;
     setEdit({ ...edit, selection: remove, cursor: start });
     // A second and a half on either side of the cut, on the timeline without it.
-    void preview.play({ start: align(Math.max(0, start - 1.5 * RATE)), end: align(Math.min(total, end + 1.5 * RATE)) - length(remove) }, remove);
+    preview.play({ start: align(Math.max(0, start - 1.5 * RATE)), end: align(Math.min(total, end + 1.5 * RATE)) - length(remove) }, remove);
   }
   const stage = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotionPreference();
@@ -206,7 +205,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
   }
   function toggle() {
     if (preview.playing) { preview.stop(); setEdit({ ...edit, cursor }); }
-    else if (!busy) { setCroppingState(false); void preview.play(); }
+    else if (!busy) { setCroppingState(false); preview.play(); }
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -234,11 +233,12 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
   const source = sourceAt(edit.parts, cursor);
   const currentCue = captions && cursor < total ? activeCue(captions.cues, source) : undefined;
   const mod = isMacRecorder() ? "⌘" : "Ctrl";
-  const blocked = !project.exact || recording || busy;
+  const blocked = !preview.playable || recording || busy;
   // The pictures of the timeline follow once the crop is let go.
   const [filmLook, setFilmLook] = useState(look);
   useEffect(() => { if (!held.current && !samePicture(filmLook, look)) setFilmLook({ ...PLAIN, crop: look.crop, rotate: look.rotate, flip: look.flip }); }, [filmLook, look]);
-  const film = useCallback((props: FilmProps) => <Film project={project} parts={edit.parts} look={filmLook} {...props} />, [project, edit.parts, filmLook]);
+  const { mode, player } = preview;
+  const film = useCallback((props: FilmProps) => <Film project={project} parts={edit.parts} look={filmLook} mode={mode} player={player} {...props} />, [project, edit.parts, filmLook, mode, player]);
   return <>
     <ToolPanel icon={FilmIcon} title={<span title={project.name}>{project.name}</span>} badge={<span className="text-xs tabular-nums text-muted-foreground">{t("editor.original")} {formatTime(original)}</span>}
       actions={<>
@@ -258,7 +258,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
           {currentCue && !cropping && <div className="pointer-events-none absolute inset-x-3 bottom-9 line-clamp-3 text-center text-sm text-white"><span className="rounded-sm bg-black/75 box-decoration-clone px-1.5 py-0.5">{currentCue.text}</span></div>}
         </div>
         <div inert={cropping} className={cn("relative min-w-0 overflow-hidden transition-opacity md:min-h-[300px]", cropping ? "opacity-0 duration-100 max-md:hidden" : "duration-300")}>
-          <CaptionPanel side id={id} api={api} captions={captions} setCaptions={setCaptions} streams={project.subtitles} now={source} playing={preview.playing}
+          <CaptionPanel side id={id} api={api} captions={captions} setCaptions={setCaptions} streams={project.subtitles} cue={currentCue} playing={preview.playing}
             edit={edit} commit={commit} change={change} frames={frames} speed={look.speed} disabled={busy} stop={preview.stop} />
         </div>
       </div>
@@ -275,18 +275,18 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
           actions={<span className="mr-2 flex items-center gap-1.5 text-[11px] text-muted-foreground"><i aria-hidden className="size-1.5 rotate-45 bg-[var(--tool-media)]" />{t("trim.keys")} {project.keys.length}</span>} />
       </div>
       <SelectionBar selection={edit.selection} mark={mark} clear={() => setEdit({ ...edit, selection: point(cursor) })}>
-        <Button size="sm" variant="ghost" data-testid="trim-preview" disabled={blocked || !length(edit.selection)} onClick={() => void preview.play(edit.selection)}><Eye />{t("trim.playRange")}</Button>
+        <Button size="sm" variant="ghost" data-testid="trim-preview" disabled={blocked || !length(edit.selection)} onClick={() => preview.play(edit.selection)}><Eye />{t("trim.playRange")}</Button>
         <Button size="sm" variant="outline" data-testid="trim-split" disabled={!cut({ ...edit, cursor }, "split")} onClick={() => apply("split")}><BetweenVerticalStart />{t("editor.split")}</Button>
         <Button size="sm" variant="outline" data-testid="trim-keep" disabled={!cut(edit, "keep")} onClick={() => apply("keep")}><Scissors />{t("editor.keep")}</Button>
         <Button size="sm" variant="outline" data-testid="trim-delete" disabled={!cut(edit, "delete")} onClick={() => apply("delete")} className="text-destructive hover:text-destructive"><Trash2 />{t("editor.delete")}</Button>
       </SelectionBar>
       {(recording || !project.exact || saveError) && <div className="space-y-1 px-4 pb-2.5 text-xs text-muted-foreground">
         {recording && <p>{t("editor.recording")}</p>}
-        {!project.exact && <p>{t("trim.stillOnly")}</p>}
+        {!project.exact && mode !== "opening" && <p>{t(mode === "source" ? "trim.copyOnly" : "trim.stillOnly")}</p>}
         {saveError && <p role="alert" className="text-destructive">{t("editor.saveError")}</p>}
       </div>}
     </ToolPanel>
-    {audio !== null && <PausePanel pauses={pauses} edit={edit} commit={commit} hear={hearPause} silent={!project.exact || look.volume === 0} recording={recording} disabled={busy} />}
+    {audio !== null && <PausePanel pauses={pauses} edit={edit} commit={commit} hear={hearPause} silent={!preview.playable || look.volume === 0} recording={recording} disabled={busy} />}
     <ExportPanel project={project} draft={draft} commit={commit} setAudio={value => { preview.stop(); pauses.close(); setAudio(value); }} busy={busy} setBusy={setBusy} stop={() => setCropping(false)} captions={captions} />
   </>;
 }

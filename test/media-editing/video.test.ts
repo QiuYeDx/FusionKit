@@ -26,16 +26,14 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
     const render = { audio: null, parts: [{start:0,end:96000},{start:342400,end:576000}], mode: 'exact' as const, quality: 'standard' as const };
     const state = { files: [], running: true, elapsed: 0, progress: 0, total: 1 };
     const dir = path.dirname(file);
-    const preview = await previewVideo(source, render, run);
-    expect(preview.length).toBeGreaterThan(200);
+    const previewPath = path.join(run, 'preview.mp4');
+    await previewVideo(source, render, previewPath);
     const [out] = await exportVideos(source, prober, [render], dir, async () => {}, state);
     const outputInfo = await prober.probe(out);
     if (!outputInfo.ok) throw new Error('Bad export');
     const actual = await indexVideo(runtime, out, outputInfo.info, stop.signal);
     expect(actual.frames.length).toBe(167);
     expect(actual.frames[20]).toBe(96000);
-    const previewPath = path.join(run, 'preview.mp4');
-    await writeFile(previewPath, preview);
     const decode = (path: string, indices: number[]) => execFileSync(BUNDLED_FFMPEG, ['-v','error','-i',path,
       '-vf', 'select=' + indices.map(i => 'eq(n\\,' + i + ')').join('+') + ',scale=160:90,format=gray',
       '-fps_mode','passthrough','-f','rawvideo','pipe:1'], { windowsHide: true });
@@ -163,8 +161,7 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
       const [many] = await exportVideos(source, prober, [{ parts: dense, audio: result.info.audio[0].index, mode: 'exact', quality: 'standard' }], run, async () => {}, state);
       const info = await prober.probe(many);
       expect(info.ok && info.info.video[0].durationUs! / 1e6).toBeCloseTo(700 * 0.08, 2);
-      const preview = await previewVideo(source, { parts: parts.slice(74, 86), audio: result.info.audio[0].index, mode: 'exact', quality: 'standard' }, run);
-      await writeFile(path.join(run, 'preview.mp4'), preview);
+      await previewVideo(source, { parts: parts.slice(74, 86), audio: result.info.audio[0].index, mode: 'exact', quality: 'standard' }, path.join(run, 'preview.mp4'));
       const shown = await prober.probe(path.join(run, 'preview.mp4'));
       expect(shown.ok && shown.info.video[0].durationUs! / 1e6).toBeCloseTo(12 * 0.72, 1);
     } finally { prober.dispose(); }

@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DoneMark, JobBar } from "../_shared/controls";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
+import { settled } from "../_shared/settled";
 
 function KeyframePreview({ project, range }: { project: VideoProject; range: Span }) {
   const { t } = useTranslation("recorder");
@@ -42,7 +43,7 @@ function KeyframePreview({ project, range }: { project: VideoProject; range: Spa
   </div>;
 }
 
-export function ExportPanel({ project, draft, commit, busy, setBusy, stop, captions, setAudio }: {
+export const ExportPanel = settled(function ExportPanel({ project, draft, commit, busy, setBusy, stop, captions, setAudio }: {
   project: VideoProject; draft: VideoDraft; commit: (edit: Edit) => void; setAudio: (value: number | null) => void; busy: boolean; setBusy: (value: boolean) => void; stop: () => void; captions?: Captions;
 }) {
   const { t } = useTranslation("recorder");
@@ -168,4 +169,4 @@ export function ExportPanel({ project, draft, commit, busy, setBusy, stop, capti
         </div> : null}
     </DialogTransition>
   </ToolPanel>;
-}
+});

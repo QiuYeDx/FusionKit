@@ -13,6 +13,10 @@ export type VideoState = { edit: Edit; audio: number | null; look: Look };
 /** `width` and `height` are those of the picture as a player shows it. */
 export type VideoProject = Index & VideoState & Picture & {
   id: string; name: string; codec: string; hdr: string;
+  /** Where the page reads the video: `source` below it is the file, `piece/<track>/<n>` a part made for playing. */
+  media: string;
+  /** The time of the first frame in the file, in frames; its sound may begin earlier. */
+  offset: number;
   unsafeKeys: number[];
   vfr: boolean; fps: number; exact: boolean; copy: boolean; chapters: number;
   audioTracks: Choice[]; subtitles: Choice[]; embedded: number;
@@ -32,8 +36,8 @@ export interface TrimmerApi extends TextApi {
   snapshot(request: { id: string; at: number; look: Look }): Promise<string>;
   /** The sound of one block of a track, on the clock of the picture. */
   peaks(request: { id: string; track: number; block: number }): Promise<Measured>;
-  preview(request: VideoDraft & Span): Promise<Uint8Array | "recording">;
-  stopPreview(): Promise<void>;
+  /** A recording is running, which would record what is played. */
+  capturing(): Promise<boolean>;
   directory(): Promise<string | null>;
   start(request: ExportRequest): Promise<void>;
   status(): Promise<VideoJob | null>;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdtemp, open, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { pieceSuffix, publishGroup } from './publish';
 import path from 'node:path';
 import { BLOCK, duration, formatTime, initialEdit, length, RATE, timeline, type Span } from '../../../src/audio-editor/timeline';
@@ -193,9 +193,9 @@ function videoCommand(source: VideoInput, render: Render, preview: boolean, soun
   const join = videos.length > 1 ? 'interleave=n=' + videos.length + ':duration=longest,' : '';
   const size = outputSize(look, project, render.size);
   const whole = outputSize(look, project);
-  // The page crops, turns and speeds up what it plays by itself, so that changing them needs no new preview.
+  // The page crops, turns, speeds up and sets the volume of what it plays by itself, so that changing them needs no new preview.
   const speed = preview ? 100 : look.speed;
-  const changes = preview ? ['scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2'] : [
+  const changes = preview ? ['scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2'] : [
     // Joining clips leaves the times in microseconds.
     ...speed === 100 ? [] : [`settb=1/${RATE},setpts=trunc(PTS*100/${speed})`],
     ...speed > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
@@ -209,14 +209,15 @@ function videoCommand(source: VideoInput, render: Render, preview: boolean, soun
   if (sound) {
     before.push('-f', 's16le', '-ar', String(RATE), '-ac', String(sound.channels), '-protocol_whitelist', 'file', '-i', 'file:' + sound.file);
     filters.push(`[${videos.length}:a]` + [
-      ...look.volume === 100 ? ['anull'] : ['volume=' + look.volume / 100, ...look.volume > 100 ? ['alimiter=limit=0.97:level=0:latency=1'] : []],
+      ...preview || look.volume === 100 ? ['anull'] : ['volume=' + look.volume / 100, ...look.volume > 100 ? ['alimiter=limit=0.97:level=0:latency=1'] : []],
       ...speed === 100 ? [] : ['atempo=' + speed / 100, 'apad', 'atrim=end_sample=' + saved.total],
     ].join(',') + '[a]');
     after.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');
   }
   const bitrate = Math.round(Math.max(500000, Math.min(80000000, size.width * size.height * Math.min(look.speed > 100 ? 60 : Infinity, project.fps * speed / 100) * (render.quality === 'high' ? 0.20 : 0.10))));
   after.push('-bsf:v', 'setts=duration=' + (saved.total - saved.times[saved.times.length - 1]), '-c:v', mac ? 'h264_videotoolbox' : 'libopenh264', ...mac ? ['-bf', '0'] : [],
-    '-b:v', preview ? '1200000' : String(bitrate), '-g', String(Math.max(1, Math.round(project.fps * 2))),
+    // The page jumps around in a preview, which costs as many frames as there are since the last whole one.
+    '-b:v', preview ? '3000000' : String(bitrate), '-g', String(Math.max(1, Math.round(project.fps * (preview ? 0.5 : 2)))),
     '-pix_fmt', pixels, '-fps_mode:v', 'passthrough', '-enc_time_base:v', '1:' + RATE);
   return { before, filter: filters.join(';'), after };
 }
@@ -264,14 +265,14 @@ async function encode(source: VideoInput, { before, filter, after }: Command, sc
   await run(source.runtime, 'ffmpeg', [...before, ...filter.length > INLINE ? ['-/filter_complex', script] : ['-filter_complex', filter], ...after, ...FILE, ...output], source.signal, 65536, timeoutMs);
 }
 
-export async function previewVideo(source: VideoInput, render: Render, root: string) {
-  const name = path.join(root, randomUUID());
+/** Small and quick to jump around in, for what the page cannot play itself. `target` must not exist yet. */
+export async function previewVideo(source: VideoInput, render: Render, target: string) {
+  const name = target + '.' + randomUUID();
   const [temp, pcm, script] = ['.mp4', '.pcm', '.txt'].map(extension => name + extension);
   try {
     const sound = await renderSound(source, render, pcm);
-    await encode(source, videoCommand(source, render, true, sound), script, ['-fs', '16777216', 'file:' + temp]);
-    if ((await lstat(temp)).size >= 16777216) throw new Error('Preview too large');
-    return new Uint8Array(await readFile(temp));
+    await encode(source, videoCommand(source, render, true, sound), script, ['file:' + temp]);
+    await rename(temp, target);
   } finally { await Promise.allSettled([temp, pcm, script].map(file => rm(file, { force: true }))); }
 }
 

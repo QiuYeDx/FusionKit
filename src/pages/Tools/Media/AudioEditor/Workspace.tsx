@@ -5,7 +5,7 @@ import type { Project, Track } from "@/audio-editor/contract";
 import { CaptionPanel } from "../VideoTrimmer/CaptionPanel";
 import { StemMixer } from "./StemMixer";
 import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, treated, untreated, type Cut, type Edit } from "@/audio-editor/timeline";
-import { sourceAt } from "@/media-editing/timeline";
+import { activeCue, sourceAt } from "@/media-editing/timeline";
 import { Button } from "@/components/ui/button";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -237,7 +237,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       setEdit(next);
       void playback.play("seam", next);
     }} />
-    <CaptionPanel id={project.id} api={window.audioEditor!} captions={captions} setCaptions={setCaptions} now={source} playing={!!playback.playing}
+    <CaptionPanel id={project.id} api={window.audioEditor!} captions={captions} setCaptions={setCaptions} cue={captions && activeCue(captions.cues, source)} playing={!!playback.playing}
       edit={edit} commit={commit} change={setEdit} stop={playback.stop} disabled={busy} />
     <ExportPanel name={project.name} commit={commit} directory={directory} setDirectory={setDirectory} draft={draft} recording={recording} busy={busy} setBusy={setBusy} stop={playback.stop} />
   </>;

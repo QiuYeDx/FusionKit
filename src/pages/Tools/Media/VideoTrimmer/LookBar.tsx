@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { MediaSlider, Swap } from "../_shared/controls";
+import { settled } from "../_shared/settled";
 
 const SHAPES = { "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1, "4:3": 4 / 3, "3:4": 3 / 4 } as const;
 export type Shape = "free" | "source" | keyof typeof SHAPES;
@@ -16,7 +17,7 @@ export function ratioOf(shape: Shape, picture: Picture, look: Look) {
 }
 
 /** Under the picture: crop, turn, mirror, speed, volume and a still; while cropping, the shapes to choose from. */
-export function LookBar({ picture, look, commit, cropping, setCropping, shape, setShape, sound, disabled, shoot }: {
+export const LookBar = settled(function LookBar({ picture, look, commit, cropping, setCropping, shape, setShape, sound, disabled, shoot }: {
   picture: Picture; look: Look; commit: (look: Look) => void; cropping: boolean; setCropping: (on: boolean) => void; shape: Shape; setShape: (shape: Shape) => void;
   sound: boolean; disabled: boolean; shoot: () => void;
 }) {
@@ -67,4 +68,4 @@ export function LookBar({ picture, look, commit, cropping, setCropping, shape, s
       </>}
     </Swap>
   </div>;
-}
+});

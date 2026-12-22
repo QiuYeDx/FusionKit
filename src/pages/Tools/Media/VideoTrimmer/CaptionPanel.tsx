@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Captions as Icon, Download, FilePlus2, Scissors, Search, X } from "lucide-react";
 import { formatTime, MAX_PARTS, withParts, type Edit } from "@/audio-editor/timeline";
-import { activeCue, cueSelection, fromText, mapCaptions, type Captions, type Mapped } from "@/media-editing/timeline";
+import { cueSelection, fromText, mapCaptions, type Captions, type Cue, type Mapped } from "@/media-editing/timeline";
 import type { Choice, TextApi } from "@/media-editing/contract";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,6 +11,7 @@ import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { showToast } from "@/utils/toast";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
+import { settled } from "../_shared/settled";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 
 const PAGE = 40;
@@ -35,14 +36,14 @@ const CueRow = memo(function CueRow({ cue: { source, output, index, review }, cu
 });
 
 /** The lines of a caption file, to pick parts of the edit by what is said. Beside the picture (`side`) or as a panel of its own. */
-export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, now, playing, side = false, speed }: {
+export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, cue, playing, side = false, speed }: {
   /** In percent, for the times in the files that are saved. */
   speed?: number;
   id: string; api: TextApi; captions?: Captions; setCaptions: (value?: Captions) => void;
   edit: Edit; commit: (edit: Edit) => void; change: (edit: Edit) => void; frames?: Float64Array;
   streams?: Choice[]; disabled: boolean; stop: () => void;
-  /** The playhead, in the source: its line is marked, and followed while playing. */
-  now: number; playing: boolean; side?: boolean;
+  /** The line at the playhead: it is marked, and followed while playing. */
+  cue?: Cue; playing: boolean; side?: boolean;
 }) {
   const { t } = useTranslation("recorder");
   const reduce = useReducedMotionPreference();
@@ -66,7 +67,6 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
   }, [mapped, search]);
   const keep = useMemo(() => fromText(edit.parts, Array.from(selected, i => mapped[i].source), frames), [edit.parts, mapped, selected, frames]);
   const locked = working || disabled;
-  const cue = captions && activeCue(captions.cues, now);
   const current = useMemo(() => cue ? captions!.cues.indexOf(cue) : -1, [captions, cue]);
   useEffect(() => {
     if (!playing || current < 0 || search.trim()) return;
@@ -183,4 +183,4 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
     {body}
   </section>;
   return <ToolPanel icon={Icon} title={captions ? <span title={captions.name}>{t("trim.byText")} · {captions.name}</span> : t("trim.byText")} badge={summary} actions={actions} bodyClassName="text-xs">{body}</ToolPanel>;
-}
+});
