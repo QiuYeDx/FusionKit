@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { open, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { roles, type Role } from '../../../src/audio-recorder/contract';
+import { isLossyFormat, roles, type Role } from '../../../src/audio-recorder/contract';
 import type { Format, Track } from '../../../src/audio-editor/contract';
-import { BLOCK, duration, length, RATE, slice, type Edit, type Span } from '../../../src/audio-editor/timeline';
-import { encoderArgs, publishWithoutOverwrite } from '../audio-recorder/finalize';
+import { BLOCK, clipName, duration, length, levelAt, RATE, slice, timeline, type Edit, type Span } from '../../../src/audio-editor/timeline';
+import { encoderArgs } from '../audio-recorder/finalize';
+import { publishGroup } from '../media-editing/publish';
 import { wavHeader } from '../audio-recorder/wav';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
 import type { MediaProber } from '../media-converter/engine/probe';
@@ -104,12 +105,52 @@ async function readStem(file: string, range: Span, signal: AbortSignal, frames =
   } finally { await handle.close(); }
 }
 
-function masterGain(edit: Edit, frame: number, total: number) {
-  const fade = Math.min(RATE / 5, Math.max(1, Math.floor(total / 2)));
-  return edit.gain / 100 * Math.min(1, edit.fadeIn ? frame / fade : 1, edit.fadeOut ? (total - 1 - frame) / fade : 1);
+/** A change of volume inside the timeline takes this long, so it does not click. */
+const RAMP = RATE / 100;
+/** At a joint left by a shortened pause the sound dips for a moment instead of jumping. */
+const DIP = RATE / 200;
+
+/** The volume of every frame of a window of the output, or null when nothing changes it. */
+function envelope(edit: Edit, window: Span): Float64Array | null {
+  const master = edit.gain / 100;
+  const total = duration(edit.parts);
+  if (master === 1 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.glue.length) return null;
+  const gains = new Float64Array(length(window));
+  const half = Math.max(1, Math.floor(total / 2));
+  const fadeIn = Math.min(edit.fadeIn, half), fadeOut = Math.min(edit.fadeOut, half);
+  for (let i = 0, frame = window.start; i < gains.length; i++, frame++)
+    gains[i] = master * Math.min(1, fadeIn ? frame / fadeIn : 1, fadeOut ? (total - 1 - frame) / fadeOut : 1);
+  const glued = new Set(edit.glue);
+  const runs: { source: Span; start: number; end: number }[] = [];
+  for (const { source, start, end } of timeline(edit.parts)) {
+    const last = runs.at(-1);
+    if (last?.source.end === source.start) { last.source.end = source.end; last.end = end; }
+    else runs.push({ source: { ...source }, start, end });
+    if (glued.has(source.start) && start) for (let frame = Math.max(window.start, start - DIP); frame < Math.min(window.end, start + DIP); frame++)
+      gains[frame - window.start] *= Math.abs(frame - start) / DIP;
+  }
+  for (const { source, start, end } of edit.levels.length ? runs : []) {
+    const from = Math.max(window.start, start), to = Math.min(window.end, end);
+    if (from >= to) continue;
+    // Steps in the source, each smoothed over RAMP around its edge. At a cut there is nothing beyond the edge to lead into.
+    const level = new Float64Array(to - from).fill(1);
+    const offset = source.start + from - start;
+    const near = edit.levels.filter(l => l.end > offset - RAMP && l.start < offset + level.length + RAMP);
+    for (const l of near) level.fill(l.gain / 100, Math.max(0, Math.min(level.length, l.start - offset)), Math.max(0, Math.min(level.length, l.end - offset)));
+    for (const edge of new Set(near.flatMap(l => [l.start, l.end]))) {
+      if (edge <= source.start || edge >= source.end) continue;
+      const change = (levelAt(edit.levels, edge) - levelAt(edit.levels, edge - 1)) / 100;
+      for (let i = Math.max(0, edge - RAMP / 2 - offset); i < Math.min(level.length, edge + RAMP / 2 - offset); i++) {
+        const at = i + offset - edge;
+        level[i] += change * ((at + RAMP / 2) / RAMP - (at >= 0 ? 1 : 0));
+      }
+    }
+    for (let i = 0; i < level.length; i++) gains[from - window.start + i] *= level[i];
+  }
+  return gains;
 }
 
-async function remix(input: Input, edit: Edit, range: Span, outputStart: number, total: number) {
+async function remix(input: Input, edit: Edit, range: Span, gains: Float64Array | undefined) {
   const buffers = await Promise.all(roles.map(async role => {
     const stem = edit.stems![role];
     if (stem.muted || stem.gain === 0) return null;
@@ -124,8 +165,7 @@ async function remix(input: Input, edit: Edit, range: Span, outputStart: number,
   const { system, input: mic } = edit.stems!;
   for (let i = 0; i < out.length; i += 2) {
     const sample = ((buffers[0]?.readInt16LE(i) ?? 0) * system.gain + (buffers[1]?.readInt16LE(i) ?? 0) * mic.gain) / 100;
-    const gain = masterGain(edit, outputStart + Math.floor(i / 4), total);
-    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample * gain))), i);
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample * (gains ? gains[i >> 2] : 1)))), i);
   }
   return out;
 }
@@ -152,6 +192,8 @@ export async function render(input: Input, edit: Edit, window: Span): Promise<Bu
   if (length(window) <= 0 || length(window) > BLOCK || window.end > total) throw new Error('Invalid render window');
   const output = Buffer.alloc(length(window) * channels * 2);
   if (edit.muted || edit.gain === 0) return output;
+  const gains = envelope(edit, window);
+  const mixed = input.stems && edit.stems;
   let offset = 0;
   const ranges: Span[] = [];
   for (const part of slice(edit.parts, window.start, window.end)) {
@@ -161,57 +203,87 @@ export async function render(input: Input, edit: Edit, window: Span): Promise<Bu
   }
   for (const range of ranges) {
     input.signal.throwIfAborted();
-    const pcm = input.stems && edit.stems ? await remix(input, edit, range, window.start + offset / 4, total) : await decode(input, range);
+    const pcm = mixed ? await remix(input, edit, range, gains?.subarray(offset / 4, offset / 4 + length(range))) : await decode(input, range);
     pcm.copy(output, offset);
     offset += length(range) * channels * 2;
   }
-  if (!(input.stems && edit.stems) && (edit.gain !== 100 || edit.fadeIn || edit.fadeOut)) {
-    for (let frame = window.start, i = 0; frame < window.end; frame++) {
-      const gain = masterGain(edit, frame, total);
+  if (!mixed && gains) {
+    for (let frame = 0, i = 0; frame < gains.length; frame++) {
       for (let c = 0; c < channels; c++, i += 2) {
-        output.writeInt16LE(Math.min(32767, Math.max(-32768, Math.round(output.readInt16LE(i) * gain))), i);
+        output.writeInt16LE(Math.min(32767, Math.max(-32768, Math.round(output.readInt16LE(i) * gains[frame]))), i);
       }
     }
   }
   return output;
 }
 
-export async function exportAudio(input: Input, edit: Edit, range: Span, format: Format, directory: string,
-  prober: MediaProber, verifySource: () => Promise<void>, progress: (value: number) => void) {
+export interface Output { format: Format; bitrate: number }
+export interface Piece extends Span { name?: string }
+
+/** Writes one stretch of the edit into a checked file of ours; the caller publishes or removes it. */
+async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitrate }: Output, directory: string, prober: MediaProber,
+  scratch: string[], progress: (part: number) => void) {
   const { signal, track, runtime } = input;
   const bytes = length(range) * track.channels * 2;
   const header = wavHeader({ sampleRate: RATE, channels: track.channels }, bytes);
   const spool = path.join(directory, '.fusionkit-editor-' + randomUUID() + '.partial');
   const target = format === 'wav' ? spool : spool + '.encoded';
   const file = await open(spool, 'wx');
+  scratch.push(spool, target);
   try {
-    try {
-      await file.writeFile(header);
-      for (let start = range.start; start < range.end; start += BLOCK) {
-        signal.throwIfAborted();
-        const end = Math.min(start + BLOCK, range.end);
-        const data = await render(input, edit, { start, end });
-        await file.writeFile(data);
-        progress(Math.floor((end - range.start) / length(range) * (format === 'wav' ? 98 : 85)));
-      }
-    } finally { await file.close(); }
-    if ((await stat(spool)).size !== header.length + bytes) throw new Error('Incomplete audio');
-    signal.throwIfAborted();
-    if (format !== 'wav') {
-      const result = await runtime.run('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-n',
-        '-f', 'wav', '-protocol_whitelist', 'file', '-i', 'file:' + spool, '-map_metadata', '-1',
-        ...encoderArgs(format, 192), '-fs', String(bytes * 2 + 1024 * 1024), 'file:' + target],
-        { timeoutMs: Math.max(120000, Math.ceil(length(range) / RATE * 1000) + 60000), stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal });
-      if (result.status !== 'closed' || result.exitCode !== 0 || result.timedOut || result.outputExceeded || result.aborted) throw new Error('Encoding failed');
+    await file.writeFile(header);
+    for (let start = range.start; start < range.end; start += BLOCK) {
+      signal.throwIfAborted();
+      const end = Math.min(start + BLOCK, range.end);
+      await file.writeFile(await render(input, edit, { start, end }));
+      progress((end - range.start) / length(range) * (format === 'wav' ? 1 : 0.87));
     }
-    const checked = await prober.probe(target);
-    if (!checked.ok || checked.info.audio.length !== 1 || !checked.info.durationUs ||
-      Math.abs(checked.info.durationUs / 1e6 - length(range) / RATE) > (format === 'mp3' ? 0.15 : 0.001)) throw new Error('Invalid output');
+  } finally { await file.close(); }
+  if ((await stat(spool)).size !== header.length + bytes) throw new Error('Incomplete audio');
+  signal.throwIfAborted();
+  if (format !== 'wav') {
+    const result = await runtime.run('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-n',
+      '-f', 'wav', '-protocol_whitelist', 'file', '-i', 'file:' + spool, '-map_metadata', '-1',
+      ...encoderArgs(format, bitrate), '-fs', String(bytes * 2 + 1024 * 1024), 'file:' + target],
+      { timeoutMs: Math.max(120000, Math.ceil(length(range) / RATE * 1000) + 60000), stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal });
+    if (result.status !== 'closed' || result.exitCode !== 0 || result.timedOut || result.outputExceeded || result.aborted) throw new Error('Encoding failed');
+    await rm(spool, { force: true });
+  }
+  const checked = await prober.probe(target);
+  if (!checked.ok || checked.info.audio.length !== 1 || !checked.info.durationUs ||
+    Math.abs(checked.info.durationUs / 1e6 - length(range) / RATE) > (isLossyFormat(format) ? 0.15 : 0.001)) throw new Error('Invalid output');
+  progress(1);
+  return target;
+}
+
+/** `-01 name.mp3`, short enough for the longest file name every system takes. */
+function pieceSuffix(base: string, index: number, count: number, name: string) {
+  const number = '-' + String(index + 1).padStart(Math.max(2, String(count).length), '0');
+  const points = Array.from(clipName(name));
+  while (points.length && Buffer.byteLength(base + number + points.join('')) > 220) points.pop();
+  const text = points.join('').trimEnd();
+  return number + (text ? ' ' + text : '');
+}
+
+/** One file, or a numbered set. Nothing appears in the folder before every file is ready and checked. */
+export async function exportAudio(input: Input, edit: Edit, pieces: Piece[], output: Output, directory: string,
+  prober: MediaProber, verifySource: () => Promise<void>, progress: (value: number) => void) {
+  const base = path.parse(input.path).name + '-剪辑';
+  const total = pieces.reduce((sum, piece) => sum + length(piece), 0);
+  const scratch: string[] = [];
+  let done = 0;
+  try {
+    const staged = [];
+    for (const [i, piece] of pieces.entries()) {
+      const file = await encodePiece(input, edit, piece, output, directory, prober, scratch,
+        part => progress(Math.floor((done + part * length(piece)) / total * 98)));
+      done += length(piece);
+      staged.push({ file, suffix: (pieces.length > 1 ? pieceSuffix(base, i, pieces.length, piece.name ?? '') : '') + '.' + output.format });
+    }
     await verifySource();
-    signal.throwIfAborted();
-    return await publishWithoutOverwrite(target, directory, path.parse(input.path).name + '-剪辑', format);
+    input.signal.throwIfAborted();
+    return await publishGroup(directory, base, staged, input.signal);
   } finally {
-    await rm(spool, { force: true }).catch(() => undefined);
-    if (target !== spool) await rm(target, { force: true }).catch(() => undefined);
+    await Promise.allSettled(scratch.map(file => rm(file, { force: true })));
   }
 }

@@ -46,7 +46,7 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('cont
         const joined = await render(input, seam, { start: 631274, end: 633274 });
         check(joined, 631274, 1000);
         check(joined.subarray(2000), 1467211, 1000);
-        const exported = await exportAudio(input, edit, { start: 0, end: frames }, 'wav', run, prober, async () => {}, () => {});
+        const [exported] = await exportAudio(input, edit, [{ start: 0, end: frames }], { format: 'wav', bitrate: 192 }, run, prober, async () => {}, () => {});
         const data = await readFile(exported);
         for (const second of [5, 30]) check(data.subarray(44 + second * 96000 - 9600), second * RATE - 4800, 9600);
         console.log(ext, { maxError, longestQuietFrames: silence });
@@ -70,7 +70,7 @@ it('sums before master gain and fades, and virtually pads only the confirmed mis
     const range = { start: 0, end: RATE };
     const mix = await render(input, edit, range);
     expect([mix.readInt16LE(0), mix.readInt16LE(2), mix.readInt16LE(RATE * 2)]).toEqual([24000, -24000, 12000]);
-    const faded = await render(input, { ...edit, fadeIn: true, fadeOut: true }, range);
+    const faded = await render(input, { ...edit, fadeIn: RATE / 5, fadeOut: RATE / 5 }, range);
     expect([faded.readInt16LE(0), faded.readInt16LE(4800 * 4), faded.readInt16LE(faded.length - 2)]).toEqual([0, 12000, 0]);
     expect((await peaks(input, 0, 'input')).slice(50).every(v => v === 0)).toBe(true);
     edit.stems!.input.muted = true;

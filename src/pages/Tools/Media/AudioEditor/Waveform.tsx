@@ -3,13 +3,14 @@ import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import type { Draft } from "@/audio-editor/contract";
-import { BLOCK, formatTime, length, RATE, slice, timeline, type Edit, type Span } from "@/audio-editor/timeline";
+import { BLOCK, clips, duration, formatTime, length, levelAt, RATE, slice, timeline, type Clip, type Edit, type Span } from "@/audio-editor/timeline";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { FADE, MOVE } from "../_shared/controls";
 import { share } from "../_shared/morph";
 import { useTimelineView, type TimelineView } from "../_shared/useTimelineView";
+import { readPeaks } from "./peaks";
 
 const step = RATE / 100;
 /** A bar and the space after it, in pixels. */
@@ -47,7 +48,7 @@ function usePeaks(draft: Draft, goal: { start: number; size: number }, paused: b
     async function build() {
       for (const block of blocks) {
         if (cache.current.has(block)) continue;
-        const peaks = await window.audioEditor!.peaks({ id, track, block, role });
+        const peaks = await readPeaks({ id, track }, block, role);
         // Kept even if the view has moved on: coming back must not read it again.
         cache.current.set(block, { levels: levels(peaks), born: reduce ? -GROW_MS : performance.now() });
         if (!live) return;
@@ -68,10 +69,35 @@ function usePeaks(draft: Draft, goal: { start: number; size: number }, paused: b
   return { cache, revision, failed, retry: () => setRetry(n => n + 1), loaded, count: blocks.length };
 }
 
+type Volume = Pick<Edit, "levels" | "fadeIn" | "fadeOut">;
+/** What the bars are drawn with: they swell and shrink to a new volume, and follow a slider at once. */
+function useVolume({ levels, fadeIn, fadeOut }: Volume) {
+  const reduce = useReducedMotionPreference();
+  const next = useMemo(() => ({ levels, fadeIn, fadeOut }), [levels, fadeIn, fadeOut]);
+  const state = useRef({ from: next, to: next, at: -Infinity });
+  const [, redraw] = useState(0);
+  const now = performance.now();
+  if (state.current.to !== next) state.current = { from: state.current.to, to: next, at: reduce || now - state.current.at < 200 ? -Infinity : now };
+  const { from, to, at } = state.current;
+  const part = Math.min(1, (now - at) / 260);
+  useEffect(() => {
+    if (part >= 1) return;
+    const id = requestAnimationFrame(() => redraw(n => n + 1));
+    return () => cancelAnimationFrame(id);
+  });
+  return { from, to, part: 1 - (1 - part) ** 3 };
+}
+function volumeAt({ levels, fadeIn, fadeOut }: Volume, source: number, output: number, total: number) {
+  const half = total / 2;
+  return (levels.length ? levelAt(levels, source) / 100 : 1)
+    * Math.min(1, fadeIn ? output / Math.min(fadeIn, half) : 1, fadeOut ? (total - output) / Math.min(fadeOut, half) : 1);
+}
+
 const Bars = memo(function Bars({ draft, frame, width, paused, role }: { role?: "system" | "input"; draft: Draft; frame: TimelineView; width: number; paused: boolean }) {
   const { t } = useTranslation("recorder");
   const { cache, revision, failed, retry, loaded, count } = usePeaks(draft, frame.goal, paused, role);
   const { view, shape, segments, progress } = frame;
+  const { from: before, to: after, part: mix } = useVolume(draft.edit);
   const paths = useMemo(() => {
     const bars = Math.max(1, Math.floor(width / BAR));
     const frames = view.size / bars;
@@ -82,7 +108,7 @@ const Bars = memo(function Bars({ draft, frame, width, paused, role }: { role?: 
     for (let k = first; k * frames < Math.min(shape.total, view.start + view.size); k++) {
       const from = k * frames, to = from + frames;
       while (i < segments.length - 1 && shape.offsets[i + 1] <= from) i++;
-      let peak = -1, part = 1;
+      let peak = -1, part = 1, source = 0;
       for (let j = i; j < segments.length && shape.offsets[j] < to; j++) {
         const visible = share(segments[j], progress);
         if (visible <= 0) continue;
@@ -91,6 +117,7 @@ const Bars = memo(function Bars({ draft, frame, width, paused, role }: { role?: 
         const b = Math.min(end, start + (to - shape.offsets[j]) / visible);
         if (a >= b) continue;
         if (j === i) part = visible;
+        if (peak < 0) source = (a + b) / 2;
         const level = Math.min(3, Math.max(0, Math.floor(Math.log10((b - a) / step))));
         const unit = step * 10 ** level;
         for (let at = Math.floor(a / unit) * unit; at < b; at += unit) {
@@ -101,13 +128,15 @@ const Bars = memo(function Bars({ draft, frame, width, paused, role }: { role?: 
         }
       }
       if (peak < 0) continue;
-      const height = Math.max(0.8, Math.sqrt(peak) * 46);
+      const middle = from + frames / 2;
+      const volume = volumeAt(before, source, middle, shape.total) * (1 - mix) + volumeAt(after, source, middle, shape.total) * mix;
+      const height = Math.max(0.8, Math.sqrt(Math.max(0, Math.min(1, peak * volume))) * 46);
       const x = Math.round((from - view.start) / frames * BAR * 2) / 2 + 1;
       const bar = "M" + x + " " + (50 - height).toFixed(1) + "v" + (height * 2).toFixed(1);
       if (part < 1) moving += bar; else still += bar;
     }
     return { still, moving, opacity: Math.min(1, ...segments.map(s => share(s, progress)).filter(n => n > 0)) };
-  }, [cache, revision, width, view, shape, segments, progress]);
+  }, [cache, revision, width, view, shape, segments, progress, before, after, mix]);
   return <>
     <svg aria-hidden data-testid="editor-wave" className={role === "input" ? "absolute inset-0 size-full text-sky-600 dark:text-sky-400" : "absolute inset-0 size-full text-[var(--tool-media)]"}
       viewBox={`0 0 ${width || 1} 100`} preserveAspectRatio="none" fill="none" stroke="currentColor" strokeWidth="2">
@@ -137,6 +166,9 @@ function Ruler({ view, width, total }: { view: { start: number; size: number }; 
   </div>;
 }
 
+/** More clips than this change at once instead of each moving. */
+const MANY = 60;
+
 /** Drag, or use the arrow keys, to move along a zoomed timeline. */
 function Scroller({ frame, label }: { frame: TimelineView; label: string }) {
   const drag = useRef<{ x: number; start: number } | null>(null);
@@ -165,28 +197,31 @@ function Scroller({ frame, label }: { frame: TimelineView; label: string }) {
   </div>;
 }
 
-const Clips = memo(function Clips({ parts, selection, onPick }: { parts: Span[]; selection: Span; onPick: (clip: Span) => void }) {
+const Clips = memo(function Clips({ items, selection, onPick }: { items: Clip[]; selection: Span; onPick: (clip: Span) => void }) {
   const reduce = useReducedMotionPreference();
-  return <DialogTransition transitionKey="clips" stageClassName="pt-2">{parts.length > 1 ? <div className="relative flex gap-1 overflow-x-auto pb-1">
+  return <DialogTransition transitionKey="clips" stageClassName="pt-2">{items.length > 1 ? <div className="relative flex gap-1 overflow-x-auto pb-1">
     <AnimatePresence initial={false} mode="popLayout">
-      {timeline(parts).map((part, i) => <motion.button type="button" data-testid="editor-clip" key={part.source.start} layout={reduce ? false : "position"} layoutDependency={parts}
+      {items.map((part, i) => <motion.button type="button" data-testid="editor-clip" key={part.source.start} layout={reduce || items.length > MANY ? false : "position"} layoutDependency={items}
         className="shrink-0 rounded-md border px-2 py-1 text-xs tabular-nums transition-colors hover:bg-muted aria-pressed:border-[color-mix(in_oklab,var(--tool-media)_45%,var(--border))] aria-pressed:bg-[color-mix(in_oklab,var(--tool-media)_10%,transparent)]"
         initial={{ opacity: 0, scale: reduce ? 1 : 0.92 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: reduce ? 1 : 0.94, transition: { duration: 0.1 } }}
         transition={{ ...FADE, layout: MOVE }}
         aria-pressed={selection.start === part.start && selection.end === part.end} onClick={() => onPick({ start: part.start, end: part.end })}>
-        <span className="text-muted-foreground">{i + 1}</span> {formatTime(length(part)).slice(0, -2)}
+        <span className="text-muted-foreground">{i + 1}</span> {part.name && <span className="mr-0.5 font-medium">{part.name}</span>} <span className={part.name ? "text-muted-foreground" : ""}>{formatTime(length(part)).slice(0, -2)}</span>
       </motion.button>)}
     </AnimatePresence>
   </div> : null}</DialogTransition>;
 });
 
 export interface FilmProps { frame: TimelineView; width: number }
+/** A stretch of the edited timeline a panel points at; `on`: it will be acted on. */
+export interface Mark extends Span { on: boolean }
 
 /**
  * The timeline of an edit, for sound (bars) or a picture (`film`): the ruler, the selection and its
  * handles, the playhead, and the clips. A cut closes in front of the user, so what went is never a guess.
  */
-export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions }: {
+export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks }: {
+  marks?: Mark[];
   film?: (props: FilmProps) => ReactNode;
   stepFrame?: (value: number, delta: number) => number;
   /** In front of the time, and between it and the zoom. */
@@ -289,6 +324,20 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
   const pick = useCallback((clip: Span) => pickRef.current(clip), []);
 
   const selected = length(edit.selection);
+  const items = useMemo(() => clips({ parts: edit.parts, glue: edit.glue, names: edit.names }), [edit.parts, edit.glue, edit.names]);
+  const seams = useMemo(() => {
+    const glued = new Set(edit.glue);
+    return timeline(edit.parts).slice(1).map(p => ({ start: p.start, source: p.source.start, glued: glued.has(p.source.start) }));
+  }, [edit.parts, edit.glue]);
+  /** Only what is on screen, and never so many that they become a wall. */
+  const shownSeams = seams.filter(p => p.start >= view.start && p.start <= view.start + view.size);
+  const packed = !!marks && marks.filter(m => m.end >= view.start && m.start <= view.start + view.size).length * 8 > width;
+  const dense = shownSeams.length * 6 > width;
+  const spanAt = (a: number, b: number) => {
+    const from = Math.max(-0.01, a), to = Math.min(1.01, b);
+    return from < to ? { left: from * 100 + "%", width: (to - from) * 100 + "%" } : null;
+  };
+  const ends = Math.floor(duration(edit.parts) / 2);
   const left = place(edit.selection.start), right = place(edit.selection.end, true);
   const zoom = total / goal.size;
   return <div className="min-w-0 flex-1">
@@ -338,8 +387,29 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
       }) : <Bars draft={draft} frame={frame} width={width} paused={paused} />}
       {progress < 1 && segments.map((segment, i) => segment.to < segment.from && <div key={segment.start} className="absolute inset-y-0 bg-destructive/20"
         style={{ left: (shape.offsets[i] - view.start) / view.size * 100 + "%", width: length(segment) * share(segment, progress) / view.size * 100 + "%", opacity: 1 - progress }} />)}
-      {timeline(edit.parts).slice(1).map(p => <motion.i key={p.source.start} initial={{ opacity: 0, scaleY: 0.4 }} animate={{ opacity: 1, scaleY: 1 }} transition={{ ...FADE, delay: 0.12 }}
-        style={{ left: percent(p.start) }} className="pointer-events-none absolute inset-y-0 border-l border-dashed border-foreground/55" />)}
+      {marks?.map(mark => {
+        const style = spanAt(place(mark.start), place(mark.end, true));
+        return style && <div key={mark.start} data-testid="editor-mark" className={"pointer-events-none absolute bottom-0 transition-colors duration-200 " + (packed ? "h-2 " : "h-full ") + (mark.on ? "bg-amber-500/25" : "bg-foreground/5")} style={style} />;
+      })}
+      {edit.levels.map(level => {
+        const style = spanAt((shape.at(level.start) - view.start) / view.size, (shape.at(level.end) - view.start) / view.size);
+        return style && <motion.div key={level.start} data-testid="editor-level" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}
+          className={"pointer-events-none absolute inset-y-0 border-x border-foreground/20 " + (level.gain ? "" : "bg-[repeating-linear-gradient(135deg,transparent_0_5px,color-mix(in_oklab,var(--foreground)_9%,transparent)_5px_6px)]")} style={style}>
+          {parseFloat(style.width) / 100 * width > 40 && <span className="absolute bottom-1.5 left-1.5 rounded bg-card/90 px-1 text-[10px] leading-4 tabular-nums">{level.gain ? level.gain + "%" : t("editor.mute")}</span>}
+        </motion.div>;
+      })}
+      {(["fadeIn", "fadeOut"] as const).map(side => {
+        const size = Math.min(edit[side], ends);
+        const style = size > 0 && spanAt(side === "fadeIn" ? place(0) : place(total - size), side === "fadeIn" ? place(size, true) : place(total, true));
+        return style && <motion.svg key={side} aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}
+          className="pointer-events-none absolute inset-y-0 h-full text-foreground/45" style={style}>
+          <path d={side === "fadeIn" ? "M0 50L100 3M0 50L100 97" : "M100 50L0 3M100 50L0 97"} fill="none" stroke="currentColor" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+        </motion.svg>;
+      })}
+      {shownSeams.map(p => p.glued ? !dense && <i key={p.source} style={{ left: percent(p.start) }} className="pointer-events-none absolute bottom-0 h-2 border-l border-foreground/35" />
+        : seams.length > MANY ? <i key={p.source} style={{ left: percent(p.start) }} className="pointer-events-none absolute inset-y-0 border-l border-dashed border-foreground/55" />
+        : <motion.i key={p.source} initial={{ opacity: 0, scaleY: 0.4 }} animate={{ opacity: 1, scaleY: 1 }} transition={{ ...FADE, delay: 0.12 }}
+          style={{ left: percent(p.start) }} className="pointer-events-none absolute inset-y-0 border-l border-dashed border-foreground/55" />)}
       <AnimatePresence>
         {selected > 0 && <motion.div key="selection" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}
           className={"pointer-events-none absolute inset-y-0 bg-[color-mix(in_oklab,var(--tool-media)_20%,transparent)]" + (film ? " border-y-[3px] border-[var(--tool-media)]" : "")} style={{ left: left * 100 + "%", width: Math.max(0, right - left) * 100 + "%" }}>
@@ -356,6 +426,6 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
       <i className="pointer-events-none absolute inset-y-0 w-px bg-foreground before:absolute before:left-1/2 before:-translate-x-1/2 before:border-x-[5px] before:border-t-[7px] before:border-x-transparent before:border-t-foreground" style={{ left: percent(cursor) }} />
     </div>
     <Scroller frame={frame} label={t("editor.scroll")} />
-    <Clips parts={edit.parts} selection={edit.selection} onPick={pick} />
+    <Clips items={items} selection={edit.selection} onPick={pick} />
   </div>;
 }

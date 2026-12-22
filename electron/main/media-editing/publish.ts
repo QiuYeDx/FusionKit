@@ -7,7 +7,12 @@ async function publish(staged: string, destination: string) {
   try { await link(staged, destination); }
   catch (error) {
     if (!['EPERM', 'EXDEV', 'ENOTSUP', 'ENOSYS', 'EINVAL'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-    await copyFile(staged, destination, constants.COPYFILE_EXCL);
+    try { await copyFile(staged, destination, constants.COPYFILE_EXCL); }
+    catch (failure) {
+      // A copy that ran out of space leaves its beginning behind; a name that was taken is not ours.
+      if ((failure as NodeJS.ErrnoException).code !== 'EEXIST') await rm(destination, { force: true }).catch(() => undefined);
+      throw failure;
+    }
   }
 }
 
@@ -19,7 +24,7 @@ const exists = (file: string) => lstat(file).then(() => true, error => {
 /** One suffix number for the whole set. Existence checks are hints, exclusive creation decides races. */
 export async function publishGroup(directory: string, base: string, staged: { file: string; suffix: string }[], signal?: AbortSignal) {
   const suffixes = new Set(staged.map(item => item.suffix));
-  if (!staged.length || suffixes.size !== staged.length || staged.some(item => !/^(?:-\d+)?\.(?:mp4|srt|map\.json)$/.test(item.suffix)))
+  if (!staged.length || suffixes.size !== staged.length || staged.some(item => !/^(?:-\d+(?: [^<>:"/\\|?*\u0000-\u001f]{1,80})?)?\.(?:mp4|srt|map\.json|wav|mp3|flac|m4a|opus)$/.test(item.suffix)))
     throw new Error('Invalid companion names');
   for (let n = 0; n < 1000; n++) {
     signal?.throwIfAborted();

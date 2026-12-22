@@ -105,7 +105,7 @@
 | **本地字幕转写** | 使用本地 Whisper 模型批量把音视频转写为 SRT / LRC，可交接给字幕翻译 |
 | **音视频转换与压缩** | 压缩视频、转换格式、提取音频；画质优先 / 均衡 / 体积优先三档，有硬件编码器时自动使用，全程在本机处理 |
 | **录音**（Windows / macOS 14.2+） | 录制系统声音、麦克风或声卡等输入设备，也可以两者同时录制并另存两条原声。支持 10 秒电平试音、自动启停、异常恢复和直接转写。可保存为 M4A、FLAC、WAV，Windows 另有 MP3、Opus。全局开始快捷键只录系统声音 |
-| **音频剪辑** | 在波形上删除、截取、分割，先试听接缝再导出；可打开录音、音频文件或视频里的一条音轨，也可以按台词选段。原文件不变 |
+| **音频剪辑** | 在波形上删除、截取、分割，先试听接缝再导出，也能一次缩短长停顿、单独调整一段的音量、按片段分别保存；可打开录音、音频文件或视频里的一条音轨，也可以按台词选段。原文件不变 |
 | **视频裁剪** | 逐帧选取起止点，保留或删除多个片段；可重新编码精确裁剪，或按关键帧快速裁剪；字幕时间随成品重新对齐 |
 | **文件名 / 文件夹名翻译** | 勾选条目后由 AI 翻译名称，核对修改后重命名；按“由深到浅”执行，失败自动回滚，完成后可撤销 |
 | **长文本翻译**（Beta） | TXT / Markdown / 粘贴文本，逐段对照阅读、试译、单段重译与锁定、暂停续译、从任一段起重新翻译、仅译文或双语导出 |
@@ -185,6 +185,15 @@ pnpm install
 pnpm dev
 ```
 
+音视频转换、音频剪辑和视频裁剪用到的 ffmpeg 不随 Git 同步。在搭载 Apple 芯片的 Mac 上，第一次开发前先构建一次，否则这些工具会提示“缺少编码组件”：
+
+```bash
+brew install cmake meson ninja pkgconf
+node scripts/media-tools/build-macos-arm64.mjs --download
+```
+
+还需要 Xcode 命令行工具（`xcode-select --install`）。也可以从另一台已构建好的 Mac 复制 `build/media-tools-resources` 整个文件夹。
+
 ### 测试
 
 ```bash
@@ -215,7 +224,7 @@ pnpm i18n:check
 pnpm build
 ```
 
-在 Mac 上打包前，先运行一次 `node scripts/media-tools/build-macos-arm64.mjs --download`，构建音视频转换用的 ffmpeg（需要 Xcode 命令行工具，以及 Homebrew 的 cmake、meson、ninja、pkgconf）。
+在 Mac 上打包前，先按“本地运行”构建好 ffmpeg（`node scripts/media-tools/build-macos-arm64.mjs --download`）。
 
 产物输出到 `release` 目录。构建会校验并打包本地转写与字幕工作台所需的原生资源（`build/*-resources`，不随 Git 同步），缺失或校验失败时会拒绝继续。macOS 签名与公证步骤见[发布签名与许可说明](docs/features/subtitle-studio/records/2026-09-14-release-signing-readiness.md)。
 

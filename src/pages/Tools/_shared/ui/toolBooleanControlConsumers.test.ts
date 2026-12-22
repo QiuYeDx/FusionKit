@@ -37,6 +37,8 @@ describe("tool boolean controls", () => {
 
   it("keeps checkboxes for selections and explicit staged confirmations", () => {
     expect(collectCheckboxConsumers(toolsRoot).sort()).toEqual([
+      // Which of the pauses that were found get shortened.
+      "Media/AudioEditor/PausePanel.tsx",
       // Which original tracks go to the trash, and whether a recovery keeps them: staged in the confirmation.
       "Media/AudioRecorder/RecordingsList.tsx",
       // Selects the lines to keep.

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { readFile, readdir, rename } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
 import { MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, setWindowSize, settle, stubDialogs } from '../media-converter/helpers/media-ui';
@@ -7,10 +8,13 @@ import { parseWavHeader } from '../../electron/main/audio-recorder/wav';
 
 const route = '/tools/media/editor';
 const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_EDITOR_E2E === '1';
-// Edited copies are WAV only on a Mac.
-const mac = process.platform === 'darwin';
-const formats = mac ? ['WAV'] : ['FLAC', 'MP3'];
-const copy = 'music-剪辑.' + formats[0].toLowerCase();
+const formats = ['FLAC', 'MP3', 'M4A', 'Opus'];
+const copy = 'music-剪辑.flac';
+async function pick(page: Page, id: string, option: string | RegExp) {
+  await page.getByTestId('editor-' + id).click();
+  await page.getByRole('option', { name: option }).click();
+  await page.getByRole('listbox').waitFor({ state: 'detached' });
+}
 describe.runIf(enabled)('audio editor in Electron', () => {
   it('returns continuous MP3 samples through the preview bridge and the exported WAV', async () => {
     const run = await createTestRun(path.resolve('test-results/audio-editor'), 'seams-');
@@ -112,8 +116,7 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       expect((await readFile(file)).equals(source)).toBe(true);
       await time('start', '1');
       await time('end', '4');
-      await id('scope').click();
-      await page.getByRole('option').last().click();
+      await pick(page, 'scope', '只导出选区');
       await id('export').click();
       // The first copy stays listed until this export ends.
       await expect.poll(() => id('output').allTextContents()).toEqual([expect.stringContaining('旁白-剪辑 (1).wav')]);
@@ -170,7 +173,7 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await dropFiles(page, '[data-testid=editor-timeline]', [file]);
       await page.getByText('03:00:00.000', { exact: true }).first().waitFor();
       await page.waitForSelector('[data-testid=editor-wave] path[d^=M]', { state: 'attached' });
-      await page.getByTestId('editor-fadeIn').click();
+      await pick(page, 'fadeIn', '3 秒');
       const tail = await page.evaluate(async () => {
         const api = window.audioEditor!;
         const project = await api.resume();
@@ -195,7 +198,7 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await page.getByText(/文件与草稿不匹配/).first().waitFor();
       await stubDialogs(app, { files: [moved] });
       await page.getByTestId('editor-relink').click();
-      expect(await page.getByTestId('editor-fadeIn').isChecked()).toBe(true);
+      expect(await page.getByTestId('editor-fadeIn').innerText()).toBe('3 秒');
     } finally { await again.close(); }
   }, 100000);
 
@@ -224,28 +227,25 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       expect(await id('delete').isEnabled()).toBe(true);
       await id('timeline').focus();
       await page.keyboard.press('Delete');
-      await id('fadeOut').click();
+      await pick(page, 'fadeOut', '1 秒');
       const edited = await id('duration').innerText();
       await page.getByRole('button', { name: '保存到原文件夹' }).click();
       for (const format of formats) {
-        if (mac) expect(await id('format').isDisabled()).toBe(true);
-        else {
-          await id('format').click();
-          await page.getByRole('option', { name: new RegExp(format) }).click();
-        }
+        await pick(page, 'format', new RegExp(format));
+        expect(await id('bitrate').count()).toBe(format === 'FLAC' ? 0 : 1);
         await id('export').click();
         await expect.poll(() => id('output').allTextContents(), { timeout: 15000 }).toEqual([expect.stringContaining('music-剪辑.' + format.toLowerCase())]);
       }
       expect((await readFile(original)).equals(bytes)).toBe(true);
       await dropFiles(page, '[data-testid=editor-timeline]', [path.join(run, copy)]);
       await page.getByText(copy, { exact: true }).waitFor();
-      expect(await id('fadeOut').isChecked()).toBe(false);
+      expect(await id('fadeOut').innerText()).toBe('关闭');
       await dropFiles(page, '[data-testid=editor-timeline]', [original]);
       await page.getByText('music.mp3', { exact: true }).waitFor();
       expect(await id('duration').innerText()).toBe(edited);
-      expect(await id('fadeOut').isChecked()).toBe(true);
+      expect(await id('fadeOut').innerText()).toBe('1 秒');
       await id('reset').click();
-      expect(await id('fadeOut').isChecked()).toBe(false);
+      expect(await id('fadeOut').innerText()).toBe('关闭');
       await id('undo').click();
       expect(await id('duration').innerText()).toBe(edited);
       const invalid = await page.evaluate(async () => {
@@ -257,7 +257,7 @@ describe.runIf(enabled)('audio editor in Electron', () => {
           api.save({ ...args, id: crypto.randomUUID() }),
           api.peaks({ ...args, block: 1000 }),
           api.preview({ ...args, start: 0, end: 48000 * 30 }),
-          api.exportCopy({ ...args, edit: { ...p.edit, parts: [{ start: 0, end: 48000 * 900 }] }, format: 'wav', selection: false }),
+          api.exportCopy({ ...args, edit: { ...p.edit, parts: [{ start: 0, end: 48000 * 900 }] }, format: 'wav', bitrate: 192, scope: 'all' }),
         ]);
         return results.map(r => r.status);
       });
@@ -274,4 +274,92 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       throw e;
     } finally { await media.close(); }
   }, 100000);
+
+  it('shortens long pauses, sets the volume of a selection and saves named clips', async () => {
+    const run = await createTestRun(path.resolve('test-results/audio-editor'), 'pauses-');
+    // Speech in 0-4, 6-10 and 13-16 s over a faint room tone.
+    const file = await makeMedia(run, '访谈.wav', ['-f', 'lavfi', '-i',
+      "aevalsrc='0.002*sin(2*PI*90*t)+0.4*sin(2*PI*300*t)*(lt(t,4)+between(t,6,10)+gte(t,13))':s=48000:d=16", '-c:a', 'pcm_s16le']);
+    const media = await launchMediaApp({ run, size: { width: 1180, height: 880 } });
+    const { app, page } = media;
+    page.setDefaultTimeout(12000);
+    const id = (name: string) => page.getByTestId('editor-' + name);
+    const shot = async (name: string) => { await settle(page); await page.screenshot({ path: path.join(run, name + '.png'), scale: 'css', fullPage: true }); };
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await stubDialogs(app, { files: [file] });
+      await id('picker').getByRole('button').click();
+      await page.waitForSelector('[data-testid=editor-wave] path[d^=M]', { state: 'attached' });
+      await page.getByTestId('pause-find').click();
+      await expect.poll(() => page.getByTestId('pause-row').count()).toBe(2);
+      await expect.poll(() => page.getByTestId('editor-mark').count()).toBe(2);
+      await page.getByTestId('pause-row').last().getByRole('checkbox').click();
+      expect(await page.getByTestId('pause-apply').innerText()).toMatch(/缩短 1 处/);
+      await shot('pauses');
+      await page.getByTestId('pause-row').last().getByRole('checkbox').click();
+      await page.getByTestId('pause-row').first().getByTestId('pause-hear').click();
+      await expect.poll(() => id('play').getAttribute('data-mode')).toBe('seam');
+      await expect.poll(() => id('play').getAttribute('data-mode'), { timeout: 8000 }).toBe('idle');
+      await page.getByTestId('pause-apply').click();
+      await page.getByTestId('pause-none').waitFor();
+      // 16 s less (2 - 0.3) and (3 - 0.3).
+      expect(await id('duration').innerText()).toMatch(/^00:11\.[56]/);
+      expect(await id('clip').count()).toBe(0);
+      // Two clips, the first with a silent second in it.
+      for (const [field, value] of [['start', '1'], ['end', '2']]) { await id(field).fill(value); await id(field).press('Enter'); }
+      await id('level-mute').click();
+      await id('level').waitFor();
+      await id('level-gain').focus();
+      expect(await id('level-gain').inputValue()).toBe('0');
+      await id('end').fill('4.15'); await id('end').press('Enter');
+      await id('split').click();
+      await expect.poll(() => id('clip').count()).toBe(2);
+      await pick(page, 'scope', '按片段分别保存');
+      await id('piece-name').last().fill('回答/一');
+      await id('piece-name').last().press('Enter');
+      await expect.poll(() => id('clip').last().innerText()).toContain('回答一');
+      await pick(page, 'format', /MP3/);
+      await pick(page, 'bitrate', '128 kbps');
+      await pick(page, 'fadeIn', '0.5 秒');
+      await shot('clips');
+      await id('export').click();
+      await page.getByText('已保存 2 个文件').waitFor();
+      const names = (await readdir(path.dirname(file))).sort();
+      expect(names).toEqual(['访谈-剪辑-01.mp3', '访谈-剪辑-02 回答一.mp3', '访谈.wav'].sort());
+      await shot('saved');
+      // The same again as WAV: numbered as a set, and the silence is in the file.
+      await pick(page, 'format', /WAV/);
+      await id('export').click();
+      await expect.poll(async () => (await readdir(path.dirname(file))).filter(name => name.endsWith('.wav')).length).toBe(3);
+      const first = await readFile(path.join(path.dirname(file), '访谈-剪辑-01.wav'));
+      const loudest = (from: number, to: number) => {
+        let peak = 0;
+        for (let i = 44 + Math.round(from * 48000) * 2; i < 44 + Math.round(to * 48000) * 2; i += 2) peak = Math.max(peak, Math.abs(first.readInt16LE(i)));
+        return peak;
+      };
+      expect(loudest(1.01, 1.99)).toBe(0);
+      expect(loudest(2.1, 3)).toBeGreaterThan(12000);
+      await id('convert').click();
+      await page.waitForURL(/media\/converter/);
+      await setWindowSize(media, { width: 790, height: 700 });
+      for (const [language, theme] of [['en', 'dark'], ['ja', 'light']] as const) {
+        await setAppearance(page, { language, theme, route });
+        await id('duration').waitFor();
+        // The edit, its names and its volumes are there again; the format is remembered.
+        expect(await id('clip').count()).toBe(2);
+        expect(await id('format').innerText()).toContain('WAV');
+        await pick(page, 'scope', /per clip|クリップごと/);
+        await page.getByTestId('pause-find').click();
+        await page.getByTestId('pause-min').waitFor();
+        await page.getByTestId('pause-threshold').waitFor();
+        expect(await hasHorizontalOverflow(page)).toBe(false);
+        await shot(language);
+      }
+      expect(media.errors).toEqual([]);
+    } catch (e) {
+      console.log(run, (await page.locator('body').innerText()).slice(-900));
+      await shot('failure').catch(() => undefined);
+      throw e;
+    } finally { await media.close(); }
+  }, 120000);
 });

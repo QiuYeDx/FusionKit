@@ -134,6 +134,7 @@
     "advice": {
       "platform_unsupported": "The media converter needs Windows or a Mac with Apple silicon.",
       "reinstall": "The bundled FFmpeg is missing or was changed. Reinstall FusionKit and try again.",
+      "build_tools": "This checkout has no FFmpeg yet. Run node scripts/media-tools/build-macos-arm64.mjs --download in the repository, then detect again.",
       "spawn_failed": "FFmpeg cannot start; security software may be blocking it. Check it, then click \"Detect again\".",
       "retry": "Click \"Detect again\" in a moment.",
       "driver": "Update the graphics driver, then click \"Detect again\"."

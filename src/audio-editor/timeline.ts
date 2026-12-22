@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 export const RATE = 48_000;
-export const MAX_PARTS = 512;
+// Shortening the pauses of a long talk leaves far more pieces than cutting by hand does.
+export const MAX_PARTS = 2048;
+export const MAX_FADE = 30 * RATE;
+export const MAX_NAME = 40;
 export const BLOCK = 30 * RATE;
 export const PREVIEW = 5 * RATE;
 const frame = z.number().int().min(0).max(100 * 24 * 3600 * RATE);
@@ -9,16 +12,26 @@ export const spanSchema = z.object({ start: frame, end: frame }).strict();
 const stemSchema = z.object({
   gain: z.number().int().min(0).max(200), muted: z.boolean(), silence: z.array(spanSchema).max(MAX_PARTS),
 }).strict();
+// Drafts from before 0.6.0 had a switch for a fixed 0.2 s fade.
+const fadeSchema = z.preprocess(value => value === true ? RATE / 5 : value === false ? 0 : value, z.number().int().min(0).max(MAX_FADE));
+const levelSchema = spanSchema.extend({ gain: z.number().int().min(0).max(200) });
 export const editSchema = z.object({
   stems: z.object({ system: stemSchema, input: stemSchema }).strict().optional(),
   parts: z.array(spanSchema).min(1).max(MAX_PARTS),
   selection: spanSchema, cursor: frame,
   gain: z.number().int().min(0).max(200), muted: z.boolean(),
-  fadeIn: z.boolean(), fadeOut: z.boolean(),
+  fadeIn: fadeSchema, fadeOut: fadeSchema,
+  /** The volume of stretches of the source, in order and apart; 0 is silence, what is not listed is 100. */
+  levels: z.array(levelSchema).max(MAX_PARTS).default([]),
+  /** Starts of parts that carry on the one before (a shortened pause), so they begin no clip of their own. */
+  glue: z.array(frame).max(MAX_PARTS).default([]),
+  /** Names of clips, each tied to a moment of the source inside its clip. */
+  names: z.array(z.object({ at: frame, text: z.string().min(1).max(MAX_NAME) }).strict()).max(MAX_PARTS).default([]),
 }).strict();
 
 export type Span = z.infer<typeof spanSchema>;
 export type Edit = z.infer<typeof editSchema>;
+export type Level = Edit["levels"][number];
 export type Cut = "delete" | "keep" | "split";
 export const point = (start: number): Span => ({ start, end: start });
 export const length = ({ start, end }: Span) => end - start;
@@ -29,7 +42,7 @@ export const initialEdit = (end: number, mix?: { system: number; input: number }
     input: { gain: mix.input, muted: false, silence: [] },
   } }),
   parts: [{ start: 0, end }], selection: point(0), cursor: 0,
-  gain: 100, muted: false, fadeIn: false, fadeOut: false,
+  gain: 100, muted: false, fadeIn: 0, fadeOut: 0, levels: [], glue: [], names: [],
 });
 
 // Parts are ordered, half-open source intervals. No repeated source, gaps in the output or empty clips.
@@ -37,6 +50,7 @@ export function validEdit(edit: Edit, frames: number) {
   const total = duration(edit.parts);
   if (edit.stems && Object.values(edit.stems).some(stem => stem.silence.some((s, i, list) =>
     s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames))) return false;
+  if (edit.levels.some((s, i, list) => s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames)) return false;
   return edit.parts.every((p, i, all) => p.start >= (all[i - 1]?.end ?? 0) && p.end > p.start && p.end <= frames)
     && edit.cursor <= total && length(edit.selection) >= 0 && edit.selection.end <= total;
 }
@@ -76,17 +90,137 @@ export function muteRange(edit: Edit, role: "system" | "input") {
   return { ...edit, stems: { ...edit.stems, [role]: { ...stem, silence } } };
 }
 
+/** Overlapping or touching spans as one, in order. */
+function union(spans: Span[]) {
+  const result: Span[] = [];
+  for (const span of spans.slice().sort((a, b) => a.start - b.start)) {
+    const last = result.at(-1);
+    if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else result.push({ ...span });
+  }
+  return result;
+}
+
+/** Sets the volume of the selection. It stays with the sound: later cuts cannot move it onto other words. */
+export function setLevel(edit: Edit, gain: number): Edit | null {
+  const spans = union(slice(edit.parts, edit.selection.start, edit.selection.end));
+  if (!spans.length) return null;
+  let rest: Level[] = edit.levels;
+  for (const { start, end } of spans) rest = rest.flatMap(level => [
+    { ...level, end: Math.min(level.end, start) }, { ...level, start: Math.max(level.start, end) },
+  ].filter(piece => piece.start < piece.end));
+  const levels: Level[] = [];
+  for (const level of [...rest, ...(gain === 100 ? [] : spans.map(span => ({ ...span, gain })))].sort((a, b) => a.start - b.start)) {
+    const last = levels.at(-1);
+    if (last && last.end === level.start && last.gain === level.gain) last.end = level.end;
+    else levels.push({ ...level });
+  }
+  return levels.length > MAX_PARTS ? null : { ...edit, levels };
+}
+
+/** The volume at a moment of the source. */
+export function levelAt(levels: Level[], at: number) {
+  let low = 0, high = levels.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (levels[middle].end <= at) low = middle + 1;
+    else high = middle;
+  }
+  return levels[low]?.start <= at ? levels[low].gain : 100;
+}
+
+/** The volume of the selection, or null where it has more than one. */
+export function selectionLevel(edit: Edit): number | null {
+  let result: number | null = null;
+  for (const span of slice(edit.parts, edit.selection.start, edit.selection.end)) {
+    for (const at of [span.start, ...edit.levels.flatMap(level => [level.start, level.end]).filter(edge => edge > span.start && edge < span.end)]) {
+      const gain = levelAt(edit.levels, at);
+      if (result !== null && result !== gain) return null;
+      result = gain;
+    }
+  }
+  return result ?? 100;
+}
+
+export interface Clip extends Span { source: Span; name: string }
+/** What the user cut the edit into: a file each when it is saved in pieces. */
+export function clips({ parts, glue, names }: Pick<Edit, "parts" | "glue" | "names">): Clip[] {
+  const glued = new Set(glue);
+  const result: Clip[] = [];
+  for (const { source, start, end } of timeline(parts)) {
+    const last = result.at(-1);
+    if (last && glued.has(source.start)) { last.end = end; last.source.end = source.end; }
+    else result.push({ start, end, source: { ...source }, name: "" });
+  }
+  for (const { at, text } of names) {
+    const clip = result.find(c => c.source.start <= at && at < c.source.end);
+    if (clip && !clip.name) clip.name = text;
+  }
+  return result;
+}
+
+/** What of a name can be in a file name everywhere: no separators, reserved or direction characters. */
+export function clipName(text: string) {
+  const clean = text.replace(/[<>:"/\\|?*\u0000-\u001f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  return Array.from(clean).slice(0, MAX_NAME / 2).join("").replace(/[. ]+$/, "");
+}
+
+export function setName(edit: Edit, clip: Clip, text: string): Edit {
+  const name = clipName(text);
+  const names = edit.names.filter(({ at }) => at < clip.source.start || at >= clip.source.end);
+  return { ...edit, names: name ? [...names, { at: clip.source.start, text: name }] : names };
+}
+
+/** The edit with other parts: joints that are gone are forgotten, and a clip that lost its beginning keeps its name. */
+export function withParts(edit: Edit, parts: Span[], cursor = 0): Edit {
+  const starts = new Set(parts.map(part => part.start));
+  const before = edit.names.length ? clips(edit) : [];
+  return {
+    ...edit, parts, cursor, selection: point(cursor), glue: edit.glue.filter(start => starts.has(start)),
+    names: edit.names.flatMap(name => {
+      if (parts.some(part => part.start <= name.at && name.at < part.end)) return [name];
+      const old = before.find(clip => clip.source.start <= name.at && name.at < clip.source.end);
+      const next = old && parts.find(part => part.start >= name.at && part.start < old.source.end);
+      return next ? [{ ...name, at: next.start }] : [];
+    }),
+  };
+}
+
 export function cut(edit: Edit, action: Cut): Edit | null {
   const { parts, cursor, selection } = edit;
   const total = duration(parts);
   const { start, end } = action === "split" ? point(cursor) : selection;
   if (action === "split") {
+    const joint = timeline(parts).find(p => p.start === cursor)?.source.start;
+    if (joint !== undefined && edit.glue.includes(joint)) return { ...edit, selection: point(cursor), glue: edit.glue.filter(at => at !== joint) };
     if (parts.length >= MAX_PARTS || !timeline(parts).some(p => cursor > p.start && cursor < p.end)) return null;
   } else if (start >= end || end - start === total) return null;
   const next = action === "keep" ? slice(parts, start, end) : [...slice(parts, 0, start), ...slice(parts, end, total)];
   if (next.length > MAX_PARTS) return null;
-  const at = action === "keep" ? 0 : start;
-  return { ...edit, parts: next, selection: point(at), cursor: at };
+  return withParts(edit, next, action === "keep" ? 0 : start);
+}
+
+/** Takes many ranges of the edited timeline out at once, in order and apart, without cutting clips in two. */
+export function takeOut(edit: Edit, ranges: Span[]): Edit | null {
+  const total = duration(edit.parts);
+  const edges = clips(edit).slice(1).map(clip => clip.start);
+  const parts: Span[] = [], glue: number[] = [];
+  let at = 0, removed = 0, cursor = edit.cursor;
+  for (const range of [...ranges, point(total)]) {
+    if (range.start > at) parts.push(...slice(edit.parts, at, range.start));
+    if (range.end < total && length(range)) {
+      const [next] = slice(edit.parts, range.end, Math.min(total, range.end + 1));
+      if (!edges.some(edge => edge >= range.start && edge <= range.end)) glue.push(next.start);
+    }
+    if (length(range)) {
+      if (edit.cursor >= range.end) cursor = edit.cursor - removed - length(range);
+      else if (edit.cursor > range.start) cursor = range.start - removed;
+      removed += length(range);
+    }
+    at = range.end;
+  }
+  if (!removed || !parts.length || parts.length > MAX_PARTS) return null;
+  return withParts({ ...edit, glue: [...edit.glue, ...glue] }, parts, cursor);
 }
 
 export function seam(edit: Edit) {

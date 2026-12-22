@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BetweenVerticalStart, FileAudio, Headphones, Redo2, RotateCcw, Scissors, SkipBack, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
 import type { Project, Track } from "@/audio-editor/contract";
 import { CaptionPanel } from "../VideoTrimmer/CaptionPanel";
 import { StemMixer } from "./StemMixer";
-import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, type Cut, type Edit } from "@/audio-editor/timeline";
+import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, type Cut, type Edit } from "@/audio-editor/timeline";
 import { sourceAt } from "@/media-editing/timeline";
 import { Button } from "@/components/ui/button";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
-import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isShownLayer } from "@/lib/layers";
 import { useRecorderState } from "@/services/audio-recorder/controller";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
@@ -17,8 +17,15 @@ import { isMacRecorder } from "../AudioRecorder/labels";
 import { MediaSlider, ShortcutHints } from "../_shared/controls";
 import { PlayIcon, SelectionBar } from "../_shared/SelectionBar";
 import { ExportPanel } from "./ExportPanel";
+import { PausePanel } from "./PausePanel";
+import { usePauses } from "./usePauses";
 import { usePlayback } from "./usePlayback";
 import { Waveform } from "./Waveform";
+
+/** The parts of an edit that are the work itself, not where the user is in it. */
+const CONTENT = Object.keys(initialEdit(1)).filter(key => key !== "selection" && key !== "cursor") as (keyof Edit)[];
+const same = (a: Edit, b: Edit) => a.stems === b.stems && CONTENT.every(key => a[key] === b[key]);
+const FADES = [0, 0.2, 0.5, 1, 2, 3, 5, 10];
 
 export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
   project: Project; track: Track; busy: boolean; setBusy: (b: boolean) => void; chooseTrack: (edit: Edit, directory?: string, captions?: Project["captions"]) => void;
@@ -43,6 +50,11 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
   const canSplit = !!cut({ ...edit, cursor }, "split");
   const { undo, redo } = history.current;
   const [gain, setGain] = useState<number | null>(null);
+  const [level, setLevelDrag] = useState<number | null>(null);
+  const pauses = usePauses(draft, edit, busy || recording);
+  const chosenLevel = useMemo(() => selectionLevel(edit), [edit]);
+  // While the slider moves, the waveform already shows it.
+  const shown = useMemo(() => level === null ? edit : setLevel(edit, level) ?? edit, [edit, level]);
 
   const previous = useRef<Edit | null>(null);
   useEffect(() => {
@@ -54,8 +66,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     // Dragging a handle can move dozens of times a second. Structural edits save immediately.
     const prev = previous.current;
     previous.current = edit;
-    const moving = prev && prev.stems === edit.stems && prev.parts === edit.parts && prev.gain === edit.gain && prev.muted === edit.muted
-      && prev.fadeIn === edit.fadeIn && prev.fadeOut === edit.fadeOut;
+    const moving = prev && same(prev, edit);
     const timer = moving ? window.setTimeout(save, 100) : undefined;
     if (timer === undefined) save();
     return () => { live = false; clearTimeout(timer); };
@@ -121,12 +132,19 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     setGain(null);
     if (edit.gain !== value) commit({ ...edit, gain: value });
   }
+  function finishLevel(value: number) {
+    setLevelDrag(null);
+    const next = value === chosenLevel ? null : setLevel(edit, value);
+    if (next) commit(next);
+  }
+  const pristine = !edit.stems && edit.parts.length === 1 && total === track.frames && edit.gain === 100 && !edit.muted
+    && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.names.length;
   const mod = isMacRecorder() ? "⌘" : "Ctrl";
   const source = sourceAt(edit.parts, cursor);
   const notices = [
     saveFailed && { id: "save", text: t("editor.saveError"), bad: true },
     recording && { id: "recording", text: t("editor.recording") },
-    silent ? { id: "silent", text: t("editor.silent") } : combinedGain * edit.gain > 10000 && { id: "clipping", text: t("editor.clipping") },
+    silent ? { id: "silent", text: t("editor.silent") } : combinedGain * edit.gain * Math.max(100, ...edit.levels.map(l => l.gain)) > 1000000 && { id: "clipping", text: t("editor.clipping") },
   ].filter(item => !!item);
   return <>
     <ToolPanel icon={FileAudio} title={<span title={project.name}>{project.name}</span>}
@@ -136,7 +154,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         {project.tracks.length > 1 && <Button variant="outline" size="sm" disabled={busy} onClick={() => chooseTrack(edit, directory, captions)}>{t("editor.track")}</Button>}
         <StudioIconButton label={t("editor.undo")} data-testid="editor-undo" disabled={!undo.length} onClick={() => restore(undo, redo)}><Undo2 /></StudioIconButton>
         <StudioIconButton label={t("editor.redo")} data-testid="editor-redo" disabled={!redo.length} onClick={() => restore(redo, undo)}><Redo2 /></StudioIconButton>
-        <StudioIconButton label={t("editor.reset")} data-testid="editor-reset" disabled={!edit.stems && edit.parts.length === 1 && total === track.frames && edit.gain === 100 && !edit.muted && !edit.fadeIn && !edit.fadeOut}
+        <StudioIconButton label={t("editor.reset")} data-testid="editor-reset" disabled={pristine}
           onClick={() => commit(initialEdit(track.frames, project.mix))}><RotateCcw /></StudioIconButton>
       </>}
       footer={<ShortcutHints items={[
@@ -144,7 +162,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         [[mod, "Z"], t("editor.undo")], [[mod, t("editor.key_wheel")], t("editor.key_zoom")],
       ]}>{t("editor.autosaved")}</ShortcutHints>}>
       <div className="px-4 pt-3 pb-1.5">
-        <Waveform draft={draft} cursor={cursor} change={setEdit} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
+        <Waveform draft={{ ...draft, edit: shown }} marks={pauses.marks} cursor={cursor} change={next => setEdit(level === null ? next : { ...next, levels: edit.levels })} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
           <StudioIconButton label={t("editor.rewind")} onClick={() => { playback.stop(); setEdit({ ...edit, cursor: 0 }); }}><SkipBack /></StudioIconButton>
           <Button size="sm" className="min-w-[76px]" data-testid="editor-play" data-mode={playback.playing ?? "idle"} disabled={silent || recording} onClick={toggle}>
             <PlayIcon playing={!!playback.playing} />{playback.playing ? t("editor.pause") : t("editor.play")}
@@ -161,16 +179,31 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       {edit.stems && <StemMixer edit={edit} commit={commit} stop={playback.stop} />}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t px-4 py-2 text-xs">
         <div className="flex items-center gap-2">
+          <span className="text-muted-foreground">{t("editor.master")}</span>
           <StudioIconButton label={t("editor.mute")} aria-pressed={edit.muted} onClick={() => commit({ ...edit, muted: !edit.muted })}>{silent ? <VolumeX /> : <Volume2 />}</StudioIconButton>
           <MediaSlider data-testid="editor-gain" aria-label={t("editor.volume")} title={t("editor.reset_gain")} className="w-36" value={gain ?? edit.gain}
             onChange={e => { playback.stop(); setGain(+e.target.value); }} onPointerUp={e => finishGain(+e.currentTarget.value)} onKeyUp={e => finishGain(+e.currentTarget.value)} onDoubleClick={() => finishGain(100)}
             onBlur={e => { if (gain !== null) finishGain(+e.target.value); }} onPointerCancel={() => setGain(null)} />
           <span className="w-9 tabular-nums text-muted-foreground">{gain ?? edit.gain}%</span>
         </div>
-        {(["fadeIn", "fadeOut"] as const).map(side => <label key={side} className="flex cursor-pointer items-center gap-2">
-          <Switch size="sm" data-testid={"editor-" + side} checked={edit[side]} onCheckedChange={() => commit({ ...edit, [side]: !edit[side] })} />
-          {side === "fadeIn" ? t("editor.fadeIn") : t("editor.fadeOut")}
-        </label>)}
+        <div className={"flex items-center gap-2 transition-opacity duration-200 " + (hasSelection ? "" : "opacity-45")}>
+          <span className="text-muted-foreground">{t("editor.selection_volume")}</span>
+          <StudioIconButton label={t("editor.mute_selection")} data-testid="editor-level-mute" aria-pressed={hasSelection && chosenLevel === 0} disabled={!hasSelection}
+            onClick={() => finishLevel(chosenLevel === 0 ? 100 : 0)}>{hasSelection && chosenLevel === 0 ? <VolumeX /> : <Volume2 />}</StudioIconButton>
+          <MediaSlider data-testid="editor-level-gain" aria-label={t("editor.selection_volume")} title={t("editor.reset_gain")} className="w-36" disabled={!hasSelection} value={level ?? chosenLevel ?? 100}
+            onChange={e => { playback.stop(); setLevelDrag(+e.target.value); }} onPointerUp={e => finishLevel(+e.currentTarget.value)} onKeyUp={e => finishLevel(+e.currentTarget.value)} onDoubleClick={() => finishLevel(100)}
+            onBlur={e => { if (level !== null) finishLevel(+e.target.value); }} onPointerCancel={() => setLevelDrag(null)} />
+          <span className="w-9 tabular-nums text-muted-foreground">{level === null && chosenLevel === null ? t("editor.mixed") : (level ?? chosenLevel) + "%"}</span>
+        </div>
+        <div className="flex items-center gap-4">
+          {(["fadeIn", "fadeOut"] as const).map(side => <label key={side} className="flex items-center gap-2 text-muted-foreground">
+            {side === "fadeIn" ? t("editor.fadeIn") : t("editor.fadeOut")}
+            <Select value={String(edit[side] / RATE)} onValueChange={value => commit({ ...edit, [side]: Math.round(+value * RATE) })}>
+              <SelectTrigger size="sm" data-testid={"editor-" + side} className="text-xs text-foreground"><SelectValue /></SelectTrigger>
+              <SelectContent>{FADES.map(value => <SelectItem key={value} value={String(value)}>{value ? t("settings.seconds", { value }) : t("editor.fade_off")}</SelectItem>)}</SelectContent>
+            </Select>
+          </label>)}
+        </div>
       </div>
       {track.clock && (track.clock.start !== 0 || track.clock.end !== track.frames) &&
         <p data-testid="editor-video-clock" className="px-4 pb-2.5 text-xs text-muted-foreground">{t("editor.videoClock")}</p>}
@@ -188,8 +221,13 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         </DialogTransition>
       </div>
     </ToolPanel>
+    <PausePanel pauses={pauses} edit={edit} commit={commit} silent={silent} recording={recording} disabled={busy} hear={pause => {
+      const next = { ...edit, selection: pause.remove, cursor: pause.remove.start };
+      setEdit(next);
+      void playback.play("seam", next);
+    }} />
     <CaptionPanel id={project.id} api={window.audioEditor!} captions={captions} setCaptions={setCaptions} now={source} playing={!!playback.playing}
       edit={edit} commit={commit} change={setEdit} stop={playback.stop} disabled={busy} />
-    <ExportPanel directory={directory} setDirectory={setDirectory} draft={draft} recording={recording} busy={busy} setBusy={setBusy} stop={playback.stop} />
+    <ExportPanel name={project.name} commit={commit} directory={directory} setDirectory={setDirectory} draft={draft} recording={recording} busy={busy} setBusy={setBusy} stop={playback.stop} />
   </>;
 }

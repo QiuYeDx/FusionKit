@@ -7,11 +7,11 @@ import { lstat, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
-import type { Draft, Job, Project } from '../../../src/audio-editor/contract';
+import { SCOPES, type Draft, type Job, type Project } from '../../../src/audio-editor/contract';
 import { assetPath, assetDirectory } from '../audio-recorder/dual';
-import { mixSchema, roles, type Mix } from '../../../src/audio-recorder/contract';
+import { BITRATES_KBPS, mixSchema, RECORDING_FORMATS, roles, type Mix } from '../../../src/audio-recorder/contract';
 import { parseWavHeader } from '../audio-recorder/wav';
-import { BLOCK, silent, duration, editSchema, initialEdit, length, PREVIEW, RATE, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
+import { BLOCK, clips, silent, duration, editSchema, initialEdit, length, PREVIEW, RATE, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import { MediaProber } from '../media-converter/engine/probe';
 import { MediaRuntime } from '../media-converter/engine/runtime';
@@ -74,7 +74,7 @@ export function registerAudioEditor(options: {
   const drafts = new DraftStore(root);
   let current: Session | undefined;
   let restoring: Promise<Project | 'missing' | null> | undefined;
-  let output: { file: string; stamp: string } | undefined;
+  let output: { file: string; stamp: string }[] = [];
   let job: Job | null = null;
   let exporting: { stop: AbortController; done: Promise<void> } | undefined;
   let opening = false;
@@ -152,7 +152,7 @@ export function registerAudioEditor(options: {
       preview?.abort();
       current?.stop.abort();
       current = { cache: {}, linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
-      output = undefined;
+      output = [];
       job = null;
       return project;
     } finally { opening = false; }
@@ -237,19 +237,20 @@ export function registerAudioEditor(options: {
     if (folder && current) current.project.directory = folder;
     return folder;
   });
-  handle('export', draft.extend({ selection: z.boolean(), format: z.enum(['wav', 'mp3', 'flac']) }), request => {
+  handle('export', draft.extend({ scope: z.enum(SCOPES), format: z.enum(RECORDING_FORMATS), bitrate: z.literal(BITRATES_KBPS) }), request => {
     if (exporting || opening) throw new Error('Busy');
     const { input, verify } = resolve(request);
-    const range = request.selection ? request.edit.selection : { start: 0, end: duration(request.edit.parts) };
-    if (length(range) <= 0 || silent(request.edit) || (request.format !== 'wav' && process.platform !== 'win32')) throw new Error('Invalid export');
+    const { edit, scope, format, bitrate } = request;
+    const pieces = scope === 'clips' ? clips(edit) : [scope === 'selection' ? edit.selection : { start: 0, end: duration(edit.parts) }];
+    if (pieces.some(piece => length(piece) <= 0) || silent(edit)) throw new Error('Invalid export');
     const stop = new AbortController();
     const folder = current?.project.directory ?? path.dirname(input.path);
-    output = undefined;
+    output = [];
     job = { progress: 0 };
-    const done = verify().then(() => exportAudio({ ...input, signal: stop.signal }, request.edit, range, request.format, folder, prober, verify,
-      progress => { job = { progress }; })).then(async file => {
-      output = { file, stamp: await stamp(file) };
-      job = { progress: 100, output: path.basename(file) };
+    const done = verify().then(() => exportAudio({ ...input, signal: stop.signal }, edit, pieces, { format, bitrate }, folder, prober, verify,
+      progress => { job = { progress }; })).then(async files => {
+      output = await Promise.all(files.map(async file => ({ file, stamp: await stamp(file) })));
+      job = { progress: 100, files: files.map(file => path.basename(file)) };
     }).catch(() => {
       job = stop.signal.aborted ? { progress: 0, cancelled: true } : { progress: 0, failure: true };
     }).finally(() => { exporting = undefined; });
@@ -258,16 +259,21 @@ export function registerAudioEditor(options: {
   handle('status', z.undefined(), () => job);
   handle('cancel', z.undefined(), () => { exporting?.stop.abort(); return exporting?.done; });
   handle('output', z.enum(['play', 'reveal', 'transcribe', 'convert']), async action => {
-    const result = output;
-    if (!result || result.stamp !== await stamp(result.file)) throw new Error('Output unavailable');
-    if (action === 'transcribe') return { path: result.file };
+    const files = output.map(item => item.file);
+    if (!files.length) throw new Error('Output unavailable');
+    for (const { file, stamp: known } of output) if (known !== await stamp(file)) throw new Error('Output unavailable');
+    if (action === 'transcribe') return { paths: files };
     if (action === 'convert') {
-      const item = await options.convert(result.file);
-      if (!item) throw new Error('Converter busy');
-      return { itemId: item.itemId };
+      let first: string | undefined;
+      for (const file of files) {
+        const item = await options.convert(file);
+        if (!item) throw new Error('Converter busy');
+        first ??= item.itemId;
+      }
+      return { itemId: first };
     }
-    if (action === 'reveal') shell.showItemInFolder(result.file);
-    else if (options.capturing() || await shell.openPath(result.file)) throw new Error('Playback unavailable');
+    if (action === 'reveal') shell.showItemInFolder(files[0]);
+    else if (options.capturing() || await shell.openPath(files[0])) throw new Error('Playback unavailable');
     return {};
   });
   return { async shutdown() {

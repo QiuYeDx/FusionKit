@@ -25,9 +25,8 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean) 
   useEffect(() => release, [release]);
   useEffect(() => { if (recording) stop(); }, [recording, stop]);
 
-  async function play(mode: Mode) {
+  async function play(mode: Mode, edit = draft.edit) {
     stop();
-    const { edit } = draft;
     const total = duration(edit.parts);
     const plan = mode === "seam" ? seam(edit) : mode === "selection" ? { edit, ...edit.selection }
       : { edit, start: edit.cursor < total ? edit.cursor : 0, end: total };

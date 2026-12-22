@@ -80,7 +80,7 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('vide
       expect(bars.at(-1)).toBe(0);
       const second = await render({ ...input, track: track(1) }, edit, { start, end: frames });
       expect(second.subarray(-9600).some(value => value !== 0)).toBe(true);
-      const out = await exportAudio(input, edit, { start: 0, end: frames }, 'wav', run, prober, async () => {}, () => {});
+      const [out] = await exportAudio(input, edit, [{ start: 0, end: frames }], { format: 'wav', bitrate: 192 }, run, prober, async () => {}, () => {});
       const wav = await readFile(out);
       expect(wav.length).toBe(44 + frames * 2);
       expect(wav.subarray(44 + start * 2).equals(pcm)).toBe(true);

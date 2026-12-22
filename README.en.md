@@ -185,6 +185,15 @@ pnpm install
 pnpm dev
 ```
 
+The ffmpeg used by the converter, audio editor and video trimmer is not tracked in Git. On a Mac with Apple silicon, build it once before you start, or these tools report that the encoder is missing:
+
+```bash
+brew install cmake meson ninja pkgconf
+node scripts/media-tools/build-macos-arm64.mjs --download
+```
+
+This also needs the Xcode command line tools (`xcode-select --install`). You can copy the whole `build/media-tools-resources` folder from another Mac that has built it instead.
+
 ### Test
 
 ```bash
@@ -215,7 +224,7 @@ pnpm i18n:check
 pnpm build
 ```
 
-Before packaging on a Mac, run `node scripts/media-tools/build-macos-arm64.mjs --download` once to build the media converter's ffmpeg (needs the Xcode command line tools and, from Homebrew, cmake, meson, ninja and pkgconf).
+Before packaging on a Mac, build ffmpeg as described under "Run locally" (`node scripts/media-tools/build-macos-arm64.mjs --download`).
 
 The output goes to `release`. The build verifies and packages the native resources used by local transcription and Subtitle Studio (`build/*-resources`, not tracked in Git) and stops if they are missing or fail verification. macOS signing and notarization are described in the [release signing notes](docs/features/subtitle-studio/records/2026-09-14-release-signing-readiness.md) (in Chinese).
 

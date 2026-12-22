@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Captions as Icon, Download, FilePlus2, Scissors, Search, X } from "lucide-react";
-import { formatTime, MAX_PARTS, point, type Edit } from "@/audio-editor/timeline";
+import { formatTime, MAX_PARTS, withParts, type Edit } from "@/audio-editor/timeline";
 import { activeCue, cueSelection, fromText, mapCaptions, type Captions, type Mapped } from "@/media-editing/timeline";
 import type { Choice, TextApi } from "@/media-editing/contract";
 import { Button } from "@/components/ui/button";
@@ -158,7 +158,7 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
     </div>
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-2.5 py-1.5 text-xs text-muted-foreground">
       <Button size="sm" variant="outline" data-testid="caption-keep" disabled={locked || !keep.length || keep.length > (frames ? 32 : MAX_PARTS)}
-        onClick={() => { commit({ ...edit, parts: keep, cursor: 0, selection: point(0) }); setSelected(new Set()); }}>
+        onClick={() => { commit(withParts(edit, keep)); setSelected(new Set()); }}>
         <Scissors />{t("trim.keepLines")} · <span className="tabular-nums">{keep.length}</span>
       </Button>
       <Button size="sm" variant="ghost" disabled={!selected.size} onClick={() => setSelected(new Set())}>{t("trim.uncheck")}</Button>

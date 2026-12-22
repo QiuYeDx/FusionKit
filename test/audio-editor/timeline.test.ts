@@ -83,7 +83,7 @@ describe('bounded PCM renderer', () => {
   });
   it('produces identical fades across chunk boundaries and when exporting the selection', async () => {
     const { input } = fixture();
-    const edit = { ...initialEdit(RATE), fadeIn: true, fadeOut: true };
+    const edit = { ...initialEdit(RATE), fadeIn: RATE / 5, fadeOut: RATE / 5 };
     const whole = await render(input, edit, { start: 0, end: RATE });
     expect(whole.readInt16LE(0)).toBe(0);
     expect(whole.readInt16LE(whole.length - 4)).toBe(0);
