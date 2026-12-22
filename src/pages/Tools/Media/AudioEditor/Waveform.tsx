@@ -10,7 +10,8 @@ import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { FADE, MOVE } from "../_shared/controls";
 import { share } from "../_shared/morph";
 import { useTimelineView, type TimelineView } from "../_shared/useTimelineView";
-import { readPeaks } from "./peaks";
+import { curveAt } from "@/audio-editor/loudness";
+import { readBlock } from "./peaks";
 
 const step = RATE / 100;
 /** A bar and the space after it, in pixels. */
@@ -31,11 +32,16 @@ function levels(peaks: number[]) {
 /** The peaks of the visible blocks, loaded in turn, and how far each has grown out of the middle line. */
 function usePeaks(draft: Draft, goal: { start: number; size: number }, paused: boolean, role?: "system" | "input") {
   const reduce = useReducedMotionPreference();
-  const cache = useRef(new Map<number, { levels: ReturnType<typeof levels>; born: number }>());
+  const cache = useRef(new Map<number, { levels: ReturnType<typeof levels>; born: number; key: string }>());
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  const { id, track, edit: { parts } } = draft;
+  const { id, track, edit: { parts, stems, denoise } } = draft;
+  // Only the microphone's side of a double recording is treated.
+  const treat = role === "input" || !stems ? denoise : null;
+  const key = treat ? [treat.strength, treat.sample.start, treat.sample.end].join() : "";
+  const wanted = useRef(treat);
+  wanted.current = treat;
   const blocks = useMemo(() => {
     const ids = new Set<number>();
     for (const part of slice(parts, goal.start, goal.start + goal.size)) for (let b = Math.floor(part.start / BLOCK); b * BLOCK < part.end; b++) ids.add(b);
@@ -47,17 +53,20 @@ function usePeaks(draft: Draft, goal: { start: number; size: number }, paused: b
     setFailed(false);
     async function build() {
       for (const block of blocks) {
-        if (cache.current.has(block)) continue;
-        const peaks = await readPeaks({ id, track }, block, role);
+        const old = cache.current.get(block);
+        if (old?.key === key) continue;
+        const denoise = wanted.current;
+        const { peaks } = denoise ? await window.audioEditor!.peaks({ id, track, block, role, denoise }) : await readBlock({ id, track }, block, role);
+        if (!live && old) return;
         // Kept even if the view has moved on: coming back must not read it again.
-        cache.current.set(block, { levels: levels(peaks), born: reduce ? -GROW_MS : performance.now() });
+        cache.current.set(block, { key, levels: levels(peaks), born: old?.born ?? (reduce ? -GROW_MS : performance.now()) });
         if (!live) return;
         setRevision(n => n + 1);
       }
     }
     void build().catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [id, track, blocks, paused, retry, role, reduce]);
+  }, [id, track, blocks, paused, retry, role, reduce, key]);
   // Redraw while a new block is still growing.
   useEffect(() => {
     const now = performance.now();
@@ -65,15 +74,15 @@ function usePeaks(draft: Draft, goal: { start: number; size: number }, paused: b
     const next = requestAnimationFrame(() => setRevision(n => n + 1));
     return () => cancelAnimationFrame(next);
   }, [revision]);
-  const loaded = blocks.filter(block => cache.current.has(block)).length;
+  const loaded = blocks.filter(block => cache.current.get(block)?.key === key).length;
   return { cache, revision, failed, retry: () => setRetry(n => n + 1), loaded, count: blocks.length };
 }
 
-type Volume = Pick<Edit, "levels" | "fadeIn" | "fadeOut">;
+type Volume = Pick<Edit, "levels" | "fadeIn" | "fadeOut"> & { curve?: Float32Array };
 /** What the bars are drawn with: they swell and shrink to a new volume, and follow a slider at once. */
-function useVolume({ levels, fadeIn, fadeOut }: Volume) {
+function useVolume({ levels, fadeIn, fadeOut }: Volume, curve?: Float32Array) {
   const reduce = useReducedMotionPreference();
-  const next = useMemo(() => ({ levels, fadeIn, fadeOut }), [levels, fadeIn, fadeOut]);
+  const next = useMemo(() => ({ levels, fadeIn, fadeOut, curve }), [levels, fadeIn, fadeOut, curve]);
   const state = useRef({ from: next, to: next, at: -Infinity });
   const [, redraw] = useState(0);
   const now = performance.now();
@@ -87,17 +96,17 @@ function useVolume({ levels, fadeIn, fadeOut }: Volume) {
   });
   return { from, to, part: 1 - (1 - part) ** 3 };
 }
-function volumeAt({ levels, fadeIn, fadeOut }: Volume, source: number, output: number, total: number) {
+function volumeAt({ levels, fadeIn, fadeOut, curve }: Volume, source: number, output: number, total: number) {
   const half = total / 2;
-  return (levels.length ? levelAt(levels, source) / 100 : 1)
+  return (levels.length ? levelAt(levels, source) / 100 : 1) * (curve ? curveAt(curve, output) : 1)
     * Math.min(1, fadeIn ? output / Math.min(fadeIn, half) : 1, fadeOut ? (total - output) / Math.min(fadeOut, half) : 1);
 }
 
-const Bars = memo(function Bars({ draft, frame, width, paused, role }: { role?: "system" | "input"; draft: Draft; frame: TimelineView; width: number; paused: boolean }) {
+const Bars = memo(function Bars({ draft, curve, frame, width, paused, role }: { curve?: Float32Array; role?: "system" | "input"; draft: Draft; frame: TimelineView; width: number; paused: boolean }) {
   const { t } = useTranslation("recorder");
   const { cache, revision, failed, retry, loaded, count } = usePeaks(draft, frame.goal, paused, role);
   const { view, shape, segments, progress } = frame;
-  const { from: before, to: after, part: mix } = useVolume(draft.edit);
+  const { from: before, to: after, part: mix } = useVolume(draft.edit, curve);
   const paths = useMemo(() => {
     const bars = Math.max(1, Math.floor(width / BAR));
     const frames = view.size / bars;
@@ -220,7 +229,9 @@ export interface Mark extends Span { on: boolean }
  * The timeline of an edit, for sound (bars) or a picture (`film`): the ruler, the selection and its
  * handles, the playhead, and the clips. A cut closes in front of the user, so what went is never a guess.
  */
-export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks }: {
+export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks, curve }: {
+  /** The volume leveling gives each step of the timeline. */
+  curve?: Float32Array;
   marks?: Mark[];
   film?: (props: FilmProps) => ReactNode;
   stepFrame?: (value: number, delta: number) => number;
@@ -377,14 +388,14 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
       {film ? film({ frame, width }) : edit.stems ? (["system", "input"] as const).map(role => {
         const stem = edit.stems![role];
         return <div key={role} className="relative h-1/2 transition-opacity duration-200 first:border-b" style={{ opacity: stem.muted || !stem.gain ? 0.3 : 1 }}>
-          <Bars draft={draft} frame={frame} width={width} paused={paused} role={role} />
+          <Bars draft={draft} curve={curve} frame={frame} width={width} paused={paused} role={role} />
           {stem.silence.map(mute => {
             const a = (shape.at(mute.start) - view.start) / view.size, b = (shape.at(mute.end) - view.start) / view.size;
             return b > a ? <motion.div key={mute.start} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE} className="absolute inset-y-0 border-x bg-card/85" style={{ left: a * 100 + "%", width: (b - a) * 100 + "%" }} /> : null;
           })}
           <span className="absolute left-1.5 top-1.5 rounded bg-card/90 px-1 text-[10px] leading-4">{role === "input" ? t("input.source") : t("input.system")}</span>
         </div>;
-      }) : <Bars draft={draft} frame={frame} width={width} paused={paused} />}
+      }) : <Bars draft={draft} curve={curve} frame={frame} width={width} paused={paused} />}
       {progress < 1 && segments.map((segment, i) => segment.to < segment.from && <div key={segment.start} className="absolute inset-y-0 bg-destructive/20"
         style={{ left: (shape.offsets[i] - view.start) / view.size * 100 + "%", width: length(segment) * share(segment, progress) / view.size * 100 + "%", opacity: 1 - progress }} />)}
       {marks?.map(mark => {

@@ -75,7 +75,7 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('vide
       console.log(kind, input.track.clock, { first, last });
       expect(Math.abs(first - (late || long ? 72000 : 0))).toBeLessThan(96);
       expect(Math.abs(last - RATE * (early ? 5 : kind === 'short' ? 2 : late || long ? 7.5 : 6))).toBeLessThan(128);
-      const bars = await peaks(input, long ? 1 : 0);
+      const { peaks: bars } = await peaks(input, long ? 1 : 0);
       expect(Math.abs(bars.findIndex(v => v > 0.01) - Math.floor(first / 480))).toBeLessThanOrEqual(1);
       expect(bars.at(-1)).toBe(0);
       const second = await render({ ...input, track: track(1) }, edit, { start, end: frames });

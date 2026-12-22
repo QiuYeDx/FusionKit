@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Draft } from "@/audio-editor/contract";
-import { duration, length, PREVIEW, RATE, seam } from "@/audio-editor/timeline";
+import { duration, length, PREVIEW, RATE, seam, treated, untreated, type Edit } from "@/audio-editor/timeline";
 import { showToast } from "@/utils/toast";
 
 type Mode = "play" | "selection" | "seam";
 
-export function usePlayback(draft: Draft, channels: number, recording: boolean) {
+export function usePlayback(draft: Draft, channels: number, recording: boolean, original: boolean) {
   const { t } = useTranslation("recorder");
   const context = useRef<AudioContext | null>(null);
+  /** Treated and untreated sound play together, one of them silent, so that comparing them has no gap. */
+  const sides = useRef<{ result: GainNode; original: GainNode } | null>(null);
   const [playing, setPlaying] = useState<Mode | null>(null);
   const [position, setPosition] = useState<number | null>(null);
   const release = useCallback(() => {
     if (!context.current) return;
     void context.current.close();
     context.current = null;
+    sides.current = null;
     void window.audioEditor!.stopPreview().catch(() => undefined);
   }, []);
   const stop = useCallback(() => {
@@ -23,6 +26,14 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean) 
     setPosition(null);
   }, [release]);
   useEffect(() => release, [release]);
+  const heard = useRef(original);
+  heard.current = original;
+  useEffect(() => {
+    if (!sides.current || !context.current) return;
+    const now = context.current.currentTime;
+    sides.current.result.gain.setTargetAtTime(original ? 0 : 1, now, 0.012);
+    sides.current.original.gain.setTargetAtTime(original ? 1 : 0, now, 0.012);
+  }, [original]);
   useEffect(() => { if (recording) stop(); }, [recording, stop]);
 
   async function play(mode: Mode, edit = draft.edit) {
@@ -33,6 +44,13 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean) 
     if (recording || !plan || plan.start >= plan.end) return;
     const audio = new AudioContext({ sampleRate: RATE });
     context.current = audio;
+    const both = treated(plan.edit);
+    const result = audio.createGain(), untouched = audio.createGain();
+    result.gain.value = both && heard.current ? 0 : 1;
+    untouched.gain.value = heard.current ? 1 : 0;
+    result.connect(audio.destination);
+    untouched.connect(audio.destination);
+    sides.current = both ? { result, original: untouched } : null;
     setPlaying(mode);
     try {
       await audio.resume();
@@ -40,21 +58,33 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean) 
       let nextTime = 0;
       const queue = async (start: number) => {
         const end = Math.min(start + PREVIEW, plan.end);
-        const data = await window.audioEditor!.preview({ ...draft, edit: plan.edit, start, end });
-        if (context.current !== audio) return;
-        if (data === "recording") { stop(); showToast(t("editor.recording"), "error"); return; }
-        const samples = new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2);
-        const buffer = audio.createBuffer(channels, end - start, RATE);
-        for (let channel = 0; channel < channels; channel++) {
-          const values = buffer.getChannelData(channel);
-          for (let i = 0; i < values.length; i++) values[i] = samples[i * channels + channel] / 32768;
-        }
+        const read = async (edit: Edit) => {
+          const data = await window.audioEditor!.preview({ ...draft, edit, start, end });
+          if (context.current !== audio) return null;
+          if (data === "recording") { stop(); showToast(t("editor.recording"), "error"); return null; }
+          return bufferOf(data);
+        };
+        const bufferOf = (data: Uint8Array) => {
+          const samples = new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2);
+          const buffer = audio.createBuffer(channels, end - start, RATE);
+          for (let channel = 0; channel < channels; channel++) {
+            const values = buffer.getChannelData(channel);
+            for (let i = 0; i < values.length; i++) values[i] = samples[i * channels + channel] / 32768;
+          }
+          return buffer;
+        };
+        const buffer = await read(plan.edit);
+        const other = buffer && both ? await read(untreated(plan.edit)) : null;
+        if (!buffer || both && !other) return;
         const node = audio.createBufferSource();
         node.buffer = buffer;
-        node.connect(audio.destination);
+        node.connect(result);
+        const pair = other && audio.createBufferSource();
+        if (pair) { pair.buffer = other; pair.connect(untouched); }
         const at = Math.max(nextTime, audio.currentTime);
         nextTime = at + buffer.duration;
         node.start(at);
+        pair?.start(at);
         const tick = () => {
           if (context.current !== audio) return;
           if (audio.currentTime >= at) {
@@ -67,7 +97,7 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean) 
         if (end === plan.end) node.onended = () => { if (context.current === audio) stop(); };
         else window.setTimeout(() => {
           if (context.current === audio) void queue(end).catch(fail);
-        }, Math.max(0, (nextTime - audio.currentTime - 2) * 1000));
+        }, Math.max(0, (nextTime - audio.currentTime - (both ? 4 : 2)) * 1000));
       };
       await queue(plan.start);
     } catch { fail(); }

@@ -178,7 +178,7 @@ describe.runIf(enabled)('audio editor in Electron', () => {
         const api = window.audioEditor!;
         const project = await api.resume();
         if (!project || project === 'missing') return null;
-        return (await api.peaks({ id: project.id, track: project.tracks[0].index, block: 359 })).length;
+        return (await api.peaks({ id: project.id, track: project.tracks[0].index, block: 359 })).peaks.length;
       });
       expect(tail).toBe(3000);
       await page.getByTestId('editor-export').click();
@@ -355,6 +355,88 @@ describe.runIf(enabled)('audio editor in Electron', () => {
         expect(await hasHorizontalOverflow(page)).toBe(false);
         await shot(language);
       }
+      expect(media.errors).toEqual([]);
+    } catch (e) {
+      console.log(run, (await page.locator('body').innerText()).slice(-900));
+      await shot('failure').catch(() => undefined);
+      throw e;
+    } finally { await media.close(); }
+  }, 120000);
+
+  it('reduces noise, evens out the volume, compares with the original while playing and exports what was heard', async () => {
+    const run = await createTestRun(path.resolve('test-results/audio-editor'), 'sound-');
+    // A loud and a quiet speaker over hiss and hum; 5-8 s and 13-16 s hold only the background.
+    const file = await makeMedia(run, '对谈.wav', ['-f', 'lavfi', '-i',
+      "aevalsrc='0.006*(2*random(0)-1)+0.006*sin(2*PI*50*t)+(0.25*lt(t,5)+0.04*between(t,8,13))*(0.6+0.4*sin(2*PI*3*t))*(sin(2*PI*220*t)+0.5*sin(2*PI*880*t))':s=48000:d=16", '-c:a', 'pcm_s16le']);
+    const music = await makeMedia(run, '长音.wav', [...lavfi.tone({ seconds: 6, frequency: 300 }), '-c:a', 'pcm_s16le']);
+    const media = await launchMediaApp({ run, size: { width: 1180, height: 880 } });
+    const { app, page } = media;
+    page.setDefaultTimeout(12000);
+    const id = (name: string) => page.getByTestId('editor-' + name);
+    const sound = (name: string) => page.getByTestId('sound-' + name);
+    const shot = async (name: string) => { await settle(page); await page.screenshot({ path: path.join(run, name + '.png'), scale: 'css' }); };
+    const loud = (wav: Buffer, from: number, to: number) => {
+      let sum = 0;
+      for (let i = 44 + from * 96000; i < 44 + to * 96000; i += 2) sum += (wav.readInt16LE(i) / 32768) ** 2;
+      return 10 * Math.log10(sum / ((to - from) * 48000));
+    };
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await stubDialogs(app, { files: [file] });
+      await id('picker').getByRole('button').click();
+      await page.waitForSelector('[data-testid=editor-wave] path[d^=M]', { state: 'attached' });
+      await sound('denoise').click();
+      await sound('sample').waitFor();
+      expect(await sound('sample').innerText()).toMatch(/^00:(05|06|07|13|14|15)/);
+      await sound('strong').click();
+      await sound('leveling').click();
+      await expect.poll(() => sound('loudness').innerText(), { timeout: 8000 }).toMatch(/→ −16\.0 LUFS$/);
+      await shot('result');
+      await id('play').click();
+      await expect.poll(() => id('cursor').innerText(), { timeout: 8000 }).toMatch(/^00:01\./);
+      await page.keyboard.press('b');
+      await expect.poll(() => sound('original').getAttribute('aria-checked')).toBe('true');
+      // Comparing neither stops nor restarts the sound.
+      expect(await id('play').getAttribute('data-mode')).toBe('play');
+      await expect.poll(() => id('cursor').innerText(), { timeout: 8000 }).toMatch(/^00:02\./);
+      await shot('original');
+      await sound('result').click();
+      await id('play').click();
+      await id('export').click();
+      await id('output').waitFor();
+      const [before, after] = await Promise.all([file, path.join(path.dirname(file), '对谈-剪辑.wav')].map(name => readFile(name)));
+      expect(after.length - 44).toBe(16 * 96000);
+      const source = before.subarray(before.length - 16 * 96000 - 44);
+      expect(loud(source, 1, 4) - loud(source, 9, 12)).toBeGreaterThan(14);
+      expect(loud(after, 1, 4) - loud(after, 9, 12)).toBeLessThan(10);
+      // The background is further below the voice than it was.
+      expect((loud(after, 1, 4) - loud(after, 6, 7)) - (loud(source, 1, 4) - loud(source, 6, 7))).toBeGreaterThan(12);
+      const same = await page.evaluate(async () => {
+        const p = await window.audioEditor!.resume();
+        if (!p || p === 'missing') return null;
+        const data = await window.audioEditor!.preview({ id: p.id, track: p.track!, edit: p.edit!, start: 48000 * 3, end: 48000 * 3 + 4800 });
+        return typeof data === 'string' ? null : Array.from(data);
+      });
+      expect(after.subarray(44 + 3 * 96000, 44 + 3 * 96000 + 9600).equals(Buffer.from(same!))).toBe(true);
+      await setWindowSize(media, { width: 790, height: 700 });
+      for (const [language, theme] of [['en', 'dark'], ['ja', 'light']] as const) {
+        await setAppearance(page, { language, theme, route });
+        await sound('loudness').waitFor();
+        expect(await sound('strong').getAttribute('aria-checked')).toBe('true');
+        await sound('loudness').scrollIntoViewIfNeeded();
+        expect(await hasHorizontalOverflow(page)).toBe(false);
+        await shot(language);
+      }
+      await setAppearance(page, { language: 'zh', theme: 'light', route });
+      await dropFiles(page, '[data-testid=editor-timeline]', [music]);
+      await page.getByText('长音.wav', { exact: true }).waitFor();
+      await sound('denoise').click();
+      await page.getByText(/没有找到只有背景声的部分/).waitFor();
+      expect(await sound('denoise').isChecked()).toBe(false);
+      expect(await sound('learn').isDisabled()).toBe(true);
+      for (const [field, value] of [['start', '1'], ['end', '2']]) { await id(field).fill(value); await id(field).press('Enter'); }
+      await sound('learn').click();
+      expect(await sound('sample').innerText()).toBe('00:01.0 – 00:02.0');
       expect(media.errors).toEqual([]);
     } catch (e) {
       console.log(run, (await page.locator('body').innerText()).slice(-900));

@@ -13,6 +13,8 @@ export const SCOPES = ["all", "selection", "clips"] as const;
 export type Scope = typeof SCOPES[number];
 export type Job = { progress: number; files?: string[]; failure?: boolean; cancelled?: boolean };
 export type OutputAction = "play" | "reveal" | "transcribe" | "convert";
+/** The highest sample of every 10 ms, 0 to 1, and the weighted power of every 100 ms (see `loudness.ts`). */
+export interface Measured { peaks: number[]; power: number[] }
 export interface EditorApi extends TextApi {
   supported: boolean;
   resume(): Promise<Project | "missing" | null>;
@@ -20,7 +22,8 @@ export interface EditorApi extends TextApi {
   drop(file: File): Promise<Project>;
   recording(id: string): Promise<Project>;
   save(request: Draft): Promise<void>;
-  peaks(request: Source & { block: number; role?: "system" | "input" }): Promise<number[]>;
+  /** Of one block of the source. With `denoise`, as it looks after noise reduction. */
+  peaks(request: Source & { block: number; role?: "system" | "input"; denoise?: Edit["denoise"] }): Promise<Measured>;
   preview(request: Draft & Span): Promise<Uint8Array | "recording">;
   stopPreview(): Promise<void>;
   directory(): Promise<string | null>;

@@ -1,24 +1,51 @@
-import type { Source } from "@/audio-editor/contract";
-import type { Role } from "@/audio-recorder/contract";
+import { useEffect, useState } from "react";
+import type { Measured, Source } from "@/audio-editor/contract";
+import type { Edit } from "@/audio-editor/timeline";
+import { roles, type Role } from "@/audio-recorder/contract";
 
 let owner = "";
-const blocks = new Map<string, Promise<number[]>>();
-const ready = new Map<string, number[]>();
+const blocks = new Map<string, Promise<Measured>>();
+const ready = new Map<string, Measured>();
 const keyOf = (block: number, role?: Role) => (role ?? "") + block;
 
-/** The peaks of the open track, read once for the waveform and the search for pauses alike. */
-export function readPeaks({ id, track }: Source, block: number, role?: Role): Promise<number[]> {
+/** What a block of the open track holds, read once for the waveform, the search for pauses and the loudness alike. */
+export function readBlock({ id, track }: Source, block: number, role?: Role): Promise<Measured> {
   const source = id + ":" + track;
   if (owner !== source) { owner = source; blocks.clear(); ready.clear(); }
   const key = keyOf(block, role);
-  let peaks = blocks.get(key);
-  if (!peaks) {
-    peaks = window.audioEditor!.peaks({ id, track, block, role });
-    blocks.set(key, peaks);
-    peaks.then(value => { if (blocks.get(key) === peaks) ready.set(key, value); }, () => { if (blocks.get(key) === peaks) blocks.delete(key); });
-  }
-  return peaks;
+  const known = blocks.get(key);
+  if (known) return known;
+  const reading = window.audioEditor!.peaks({ id, track, block, role });
+  blocks.set(key, reading);
+  reading.then(value => { if (blocks.get(key) === reading) ready.set(key, value); }, () => { if (blocks.get(key) === reading) blocks.delete(key); });
+  return reading;
 }
 
 /** What has been read already, without waiting. */
-export const knownPeaks = (block: number, role?: Role) => ready.get(keyOf(block, role));
+export const knownPeaks = (block: number, role?: Role) => ready.get(keyOf(block, role))?.peaks;
+export const knownPower = (block: number, role?: Role) => ready.get(keyOf(block, role))?.power;
+
+/** Reads every block an edit uses while `wanted`, and says how far it is. */
+export function useBlocks({ id, track }: Source, needed: number[], stems: Edit["stems"], wanted: boolean, halted: boolean) {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [, setRead] = useState(0);
+  const double = !!stems;
+  const loaded = !wanted || owner !== id + ":" + track ? 0
+    : needed.filter(block => (double ? roles : [undefined]).every(role => ready.has(keyOf(block, role)))).length;
+  useEffect(() => {
+    if (!wanted || halted) return;
+    let live = true;
+    setFailed(false);
+    void (async () => {
+      for (const block of needed) for (const role of double ? roles : [undefined]) {
+        if (!live) return;
+        if (owner === id + ":" + track && ready.has(keyOf(block, role))) continue;
+        await readBlock({ id, track }, block, role);
+        if (live) setRead(n => n + 1);
+      }
+    })().catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [id, track, needed, double, wanted, halted, attempt]);
+  return { loaded, count: needed.length, ready: wanted && loaded === needed.length, failed, retry: () => setAttempt(n => n + 1) };
+}

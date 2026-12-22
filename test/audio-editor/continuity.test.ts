@@ -72,7 +72,7 @@ it('sums before master gain and fades, and virtually pads only the confirmed mis
     expect([mix.readInt16LE(0), mix.readInt16LE(2), mix.readInt16LE(RATE * 2)]).toEqual([24000, -24000, 12000]);
     const faded = await render(input, { ...edit, fadeIn: RATE / 5, fadeOut: RATE / 5 }, range);
     expect([faded.readInt16LE(0), faded.readInt16LE(4800 * 4), faded.readInt16LE(faded.length - 2)]).toEqual([0, 12000, 0]);
-    expect((await peaks(input, 0, 'input')).slice(50).every(v => v === 0)).toBe(true);
+    expect((await peaks(input, 0, 'input')).peaks.slice(50).every(v => v === 0)).toBe(true);
     edit.stems!.input.muted = true;
     expect((await render(input, { ...edit, gain: 100 }, range)).equals(raw.subarray(44))).toBe(true);
     edit.stems!.input.muted = false;

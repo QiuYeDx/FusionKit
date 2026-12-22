@@ -27,6 +27,10 @@ export const editSchema = z.object({
   glue: z.array(frame).max(MAX_PARTS).default([]),
   /** Names of clips, each tied to a moment of the source inside its clip. */
   names: z.array(z.object({ at: frame, text: z.string().min(1).max(MAX_NAME) }).strict()).max(MAX_PARTS).default([]),
+  /** Takes the background out that is heard alone in `sample`, a stretch of the source. */
+  denoise: z.object({ strength: z.enum(["light", "medium", "strong"]), sample: spanSchema }).strict().nullable().default(null),
+  /** Evens the volume out by `even` percent and brings the whole to `target` LUFS. */
+  leveling: z.object({ target: z.number().int().min(-36).max(-9), even: z.number().int().min(0).max(100) }).strict().nullable().default(null),
 }).strict();
 
 export type Span = z.infer<typeof spanSchema>;
@@ -42,8 +46,11 @@ export const initialEdit = (end: number, mix?: { system: number; input: number }
     input: { gain: mix.input, muted: false, silence: [] },
   } }),
   parts: [{ start: 0, end }], selection: point(0), cursor: 0,
-  gain: 100, muted: false, fadeIn: 0, fadeOut: 0, levels: [], glue: [], names: [],
+  gain: 100, muted: false, fadeIn: 0, fadeOut: 0, levels: [], glue: [], names: [], denoise: null, leveling: null,
 });
+
+/** A noise sample: long enough to know the noise, short enough to be nothing else. */
+export const validSample = (span: Span, frames: number) => length(span) >= 0.3 * RATE && length(span) <= 10 * RATE && span.end <= frames;
 
 // Parts are ordered, half-open source intervals. No repeated source, gaps in the output or empty clips.
 export function validEdit(edit: Edit, frames: number) {
@@ -51,6 +58,7 @@ export function validEdit(edit: Edit, frames: number) {
   if (edit.stems && Object.values(edit.stems).some(stem => stem.silence.some((s, i, list) =>
     s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames))) return false;
   if (edit.levels.some((s, i, list) => s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames)) return false;
+  if (edit.denoise && !validSample(edit.denoise.sample, frames)) return false;
   return edit.parts.every((p, i, all) => p.start >= (all[i - 1]?.end ?? 0) && p.end > p.start && p.end <= frames)
     && edit.cursor <= total && length(edit.selection) >= 0 && edit.selection.end <= total;
 }
@@ -70,6 +78,10 @@ export function slice(parts: Span[], start: number, end: number): Span[] {
     return a < b ? [{ start: p.source.start + a - p.start, end: p.source.start + b - p.start }] : [];
   });
 }
+
+/** The edit as it sounds without noise reduction and leveling, to compare. */
+export const untreated = (edit: Edit): Edit => ({ ...edit, denoise: null, leveling: null });
+export const treated = (edit: Edit) => !!(edit.denoise || edit.leveling);
 
 export function silent(edit: Edit) {
   return edit.muted || !edit.gain || !!(edit.stems && Object.values(edit.stems).every(stem => stem.muted || !stem.gain));

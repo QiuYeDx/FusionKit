@@ -25,7 +25,7 @@ type Session = VideoInput & { key: string; stamp: string; stop: AbortController 
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
 function valid(project: VideoProject, { edit, audio }: Pick<VideoDraft, 'edit' | 'audio'>) {
   return edit.parts.length <= 32 && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
-    edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
+    edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.denoise && !edit.leveling && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
 }
 
 export function registerVideoTrimmer(options: {

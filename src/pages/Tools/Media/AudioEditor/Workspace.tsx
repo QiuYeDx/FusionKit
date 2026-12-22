@@ -4,7 +4,7 @@ import { BetweenVerticalStart, FileAudio, Headphones, Redo2, RotateCcw, Scissors
 import type { Project, Track } from "@/audio-editor/contract";
 import { CaptionPanel } from "../VideoTrimmer/CaptionPanel";
 import { StemMixer } from "./StemMixer";
-import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, type Cut, type Edit } from "@/audio-editor/timeline";
+import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, treated, untreated, type Cut, type Edit } from "@/audio-editor/timeline";
 import { sourceAt } from "@/media-editing/timeline";
 import { Button } from "@/components/ui/button";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
@@ -18,7 +18,9 @@ import { MediaSlider, ShortcutHints } from "../_shared/controls";
 import { PlayIcon, SelectionBar } from "../_shared/SelectionBar";
 import { ExportPanel } from "./ExportPanel";
 import { PausePanel } from "./PausePanel";
+import { SoundPanel } from "./SoundPanel";
 import { usePauses } from "./usePauses";
+import { useSound } from "./useSound";
 import { usePlayback } from "./usePlayback";
 import { Waveform } from "./Waveform";
 
@@ -43,7 +45,9 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
   const combinedGain = edit.stems
     ? (edit.stems.input.muted ? 0 : edit.stems.input.gain) + (edit.stems.system.muted ? 0 : edit.stems.system.gain)
     : 100;
-  const playback = usePlayback(draft, track.channels, recording);
+  const [comparing, setComparing] = useState(false);
+  const original = comparing && treated(edit);
+  const playback = usePlayback(draft, track.channels, recording, original);
   const hasSelection = length(edit.selection) > 0;
   const cursor = playback.position ?? edit.cursor;
   const canDelete = !!cut(edit, "delete");
@@ -52,9 +56,14 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
   const [gain, setGain] = useState<number | null>(null);
   const [level, setLevelDrag] = useState<number | null>(null);
   const pauses = usePauses(draft, edit, busy || recording);
+  const sound = useSound(draft, edit, commit, busy || recording);
+  const blocked = silent || recording || sound.waiting;
   const chosenLevel = useMemo(() => selectionLevel(edit), [edit]);
   // While the slider moves, the waveform already shows it.
-  const shown = useMemo(() => level === null ? edit : setLevel(edit, level) ?? edit, [edit, level]);
+  const shown = useMemo(() => {
+    const next = level === null ? edit : setLevel(edit, level) ?? edit;
+    return original ? untreated(next) : next;
+  }, [edit, level, original]);
 
   const previous = useRef<Edit | null>(null);
   useEffect(() => {
@@ -104,7 +113,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     if (playback.playing) {
       playback.stop();
       setEdit({ ...edit, cursor });
-    } else if (!silent && !recording) void playback.play("play");
+    } else if (!blocked) void playback.play("play");
   }
 
   useEffect(() => {
@@ -119,6 +128,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       else if (e.code === "KeyI") mark("start", cursor);
       else if (e.code === "KeyO") mark("end", cursor);
       else if (e.code === "KeyS") apply("split");
+      else if (e.code === "KeyB" && treated(edit)) setComparing(!original);
       // The delete key of a Mac keyboard is Backspace.
       else if (e.key === "Delete" || e.key === "Backspace") apply("delete");
       else return;
@@ -138,13 +148,13 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     if (next) commit(next);
   }
   const pristine = !edit.stems && edit.parts.length === 1 && total === track.frames && edit.gain === 100 && !edit.muted
-    && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.names.length;
+    && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.names.length && !treated(edit);
   const mod = isMacRecorder() ? "⌘" : "Ctrl";
   const source = sourceAt(edit.parts, cursor);
   const notices = [
     saveFailed && { id: "save", text: t("editor.saveError"), bad: true },
     recording && { id: "recording", text: t("editor.recording") },
-    silent ? { id: "silent", text: t("editor.silent") } : combinedGain * edit.gain * Math.max(100, ...edit.levels.map(l => l.gain)) > 1000000 && { id: "clipping", text: t("editor.clipping") },
+    silent ? { id: "silent", text: t("editor.silent") } : !edit.leveling && combinedGain * edit.gain * Math.max(100, ...edit.levels.map(l => l.gain)) > 1000000 && { id: "clipping", text: t("editor.clipping") },
   ].filter(item => !!item);
   return <>
     <ToolPanel icon={FileAudio} title={<span title={project.name}>{project.name}</span>}
@@ -159,19 +169,19 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       </>}
       footer={<ShortcutHints items={[
         [["Space"], t("editor.key_play")], [["I", "O"], t("editor.key_mark")], [["S"], t("editor.split")], [[isMacRecorder() ? "⌫" : "Delete"], t("editor.delete")],
-        [[mod, "Z"], t("editor.undo")], [[mod, t("editor.key_wheel")], t("editor.key_zoom")],
+        [[mod, "Z"], t("editor.undo")], [[mod, t("editor.key_wheel")], t("editor.key_zoom")], ...(treated(edit) ? [[["B"], t("sound.compare")] as [string[], string]] : []),
       ]}>{t("editor.autosaved")}</ShortcutHints>}>
       <div className="px-4 pt-3 pb-1.5">
-        <Waveform draft={{ ...draft, edit: shown }} marks={pauses.marks} cursor={cursor} change={next => setEdit(level === null ? next : { ...next, levels: edit.levels })} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
+        <Waveform draft={{ ...draft, edit: shown }} curve={original ? undefined : sound.curve?.gains} marks={pauses.marks} cursor={cursor} change={next => setEdit({ ...next, levels: edit.levels, denoise: edit.denoise, leveling: edit.leveling })} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
           <StudioIconButton label={t("editor.rewind")} onClick={() => { playback.stop(); setEdit({ ...edit, cursor: 0 }); }}><SkipBack /></StudioIconButton>
-          <Button size="sm" className="min-w-[76px]" data-testid="editor-play" data-mode={playback.playing ?? "idle"} disabled={silent || recording} onClick={toggle}>
+          <Button size="sm" className="min-w-[76px]" data-testid="editor-play" data-mode={playback.playing ?? "idle"} disabled={blocked} onClick={toggle}>
             <PlayIcon playing={!!playback.playing} />{playback.playing ? t("editor.pause") : t("editor.play")}
           </Button>
         </div>} />
       </div>
       <SelectionBar selection={edit.selection} mark={mark} clear={() => setEdit({ ...edit, selection: point(cursor) })}>
-        <Button variant="ghost" size="sm" data-testid="editor-preview" disabled={!hasSelection || silent || recording} onClick={() => void playback.play("selection")}><Headphones />{t("editor.preview")}</Button>
-        <Button variant="ghost" size="sm" data-testid="editor-seam" disabled={!canDelete || silent || recording} onClick={() => void playback.play("seam")}>{t("editor.seam")}</Button>
+        <Button variant="ghost" size="sm" data-testid="editor-preview" disabled={!hasSelection || blocked} onClick={() => void playback.play("selection")}><Headphones />{t("editor.preview")}</Button>
+        <Button variant="ghost" size="sm" data-testid="editor-seam" disabled={!canDelete || blocked} onClick={() => void playback.play("seam")}>{t("editor.seam")}</Button>
         <Button variant="outline" size="sm" data-testid="editor-split" disabled={!canSplit} onClick={() => apply("split")}><BetweenVerticalStart />{t("editor.split")}</Button>
         <Button variant="outline" size="sm" data-testid="editor-keep" disabled={!cut(edit, "keep")} onClick={() => apply("keep")}><Scissors />{t("editor.keep")}</Button>
         <Button variant="outline" size="sm" data-testid="editor-delete" disabled={!canDelete} className="text-destructive hover:text-destructive" onClick={() => apply("delete")}><Trash2 />{t("editor.delete")}</Button>
@@ -221,7 +231,8 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         </DialogTransition>
       </div>
     </ToolPanel>
-    <PausePanel pauses={pauses} edit={edit} commit={commit} silent={silent} recording={recording} disabled={busy} hear={pause => {
+    <SoundPanel sound={sound} edit={edit} frames={track.frames} commit={commit} change={setEdit} stop={playback.stop} disabled={busy} original={original} setOriginal={setComparing} />
+    <PausePanel pauses={pauses} edit={edit} commit={commit} silent={silent || sound.waiting} recording={recording} disabled={busy} hear={pause => {
       const next = { ...edit, selection: pause.remove, cursor: pause.remove.start };
       setEdit(next);
       void playback.play("seam", next);

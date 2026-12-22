@@ -42,7 +42,7 @@ export function PausePanel({ pauses, edit, commit, hear, silent, recording, disa
     </> : <Button size="sm" variant="outline" data-testid="pause-find" disabled={disabled || recording} onClick={pauses.start}><Search />{t("pauses.find")}</Button>}>
     <DialogTransition transitionKey={!open ? "closed" : failed ? "failed" : ready ? "ready" : "loading"}>
       {!open ? <p className="p-3 text-xs text-muted-foreground">{t("pauses.hint")}</p>
-        : failed ? <div className="flex items-center gap-2 p-3 text-xs text-destructive" role="alert">{t("pauses.failed")}<Button size="sm" variant="outline" onClick={() => { pauses.close(); pauses.start(); }}>{t("pauses.retry")}</Button></div>
+        : failed ? <div className="flex items-center gap-2 p-3 text-xs text-destructive" role="alert">{t("pauses.failed")}<Button size="sm" variant="outline" onClick={pauses.retry}>{t("pauses.retry")}</Button></div>
         : !ready ? <div className="space-y-2 p-3 text-xs text-muted-foreground">
           <p role="status">{recording ? t("editor.recording") : <>{t("pauses.reading")} <span className="tabular-nums">{pauses.loaded}/{pauses.count}</span></>}</p>
           <JobBar value={pauses.loaded / Math.max(1, pauses.count) * 100} label={t("pauses.reading")} />
