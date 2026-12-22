@@ -4,7 +4,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
-import { BLOCK, MAX_PARTS, clips, editSchema, initialEdit, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
+import { BLOCK, MAX_PARTS, RATE, clips, editSchema, initialEdit, spanSchema, treated, validEdit, validSample, type Edit } from '../../../src/audio-editor/timeline';
 import { audioCoverage } from './timing';
 import { copyIssue, lowerBound, MAX_FILES, planCuts } from '../../../src/media-editing/timeline';
 import { segment } from '../../../src/media-editing/segments';
@@ -14,9 +14,11 @@ import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import { MediaProber } from '../media-converter/engine/probe';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import { mainWindowTrust } from '../media-converter/ipc';
-import { peaks } from '../audio-editor/render';
+import { readTrack } from '../audio-editor/render';
+import { Loudness } from '../audio-editor/leveling';
+import { wavHeader } from '../audio-recorder/wav';
 import { fingerprint, stamp } from './files';
-import { mediaUrl, serveMedia } from './stream';
+import { mediaUrl, serveMedia, type Media } from './stream';
 import { captionRequest, exportText, readCaptions, textRequest } from './captions';
 import { isPlain, lookSchema, PLAIN, SIZES, validLook } from '../../../src/media-editing/look';
 import { embeddedText, exportVideos, indexVideo, picture, previewVideo, shownAs, snapshot, soundInput, validBoundaries, type VideoInput } from './video';
@@ -27,11 +29,16 @@ const saved = state.extend({ version: z.literal(1), key: z.string().length(64), 
 const draft = state.extend({ id: z.string().uuid() });
 type Session = VideoInput & { key: string; stamp: string; stop: AbortController;
   /** The pieces made for a player that cannot read the source, by name. */
-  pieces: Map<string, Promise<string>> };
+  pieces: Map<string, Promise<string>>;
+  loudness: Loudness;
+  /** The sound a player listens to, by block, the ones used last at the end. */
+  heard: Map<string, Promise<Buffer>> };
+/** Blocks of 30 s kept at hand: those around the playhead and after the next cuts. */
+const HEARD = 8;
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
 function valid(project: VideoProject, { edit, audio, look }: Pick<VideoDraft, 'edit' | 'audio'> & { look?: VideoDraft['look'] }) {
   return (!look || validLook(look, project)) && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
-    edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.denoise && !edit.leveling && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
+    edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
 }
 
 export function registerVideoTrimmer(options: {
@@ -109,11 +116,44 @@ export function registerVideoTrimmer(options: {
     made.catch(() => session.pieces.delete(name));
     return made;
   }
-  const unserve = mediaConverterSupported(process.platform, process.arch) ? serveMedia(async (id, [kind, track, index]) => {
+  /** A track of the source as one long WAV file, of which only what is asked for is ever made. */
+  function listen(session: Session, track: number, denoise: Edit['denoise']): Media {
+    const { heard } = session;
+    const input = soundInput(session, track, 2);
+    const { channels, frames } = input.track;
+    const stride = channels * 2, bytes = frames * stride;
+    const header = wavHeader({ sampleRate: RATE, channels }, bytes);
+    const read = (block: number) => {
+      const key = JSON.stringify([track, block, denoise]);
+      const reading = heard.get(key) ?? readTrack(input, block, denoise);
+      heard.delete(key);
+      heard.set(key, reading);
+      reading.catch(() => heard.delete(key));
+      if (heard.size > HEARD) heard.delete(heard.keys().next().value!);
+      return reading;
+    };
+    return { size: header.length + bytes, async *read(start, end) {
+      if (start < header.length) yield header.subarray(start, end + 1);
+      for (let at = Math.max(0, start - header.length); at <= end - header.length;) {
+        const block = Math.floor(at / (BLOCK * stride)), offset = at - block * BLOCK * stride;
+        // In small portions: a player that jumps away has no use for the rest.
+        const part = (await read(block)).subarray(offset, Math.min(offset + 128 * 1024, end - header.length + 1 - block * BLOCK * stride));
+        if (!part.length) return;
+        yield part;
+        at += part.length;
+      }
+    } };
+  }
+  const unserve = mediaConverterSupported(process.platform, process.arch) ? serveMedia(async (id, [kind, track, index, ...sample]) => {
     const session = resolve(id);
     await unchanged(session);
     if (kind === 'source') return session.path;
     const audio = track === 'none' ? null : Number(track);
+    if (kind === 'sound' && session.project.audioTracks.some(a => a.index === audio)) {
+      const denoise = index === 'plain' ? null : editSchema.shape.denoise.parse({ strength: index, sample: { start: Number(sample[0]), end: Number(sample[1]) } });
+      if (denoise && !validSample(denoise.sample, total(session.project))) throw new Error('Invalid sample');
+      return listen(session, audio!, denoise);
+    }
     if (kind !== 'piece' || !/^\d+$/.test(index) || (audio !== null && !session.project.audioTracks.some(a => a.index === audio))) throw new Error('Unknown media');
     return piece(session, audio, Number(index));
   }) : () => undefined;
@@ -153,7 +193,7 @@ export function registerVideoTrimmer(options: {
         const captions = await drafts.captions(key, previous.data);
         Object.assign(project, { edit, audio, look, captions });
       }
-      const next: Session = { pieces: new Map(), sound: {}, runtime, key, path: file, stamp: before, stop, signal: stop.signal, project, info, video, offset, delays };
+      const next: Session = { pieces: new Map(), heard: new Map(), loudness: new Loudness(), sound: {}, runtime, key, path: file, stamp: before, stop, signal: stop.signal, project, info, video, offset, delays };
       const readable = picture(next, 0, true);
       readable.catch(() => undefined);
       if (project.exact) {
@@ -203,7 +243,7 @@ export function registerVideoTrimmer(options: {
     const session = resolve(request.id);
     if (request.block * BLOCK >= total(session.project)) throw new Error('Invalid block');
     await unchanged(session);
-    return peaks(soundInput(session, request.track), request.block);
+    return session.loudness.measure(soundInput(session, request.track, 2), request.block);
   });
   handle('captions', captionRequest, async request => {
     const session = resolve(request.id);
@@ -236,7 +276,7 @@ export function registerVideoTrimmer(options: {
     const { mode, audio, scope, quality, look, size } = request;
     const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
     if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
-      (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || size !== null)) ||
+      (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || (audio !== null && treated(request.edit)) || size !== null)) ||
       JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
       plans.some(plan => !validBoundaries(project, plan.parts))) throw new Error('Invalid plan');
     const names = clips(request.edit);
@@ -246,8 +286,12 @@ export function registerVideoTrimmer(options: {
     job = state;
     outputs = [];
     const timer = setInterval(() => { state.elapsed = Math.floor((Date.now() - started) / 1000); }, 500);
-    const done = exportVideos({ ...session, project: { ...project }, signal: stop.signal }, prober,
-      plans.map(({ parts }, i) => ({ parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state)
+    const { edit } = request;
+    const starts = scope === 'selection' ? [edit.selection.start] : scope === 'split' ? names.map(clip => clip.start) : [0];
+    const input = { ...session, project: { ...project }, signal: stop.signal };
+    const heard = treated(edit) && audio !== null ? session.loudness.prepare(soundInput(input, audio, 2), edit) : Promise.resolve(null);
+    const done = heard.then(sound => exportVideos(input, prober,
+      plans.map(({ parts }, i) => ({ treated: sound ? { edit, start: starts[i], curve: sound.curve } : undefined, parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state))
       .then(async files => {
         outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })));
         state.files = files.map(file => path.basename(file));

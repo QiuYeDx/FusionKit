@@ -76,7 +76,7 @@
     "size": "Resolution",
     "original_size": "Original size",
     "result": "Output",
-    "copy_issue": "Stream copy keeps the original picture as it is, so it cannot crop, rotate, or change speed or volume."
+    "copy_issue": "Stream copy keeps the original picture and sound as they are, so it cannot crop, rotate, change speed or volume, or treat the sound."
   },
   "dual": {
     "title": "Both",

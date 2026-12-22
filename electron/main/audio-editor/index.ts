@@ -17,8 +17,7 @@ import { MediaProber } from '../media-converter/engine/probe';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import { mainWindowTrust } from '../media-converter/ipc';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
-import { blocksOf } from '../../../src/audio-editor/pauses';
-import { levelCurve, timelinePower } from '../../../src/audio-editor/loudness';
+import { Loudness } from './leveling';
 import { exportAudio, peaks, render, type DecodeCache, type Input } from './render';
 
 const filePath = z.string().min(1).max(32767).refine(value => path.isAbsolute(value) && !value.includes('\0'));
@@ -28,7 +27,7 @@ const draft = source.extend({ edit: editSchema });
 const saved = z.object({ ...captionFields, mix: mixSchema.optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   track: trackIndex, edit: editSchema, rate: z.literal(RATE) });
 type Linked = { files: Record<'system' | 'input', string>; stamps: string[]; stemFrames: Record<'system' | 'input', number>; frames: number; mix: Mix; key: string };
-type Session = { power: Map<string, number[]>; curve?: { key: string; gains: Float32Array }; cache: DecodeCache; linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
+type Session = { loudness: Loudness; cache: DecodeCache; linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
 
 async function linkedTracks(file: string, mix: Mix, base: string): Promise<Linked> {
   if (!(await lstat(assetDirectory(file))).isDirectory()) throw new Error('Missing track folder');
@@ -153,7 +152,7 @@ export function registerAudioEditor(options: {
         edit: resume?.edit ?? (track ? initialEdit(track.frames, linked?.mix) : null) };
       preview?.abort();
       current?.stop.abort();
-      current = { cache: {}, power: new Map(), linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
+      current = { cache: {}, loudness: new Loudness(), linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
       output = [];
       job = null;
       return project;
@@ -173,25 +172,6 @@ export function registerAudioEditor(options: {
       if (session !== current || session.stamp !== await stamp(session.path)) throw new Error('Source changed');
     };
     return { session, verify, input: { runtime, track, cache: session.cache, stemFrames: session.linked?.stemFrames, stems: session.linked?.files, path: session.path, demuxer: session.demuxer, signal: session.stop.signal } };
-  }
-  const powerKey = (track: number, block: number, role?: 'system' | 'input') => [track, role, block].join();
-  async function measure(session: Session, input: Input, block: number, role?: 'system' | 'input') {
-    const measured = await peaks(input, block, role);
-    session.power.set(powerKey(input.track.index, block, role), measured.power);
-    return measured;
-  }
-  /** The input with what an edit with leveling needs. The page has usually read every block already. */
-  async function prepared(session: Session, input: Input, edit: Draft['edit']): Promise<Input> {
-    if (!edit.leveling) return input;
-    const key = JSON.stringify([input.track.index, edit.parts, edit.stems, edit.leveling]);
-    if (session.curve?.key !== key) {
-      for (const block of blocksOf(edit.parts)) for (const role of edit.stems ? roles : [undefined]) {
-        input.signal.throwIfAborted();
-        if (!session.power.has(powerKey(input.track.index, block, role))) await measure(session, input, block, role);
-      }
-      session.curve = { key, gains: levelCurve(timelinePower(edit, (block, role) => session.power.get(powerKey(input.track.index, block, role))), edit.leveling).gains };
-    }
-    return { ...input, curve: session.curve.gains };
   }
   async function resume(): Promise<Project | 'missing' | null> {
     try {
@@ -240,7 +220,7 @@ export function registerAudioEditor(options: {
     if (request.denoise && !validSample(request.denoise.sample, input.track.frames)) throw new Error('Invalid sample');
     if (request.block * BLOCK >= input.track.frames) throw new Error('Invalid block');
     await verify();
-    return request.denoise ? peaks(input, request.block, request.role, request.denoise) : measure(session, input, request.block, request.role);
+    return request.denoise ? peaks(input, request.block, request.role, request.denoise) : session.loudness.measure(input, request.block, request.role);
   });
   handle('preview', draft.extend(spanSchema.shape), async request => {
     if (options.capturing()) return 'recording';
@@ -250,7 +230,7 @@ export function registerAudioEditor(options: {
     const stop = preview = new AbortController();
     await verify();
     stop.signal.throwIfAborted();
-    const pcm = await render(await prepared(session, { ...input, signal: stop.signal }, request.edit), request.edit, request);
+    const pcm = await render(await session.loudness.prepare({ ...input, signal: stop.signal }, request.edit), request.edit, request);
     return options.capturing() ? 'recording' : new Uint8Array(pcm);
   });
   handle('stop-preview', z.undefined(), () => preview?.abort());
@@ -269,7 +249,7 @@ export function registerAudioEditor(options: {
     const folder = current?.project.directory ?? path.dirname(input.path);
     output = [];
     job = { progress: 0 };
-    const done = verify().then(() => prepared(session, { ...input, signal: stop.signal }, edit)).then(ready => exportAudio(ready, edit, pieces, { format, bitrate }, folder, prober, verify,
+    const done = verify().then(() => session.loudness.prepare({ ...input, signal: stop.signal }, edit)).then(ready => exportAudio(ready, edit, pieces, { format, bitrate }, folder, prober, verify,
       progress => { job = { progress }; })).then(async files => {
       output = await Promise.all(files.map(async file => ({ file, stamp: await stamp(file) })));
       job = { progress: 100, files: files.map(file => path.basename(file)) };

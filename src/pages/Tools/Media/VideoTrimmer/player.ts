@@ -1,4 +1,5 @@
 import { RATE, slice, type Span } from "@/audio-editor/timeline";
+import { curveAt } from "@/audio-editor/loudness";
 import type { VideoProject } from "@/media-editing/contract";
 import { segmentAt } from "@/media-editing/segments";
 import { lowerBound } from "@/media-editing/timeline";
@@ -14,6 +15,8 @@ interface Run extends Span { at: number; url: string; origin: number }
 
 interface Deck {
   video: Video; gain: GainNode | null;
+  /** The treated sound of the same moment, which plays along when there is any, and how loud each of the two is. */
+  sound: HTMLAudioElement; mix: { own: GainNode; treated: GainNode } | null;
   url: string; ready: boolean;
   /** Counts the jumps, so that one overtaken by the next is not taken for it. */
   turn: number;
@@ -54,7 +57,7 @@ function inside(frames: ArrayLike<number>, frame: number) {
 export class Player {
   mode: PlayerMode = "opening";
   private decks: Deck[] = [];
-  private audio: { context: AudioContext; master: GainNode; limit: AudioNode } | null = null;
+  private audio: { context: AudioContext; level: GainNode; master: GainNode; limit: AudioNode } | null = null;
   private runs: Run[] = [];
   private index = 0;
   private playing = false;
@@ -66,11 +69,20 @@ export class Player {
   private rate = 1;
   private volume = 1;
   private track: number | null;
+  /** What to hear instead of the sound in the file, below the address of its track. */
+  private treatment: string | null = null;
+  /** The browser has no decoder for the track, so it is always heard through ffmpeg. */
+  private mute = false;
+  /** The volume leveling gives each step of the timeline. */
+  private curve: Float32Array | null = null;
+  private original = false;
+  private fixed = 0;
   /** What to show while nothing plays, and whether the front deck is on its way there. */
   private want = 0;
   private seeking = false;
   private cost = 0;
   private asked = 0;
+  private tuning: ReturnType<typeof setTimeout> | undefined;
   private cut: ReturnType<typeof setTimeout> | undefined;
   private idle: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
@@ -86,8 +98,11 @@ export class Player {
       video.className = "absolute inset-0 size-full object-fill";
       // Animation frames stop in a hidden window; the video's own events go on.
       video.addEventListener("timeupdate", () => this.tick(false));
-      this.decks.push({ video, gain: null, url: "", ready: false, turn: 0, run: null });
-      box.append(video);
+      const sound = new Audio();
+      sound.crossOrigin = "anonymous";
+      sound.preload = "auto";
+      this.decks.push({ video, sound, mix: null, gain: null, url: "", ready: false, turn: 0, run: null });
+      box.append(video, sound);
     }
     this.stack();
   }
@@ -120,7 +135,8 @@ export class Player {
     });
     try {
       if (!await this.seek(this.front, place, inside(frames, probe), 6000)) return false;
-      if (!video.videoWidth || (this.track !== null && !this.pick(video))) return false;
+      if (!video.videoWidth) return false;
+      this.mute = this.track !== null && !this.pick(video);
       // Nothing is drawn in a hidden window, and then there is nothing to compare.
       return await Promise.race([drawn, new Promise<boolean>(resolve => { setTimeout(() => resolve(document.hidden), 1000); })]);
     } finally { watching = false; }
@@ -140,8 +156,42 @@ export class Player {
     return { url: `${media}piece/${this.track ?? "none"}/${piece.index}`, time: (frame - piece.start) / RATE, origin: piece.start };
   }
 
-  /** True once the picture at that time is there; false if it failed or another jump came first. */
-  private seek(deck: Deck, place: Place, nudge: number, timeout = 60000): Promise<boolean> {
+  /** Where the treated sound of the track is, if it is heard at all. */
+  private get listen() {
+    if (this.track === null || this.mode === "opening") return null;
+    return this.treatment || (this.mute && this.mode === "source") ? `${this.project.media}sound/${this.track}/${this.treatment ?? "plain"}` : null;
+  }
+  /** Brings the treated sound to the moment of the picture. */
+  private async tune(deck: Deck, frame: number, timeout = 60000) {
+    const { listen } = this, { sound } = deck;
+    if (!listen) { if (sound.src) sound.removeAttribute("src"); return; }
+    if (sound.getAttribute("src") !== listen) sound.src = listen;
+    const time = Math.max(0, frame / RATE);
+    if (Math.abs(sound.currentTime - time) > 0.001 || sound.readyState < 3) sound.currentTime = time;
+    await new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        for (const name of ["seeked", "canplay", "error"]) sound.removeEventListener(name, look);
+        resolve();
+      };
+      const look = () => { if (sound.error || (!sound.seeking && sound.readyState >= 3)) done(); };
+      const timer = setTimeout(done, timeout);
+      for (const name of ["seeked", "canplay", "error"]) sound.addEventListener(name, look);
+      look();
+    });
+  }
+
+  /** True once the picture at that time is there; false if it failed or another jump came first. `heard`: its sound too. */
+  private async seek(deck: Deck, place: Place, nudge: number, timeout = 60000, heard = false): Promise<boolean> {
+    const picture = this.look(deck, place, nudge, timeout);
+    const { turn } = deck;
+    if (!await picture) return false;
+    if (heard) await this.tune(deck, (place.time + nudge) * RATE + place.origin);
+    if (turn !== deck.turn) return false;
+    deck.ready = true;
+    return true;
+  }
+  private look(deck: Deck, place: Place, nudge: number, timeout: number): Promise<boolean> {
     const { video } = deck;
     const turn = ++deck.turn;
     deck.ready = false;
@@ -155,7 +205,6 @@ export class Player {
         clearTimeout(timer);
         for (const name of ["seeked", "loadeddata", "canplay"]) video.removeEventListener(name, look);
         video.removeEventListener("error", fail);
-        if (turn === deck.turn) deck.ready = ok;
         resolve(ok && turn === deck.turn);
       };
       const look = () => {
@@ -201,6 +250,9 @@ export class Player {
       if (this.front.video.error) { this.broken(); return; }
       if (this.mode === "source" && this.track !== null) this.pick(video);
       if (ok) this.on.shown(frame);
+      clearTimeout(this.tuning);
+      // Its sound can wait until the hand rests.
+      if (ok && this.listen) this.tuning = setTimeout(() => { if (!this.playing && !this.closed) void this.tune(this.front, this.want); }, 180);
       if (this.want !== frame) this.refresh();
     });
   }
@@ -225,19 +277,50 @@ export class Player {
     this.on.mode(this.mode);
     void this.open(this.want);
   }
+  /** Noise reduction, as main names it; null for the sound of the file. */
+  setTreatment(treatment: string | null) {
+    if (treatment === this.treatment) return;
+    const at = this.playing ? this.position() : this.want;
+    this.stop();
+    this.treatment = treatment;
+    // Made ready while the hand is still on the switch.
+    if (treatment) void this.tune(this.front, at);
+    this.blend();
+  }
+  /** Follows at once, also while it plays. */
+  setCurve(curve: Float32Array | null) { this.curve = curve; this.route(); }
+  setOriginal(original: boolean) { this.original = original; this.blend(); this.route(); }
   setSpeed(rate: number) {
     this.rate = rate;
-    for (const { video } of this.decks) video.playbackRate = rate;
+    for (const { video, sound } of this.decks) video.playbackRate = sound.playbackRate = rate;
   }
   /** 1 is the volume of the file. */
   setVolume(volume: number) {
     this.volume = volume;
+    this.audio?.master.gain.setTargetAtTime(volume, this.audio.context.currentTime, 0.015);
+    this.route();
+  }
+  private limited: boolean | null = null;
+  private route() {
     if (!this.audio) return;
-    const { master, limit, context } = this.audio;
-    master.gain.setTargetAtTime(volume, context.currentTime, 0.015);
+    const { level, master, limit, context } = this.audio;
+    if (!this.curve || this.original) level.gain.setTargetAtTime(1, context.currentTime, 0.015);
     // Up to the volume of the file nothing can be too loud, and the sound stays untouched.
+    const limited = this.volume > 1 || (!!this.curve && !this.original);
+    if (limited === this.limited) return;
+    this.limited = limited;
     master.disconnect();
-    master.connect(volume > 1 ? limit : context.destination);
+    master.connect(limited ? limit : context.destination);
+  }
+  /** Which of the two sounds is heard. Both keep playing, so that comparing them has no gap. */
+  private blend() {
+    if (!this.audio) return;
+    const now = this.audio.context.currentTime;
+    const treated = !!this.listen && (this.mute || !this.original);
+    for (const { mix } of this.decks) {
+      mix!.own.gain.setTargetAtTime(treated ? 0 : 1, now, 0.012);
+      mix!.treated.gain.setTargetAtTime(treated ? 1 : 0, now, 0.012);
+    }
   }
 
   /** The sound goes through one mixer: it fades over a cut, and can be louder than the file. */
@@ -245,8 +328,9 @@ export class Player {
     clearTimeout(this.idle);
     if (!this.audio) {
       const context = new AudioContext({ latencyHint: "interactive" });
-      const master = context.createGain();
+      const level = context.createGain(), master = context.createGain();
       master.gain.value = this.volume;
+      level.connect(master);
       const limit = context.createDynamicsCompressor();
       limit.threshold.value = -1;
       limit.knee.value = 0;
@@ -257,10 +341,15 @@ export class Player {
       for (const deck of this.decks) {
         deck.gain = context.createGain();
         deck.gain.gain.value = 0;
-        context.createMediaElementSource(deck.video).connect(deck.gain).connect(master);
+        deck.gain.connect(level);
+        deck.mix = { own: context.createGain(), treated: context.createGain() };
+        deck.mix.treated.gain.value = 0;
+        context.createMediaElementSource(deck.video).connect(deck.mix.own).connect(deck.gain);
+        context.createMediaElementSource(deck.sound).connect(deck.mix.treated).connect(deck.gain);
       }
-      this.audio = { context, master, limit };
-      this.setVolume(this.volume);
+      this.audio = { context, level, master, limit };
+      this.route();
+      this.blend();
     }
     if (this.audio.context.state !== "running") void this.audio.context.resume();
   }
@@ -285,7 +374,8 @@ export class Player {
     const [first] = this.runs, { front } = this;
     const time = (first.start - first.origin) / RATE;
     // Usually the picture is there already, because the playhead stands on it.
-    const there = front.ready && front.url === first.url && Math.abs(front.video.currentTime - time) < 0.02;
+    const tuned = !this.listen || (front.sound.getAttribute("src") === this.listen && front.sound.readyState >= 3 && !front.sound.seeking && Math.abs(front.sound.currentTime - first.start / RATE) < 0.02);
+    const there = tuned && front.ready && front.url === first.url && Math.abs(front.video.currentTime - time) < 0.02;
     front.run = first;
     this.on.position(first.at);
     if (there) this.start(front); else {
@@ -316,7 +406,7 @@ export class Player {
   private load(deck: Deck, run: Run, lead: number) {
     deck.run = run;
     const time = (run.start - run.origin) / RATE;
-    void this.seek(deck, { url: run.url, time: Math.max(0, time - lead), origin: run.origin }, lead ? 0 : inside(this.project.frames, run.start)).then(ok => {
+    void this.seek(deck, { url: run.url, time: Math.max(0, time - lead), origin: run.origin }, lead ? 0 : inside(this.project.frames, run.start), 60000, true).then(ok => {
       if (this.closed || !this.playing || deck.run !== run) return;
       if (!ok && deck.video.error) {
         const at = this.position();
@@ -337,14 +427,31 @@ export class Player {
     for (const run of wanted) {
       if (!run || this.decks.some(deck => deck.run === run)) continue;
       const deck = free.pop();
-      if (deck) { deck.video.pause(); this.load(deck, run, LEAD * this.rate); }
+      if (deck) { this.rest(deck); this.load(deck, run, LEAD * this.rate); }
     }
   }
   private start(deck: Deck) {
-    deck.video.playbackRate = this.rate;
     this.wait(false);
     this.fade(deck, 1);
+    this.run(deck);
+  }
+  private run(deck: Deck) {
+    deck.video.playbackRate = deck.sound.playbackRate = this.rate;
     void deck.video.play().catch(() => undefined);
+    if (this.listen) void deck.sound.play().catch(() => undefined);
+  }
+  private rest({ video, sound }: Deck) {
+    if (!video.paused) video.pause();
+    if (!sound.paused) sound.pause();
+  }
+  /** Two players drift apart by a little; more than a moment would show on the lips. */
+  private align(deck: Deck) {
+    const { sound } = deck;
+    if (!this.listen || sound.paused || sound.seeking || deck.video.paused || performance.now() - this.fixed < 700) return;
+    const off = sound.currentTime - this.at(deck) / RATE;
+    if (Math.abs(off) < 0.045) return;
+    this.fixed = performance.now();
+    sound.currentTime -= off;
   }
   private wait(on: boolean) {
     if (this.stalled === on) return;
@@ -375,9 +482,8 @@ export class Player {
       const ahead = (next.start - this.at(deck)) / RATE / this.rate;
       // Rather a moment too soon: that skips a few milliseconds, but a late one would leave a hole.
       if (left <= ahead + this.delay + EARLY + SPARE) {
-        deck.video.playbackRate = this.rate;
         this.fade(deck, 0);
-        void deck.video.play().catch(() => undefined);
+        this.run(deck);
       }
     }
     // Animation frames are too coarse for this, and now and then one is left out.
@@ -392,19 +498,19 @@ export class Player {
       const late = deck?.ready ? (next.start - this.at(deck)) / RATE : Infinity;
       if (arrived) {
         // Stopping takes a frame or two, so the one behind is stopped only when it is out of sight.
-        if (late > 0) front.video.pause();
+        if (late > 0) this.rest(front);
         this.fade(front, 0);
         if (deck?.ready && !deck.video.paused) this.delay = Math.max(0, Math.min(0.25, this.delay + (late / this.rate + SPARE / 2) * 0.4));
       }
       if (deck?.ready) {
-        if (deck.video.paused) void deck.video.play().catch(() => undefined);
+        if (deck.video.paused) this.run(deck);
         if (late <= 0) {
           this.index++;
           this.decks = [deck, ...this.decks.filter(other => other !== deck)];
           front.run = null;
           this.stack();
           this.start(deck);
-          front.video.pause();
+          this.rest(front);
           this.prepare();
         }
       } else this.wait(true);
@@ -412,8 +518,11 @@ export class Player {
     if (report && !this.stalled) {
       const { run } = this.front;
       if (!run) return;
-      const at = Math.max(run.at, Math.min(run.at + run.end - run.start, run.at + Math.round(this.at(this.front)) - run.start));
-      this.on.position(this.gap && at >= this.gap.start ? at + this.gap.end - this.gap.start : at);
+      this.align(this.front);
+      const own = Math.max(run.at, Math.min(run.at + run.end - run.start, run.at + Math.round(this.at(this.front)) - run.start));
+      const at = this.gap && own >= this.gap.start ? own + this.gap.end - this.gap.start : own;
+      if (this.curve && !this.original && this.audio) this.audio.level.gain.setTargetAtTime(curveAt(this.curve, at), this.audio.context.currentTime, 0.02);
+      this.on.position(at);
     }
   }
   /** The first deck lies on top. */
@@ -427,9 +536,10 @@ export class Player {
   private halt() {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.cut);
+    clearTimeout(this.tuning);
     this.playing = false;
     for (const deck of this.decks) {
-      if (!deck.video.paused) deck.video.pause();
+      this.rest(deck);
       this.fade(deck, 0);
       deck.run = null;
     }
@@ -451,7 +561,9 @@ export class Player {
     this.halt();
     this.closed = true;
     clearTimeout(this.idle);
-    for (const { video } of this.decks) {
+    for (const { video, sound } of this.decks) {
+      sound.removeAttribute("src");
+      sound.load();
       video.removeAttribute("src");
       video.load();
       video.remove();

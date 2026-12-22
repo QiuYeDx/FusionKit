@@ -4,9 +4,11 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime';
 import { MediaProber } from '../../electron/main/media-converter/engine/probe';
-import { indexVideo, exportVideos, previewVideo, shownAs, snapshot, type VideoInput } from '../../electron/main/media-editing/video';
+import { indexVideo, exportVideos, previewVideo, shownAs, snapshot, soundInput, type VideoInput } from '../../electron/main/media-editing/video';
 import { createTestRun } from '../support/testRun';
 import { MEDIA_TOOLS_HOST, BUNDLED_FFMPEG, makeMedia, lavfi } from '../media-converter/helpers/media-ui';
+import { initialEdit, RATE } from '../../src/audio-editor/timeline';
+import { Loudness } from '../../electron/main/audio-editor/leveling';
 import { PLAIN, type Look } from '../../src/media-editing/look';
 import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 
@@ -166,4 +168,34 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
       expect(shown.ok && shown.info.video[0].durationUs! / 1e6).toBeCloseTo(12 * 0.72, 1);
     } finally { prober.dispose(); }
   }, 60000);
+
+  it('treats a later piece exactly as the whole would sound there', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'treated-');
+    const file = await makeMedia(run, 'talk.mp4', [...lavfi.video({ seconds: 12 }), '-f', 'lavfi', '-i', 'aevalsrc=(0.05+0.03*t)*sin(2*PI*300*t):s=48000:d=12', '-c:v', FIXTURE_H264, '-b:v', '500k', '-c:a', 'aac']);
+    const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
+    const prober = new MediaProber({ runtime });
+    try {
+      const result = await prober.probe(file);
+      if (!result.ok) throw new Error('Probe failed');
+      const { signal } = new AbortController();
+      const data = await indexVideo(runtime, file, result.info, signal);
+      const source: VideoInput = { ...data, runtime, info: result.info, path: file, signal, project: { ...data, ...shownAs(data.video), fps: 25 } as unknown as VideoInput['project'] };
+      const audio = result.info.audio[0].index;
+      const edit = { ...initialEdit(12 * RATE), parts: [{ start: 0, end: 3 * RATE }, { start: 5 * RATE, end: 12 * RATE }], leveling: { target: -16, even: 100 } };
+      const { curve } = await new Loudness().prepare(soundInput(source, audio, 2), edit);
+      const render = { audio, mode: 'exact' as const, quality: 'standard' as const };
+      const state = { files: [], running: true, elapsed: 0, progress: 0, total: 1 };
+      const [whole, later] = await exportVideos(source, prober, [{ ...render, parts: edit.parts, treated: { edit, start: 0, curve } },
+        { ...render, parts: [{ start: 7 * RATE, end: 11 * RATE }], treated: { edit, start: 5 * RATE, curve } }], path.dirname(file), async () => {}, state);
+      const level = (name: string, from: number) => {
+        const pcm = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', name, '-map', '0:a', '-af', `atrim=${from}:${from + 0.5}`, '-ac', '1', '-f', 's16le', 'pipe:1'], { windowsHide: true });
+        let sum = 0;
+        for (let i = 0; i + 1 < pcm.length; i += 2) sum += pcm.readInt16LE(i) ** 2;
+        return 10 * Math.log10(sum / pcm.length);
+      };
+      for (const at of [0.5, 1.5, 3]) expect(Math.abs(level(later, at) - level(whole, 5 + at))).toBeLessThan(0.2);
+      // Evened out: the source rises by some 6 dB over these four seconds.
+      expect(Math.abs(level(later, 3) - level(later, 0.5))).toBeLessThan(2);
+    } finally { prober.dispose(); }
+  }, 40000);
 });

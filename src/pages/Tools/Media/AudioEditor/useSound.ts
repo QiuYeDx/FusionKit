@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Source } from "@/audio-editor/contract";
 import { findNoise, levelCurve, timelinePower } from "@/audio-editor/loudness";
 import { blocksOf } from "@/audio-editor/pauses";
 import { type Edit } from "@/audio-editor/timeline";
-import { knownPower, useBlocks } from "./peaks";
+import { knownPower, useBlocks, type Reader } from "./peaks";
 
 const START = { strength: "medium" } as const;
 
 /** What noise reduction and leveling need to know of the sound, measured once either is asked for. */
-export function useSound(source: Source, edit: Edit, commit: (edit: Edit) => void, halted: boolean) {
+export function useSound(source: Reader, edit: Edit, commit: (edit: Edit) => void, halted: boolean) {
   /** Noise reduction was switched on and is waiting for a sample to be found. */
   const [seeking, setSeeking] = useState(false);
   const [missing, setMissing] = useState(false);

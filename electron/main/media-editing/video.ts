@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, open, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { pieceSuffix, publishGroup } from './publish';
 import path from 'node:path';
-import { BLOCK, duration, formatTime, initialEdit, length, RATE, timeline, type Span } from '../../../src/audio-editor/timeline';
+import { BLOCK, duration, formatTime, initialEdit, length, RATE, timeline, type Edit, type Span } from '../../../src/audio-editor/timeline';
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
 import { lowerBound, mappedFiles, type Index, type Mode } from '../../../src/media-editing/timeline';
 import { CLOSEST, outputSize, PLAIN, samePicture, savedFrames, type Look, type Size } from '../../../src/media-editing/look';
@@ -146,7 +146,9 @@ export function shownAs({ width, height, rotation, sampleAspectRatio }: VideoStr
   return rotation % 180 ? { width: height, height: width, aspect: 1 / aspect } : { width, height, aspect };
 }
 
-export type Render = { parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
+/** The sound as the audio editor treats it: `edit` is the whole of it, this render beginning at `start` of its timeline. */
+export type Treated = { edit: Edit; start: number; curve?: Float32Array };
+export type Render = { treated?: Treated; parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
 /** Clips this close are read by one decoder that skips what is between them; more decoders than this never run at once. */
 const NEAR = 10 * RATE, DECODERS = 24;
 function decoders(parts: Span[]) {
@@ -229,14 +231,14 @@ function copyArgs({ path, info, video, offset, delays }: VideoInput, { parts: [p
 }
 const FILE = ['-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-movflags', '+faststart', '-f', 'mp4'];
 
-/** The track as the audio editor's renderer reads it: on the clock of the picture, silent where it has nothing. */
-export function soundInput(source: VideoInput, index: number): SoundInput {
+/** The track as the audio editor's renderer reads it: on the clock of the picture, silent where it has nothing. `most`: more channels are mixed down. */
+export function soundInput(source: VideoInput, index: number, most = 8): SoundInput {
   const stream = source.info.audio.find(a => a.index === index);
   if (!stream) throw new Error('No such track');
   const { frames } = source.project;
   return {
     runtime: source.runtime, signal: source.signal, path: source.path, demuxer: source.info.container.demuxer, cache: source.sound ??= {}, lenient: true,
-    track: { index, label: '', codec: stream.codec, sampleRate: stream.sampleRate ?? RATE, channels: Math.max(1, Math.min(8, stream.channels ?? 2)),
+    track: { index, label: '', codec: stream.codec, sampleRate: stream.sampleRate ?? RATE, channels: Math.max(1, Math.min(most, stream.channels ?? 2)),
       frames: frames[frames.length - 1], clock: editorTiming(source.info, stream).clock },
   };
 }
@@ -244,14 +246,17 @@ export function soundInput(source: VideoInput, index: number): SoundInput {
 /** The sound of the parts, cut to the sample and joined, for any number of them. */
 async function renderSound(source: VideoInput, render: Render, file: string, progress: (part: number) => void = () => undefined) {
   if (render.audio === null) return null;
-  const sound = soundInput(source, render.audio);
-  const edit = { ...initialEdit(sound.track.frames), parts: render.parts, glue: render.glue ?? [] };
+  const { treated } = render;
+  // Like the audio editor, which treats at most two.
+  const sound = { ...soundInput(source, render.audio, treated ? 2 : 8), curve: treated?.curve };
+  const edit = treated?.edit ?? { ...initialEdit(sound.track.frames), parts: render.parts, glue: render.glue ?? [] };
+  const from = treated?.start ?? 0;
   const total = duration(render.parts);
   const out = await open(file, 'wx');
   try {
     for (let start = 0; start < total; start += BLOCK) {
       const end = Math.min(total, start + BLOCK);
-      await out.writeFile(await renderAudio(sound, edit, { start, end }));
+      await out.writeFile(await renderAudio(sound, edit, { start: from + start, end: from + end }));
       progress(end / total);
     }
   } finally { await out.close(); }

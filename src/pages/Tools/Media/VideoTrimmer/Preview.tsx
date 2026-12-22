@@ -18,7 +18,7 @@ function sourceFrame(project: VideoProject, parts: Span[], time: number) {
 }
 
 /** The picture above the timeline: follows the playhead at once, and plays the edit from the file itself. */
-export function usePreview(project: VideoProject, draft: VideoDraft, recording: boolean) {
+export function usePreview(project: VideoProject, draft: VideoDraft, recording: boolean, original: boolean) {
   const { t } = useTranslation("recorder");
   const { edit, look, audio } = draft;
   const [mode, setMode] = useState<PlayerMode>("opening");
@@ -37,8 +37,10 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   const hold = useCallback((parent: HTMLDivElement | null) => { parent?.append(box); }, [box]);
   const total = duration(edit.parts);
   const source = sourceFrame(project, edit.parts, edit.cursor);
-  const latest = useRef({ source, audio, look, parts: edit.parts });
-  latest.current = { source, audio, look, parts: edit.parts };
+  const { denoise } = edit;
+  const treatment = denoise ? [denoise.strength, denoise.sample.start, denoise.sample.end].join("/") : null;
+  const latest = useRef({ source, audio, look, treatment, parts: edit.parts });
+  latest.current = { source, audio, look, treatment, parts: edit.parts };
   const message = useRef(t);
   message.current = t;
 
@@ -52,10 +54,13 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
     }, latest.current.audio);
     made.setSpeed(latest.current.look.speed / 100);
     made.setVolume(latest.current.look.volume / 100);
+    made.setTreatment(latest.current.treatment);
     void made.open(latest.current.source);
     return () => { made.close(); player.current = null; };
   }, [project, box]);
   useEffect(() => { player.current?.setTrack(audio); }, [audio]);
+  useEffect(() => { player.current?.setTreatment(treatment); }, [treatment]);
+  useEffect(() => { player.current?.setOriginal(original); }, [original]);
   useEffect(() => { player.current?.setSpeed(look.speed / 100); }, [look.speed]);
   useEffect(() => { player.current?.setVolume(look.volume / 100); }, [look.volume]);
   useEffect(() => { player.current?.show(source); }, [source]);

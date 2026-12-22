@@ -87,7 +87,7 @@ async function readBlock(input: Input, range: Span, role: Role | undefined, trea
   const read = (span: Span) => role ? readStem(input.stems![role], span, input.signal, input.stemFrames?.[role]) : decodeWindow(input, span);
   if (!treat) return read(range);
   const { sample, strength } = treat;
-  const key = [role, input.track.index, sample.start, sample.end].join();
+  const key = [role, input.track.index, input.track.channels, sample.start, sample.end].join();
   let profile = input.cache?.profile;
   if (profile?.key !== key) {
     profile = { key, noise: noiseProfile(samplesOf(await read(sample)), channels) };
@@ -107,7 +107,7 @@ async function decode(input: Input, range: Span, role?: Role, treat: Denoise = n
   const { cache, track, signal } = input;
   if (!treat && (role || !cache)) return readBlock(input, range, role, null);
   const stride = (role ? 2 : track.channels) * 2;
-  const key = [role, track.index, treat && [treat.strength, treat.sample.start, treat.sample.end]].join();
+  const key = [role, track.index, track.channels, treat && [treat.strength, treat.sample.start, treat.sample.end]].join();
   const pieces: Buffer[] = [];
   for (let pos = range.start; pos < range.end;) {
     signal.throwIfAborted();
@@ -130,6 +130,12 @@ async function decode(input: Input, range: Span, role?: Role, treat: Denoise = n
     pos = until;
   }
   return pieces.length === 1 ? pieces[0] : Buffer.concat(pieces);
+}
+
+/** A block of a track of the source as 16-bit samples, for a player: no cuts, no volume, but without the noise if asked. */
+export function readTrack(input: Input, block: number, treat: Denoise = null): Promise<Buffer> {
+  const start = block * BLOCK;
+  return readBlock(input, { start, end: Math.min(input.track.frames, start + BLOCK) }, undefined, treat);
 }
 
 async function readStem(file: string, range: Span, signal: AbortSignal, frames = range.end) {

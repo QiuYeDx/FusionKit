@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { Download, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { clips, duration, formatTime, length, RATE, setName, type Edit, type Span } from "@/audio-editor/timeline";
+import { clips, duration, formatTime, length, RATE, setName, treated, type Edit, type Span } from "@/audio-editor/timeline";
 import { copyIssue, lowerBound, reviewCount, planCuts, type Captions, type Mode, type Scope } from "@/media-editing/timeline";
 import type { VideoDraft, VideoJob, VideoProject } from "@/media-editing/contract";
 import { isPlain, outputSize, SIZES, type Size } from "@/media-editing/look";
@@ -62,7 +62,7 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
   const copy = mode === "copy";
   const signature = JSON.stringify([plans, draft.audio, scope]);
   const { look } = draft;
-  const issue = copy && plans.length ? isPlain(look) ? copyIssue(project, plans, draft.audio) : "look" : null;
+  const issue = copy && plans.length ? isPlain(look) && (draft.audio === null || !treated(draft.edit)) ? copyIssue(project, plans, draft.audio) : "look" : null;
   const { parts, glue, names } = draft.edit;
   const pieces = useMemo(() => clips({ parts, glue, names }), [parts, glue, names]);
   const whole = outputSize(look, project), saved = outputSize(look, project, size);

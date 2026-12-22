@@ -28,20 +28,24 @@ export function byteRange(header: string | null, size: number): { start: number;
   return start <= end && start < size ? { start, end, partial: true } : null;
 }
 
-async function send(file: string, request: Request) {
-  const { size } = await lstat(file);
+/** A file, or bytes that are made as they are read. */
+export type Media = string | { size: number; read(start: number, end: number): AsyncIterable<Uint8Array> };
+
+async function send(media: Media, request: Request) {
+  const size = typeof media === 'string' ? (await lstat(media)).size : media.size;
   const range = byteRange(request.headers.get('range'), size);
   if (!range) return new Response(null, { status: 416, headers: { ...HEADERS, 'Content-Range': 'bytes */' + size } });
   const { start, end, partial } = range;
-  const stream = createReadStream(file, { start, end, highWaterMark: 1024 * 1024 });
+  const stream = typeof media === 'string' ? createReadStream(media, { start, end, highWaterMark: 1024 * 1024 })
+    : Readable.from(media.read(start, end), { objectMode: false, highWaterMark: 256 * 1024 });
   // The player drops a request each time it jumps; that is not an error.
   stream.on('error', () => undefined);
   return new Response(Readable.toWeb(stream) as unknown as ReadableStream, { status: partial ? 206 : 200,
     headers: { ...HEADERS, 'Content-Length': String(end - start + 1), ...partial ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {} } });
 }
 
-/** `find` answers with the file behind a path, or throws if there is none the page may read. */
-export function serveMedia(find: (id: string, rest: string[]) => Promise<string>) {
+/** `find` answers with what is behind a path, or throws if there is nothing the page may read. */
+export function serveMedia(find: (id: string, rest: string[]) => Promise<Media>) {
   protocol.handle(SCHEME, async request => {
     try {
       const url = new URL(request.url);

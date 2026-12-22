@@ -1,8 +1,9 @@
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { MEDIA_TOOLS_HOST, dropFiles, launchMediaApp, lavfi, makeMedia, setAppearance } from '../media-converter/helpers/media-ui';
+import { BUNDLED_FFMPEG, MEDIA_TOOLS_HOST, dropFiles, launchMediaApp, lavfi, makeMedia, setAppearance } from '../media-converter/helpers/media-ui';
 import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 import { fingerprint } from '../../electron/main/media-editing/files';
 import { initialEdit, RATE } from '../../src/audio-editor/timeline';
@@ -11,6 +12,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1';
 const route = '/tools/media/trimmer';
 const mode = (page: Page) => page.getByTestId('trim-frame').getAttribute('data-mode');
+
+/** How far the treated sound is from the picture it plays with, in seconds; 9 if it does not play. */
+const apart = (page: Page) => page.evaluate(() => {
+  const video = document.querySelector<HTMLVideoElement>('[data-testid=trim-video]');
+  const sound = video?.nextElementSibling as HTMLAudioElement | null;
+  return !video || !sound || sound.paused || !sound.currentTime ? 9 : Math.abs(video.currentTime - sound.currentTime);
+});
 
 /** Follows what is on top while it plays: every frame shown, and how long the longest one stood. */
 function follow(page: Page, seconds: number) {
@@ -105,15 +113,81 @@ describe.runIf(enabled)('playing an edit straight from the file', () => {
       await expect.poll(() => mode(page).catch(() => ''), { timeout: 10000 }).toBe('source');
       await id('trim-audio').click();
       await page.getByRole('option').nth(1).click();
-      // This track is one the browser has no decoder for.
-      await expect.poll(() => mode(page), { timeout: 10000 }).toBe('pieces');
-      await id('trim-audio').click();
-      await page.getByRole('option').nth(0).click();
+      // This track is one the browser has no decoder for: the picture stays, the sound comes through ffmpeg.
       await expect.poll(() => mode(page), { timeout: 10000 }).toBe('source');
+      await page.waitForTimeout(600);
+      await id('trim-play').click();
+      await expect.poll(() => apart(page), { timeout: 8000 }).toBeLessThan(0.05);
+      await page.waitForTimeout(1500);
+      expect(await apart(page)).toBeLessThan(0.05);
+      await id('trim-play').click();
       expect(media.errors).toEqual([]);
     } catch (error) {
       console.log(run, (await page.locator('body').innerText()).slice(-700), media.errors, media.mainLog.slice(-5));
       throw error;
     } finally { await media.close(); }
   }, 60000);
+
+  it('takes the noise out and evens the volume, plays that in step with the picture and saves it', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'treated-');
+    // Quiet speech, then loud, with a pause after every sentence, over a steady hiss.
+    const speech = 'aevalsrc=(0.06*lt(t\\,20)+0.2*gte(t\\,20))*sin(2*PI*300*t)*lt(mod(t\\,4)\\,2.6):s=48000:d=40';
+    const file = await makeMedia(run, 'talk.mp4', [...lavfi.video({ seconds: 40 }), '-f', 'lavfi', '-i', speech, '-f', 'lavfi', '-i', 'anoisesrc=d=40:a=0.004:r=48000:seed=4',
+      '-filter_complex', '[1][2]amix=inputs=2:normalize=0[a]', '-map', '0:v', '-map', '[a]', '-c:v', FIXTURE_H264, '-b:v', '600k', '-c:a', 'aac', '-b:a', '192k']);
+    const media = await launchMediaApp({ run, size: { width: 1180, height: 900 } });
+    const { page } = media;
+    const id = (name: string) => page.getByTestId(name);
+    page.setDefaultTimeout(15000);
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await dropFiles(page, '[data-testid=trim-picker]', [file]);
+      await id('trim-frame').waitFor();
+      await id('sound-denoise').click();
+      await id('sound-sample').waitFor();
+      await id('sound-leveling').click();
+      await id('sound-loudness').waitFor();
+      // A cut, so that the volume curve no longer matches the times of the source.
+      await id('editor-start').fill('4'); await id('editor-start').press('Enter');
+      await id('editor-end').fill('8'); await id('editor-end').press('Enter');
+      await id('trim-delete').click();
+      await id('sound-loudness').waitFor();
+      await id('editor-start').fill('2'); await id('editor-start').press('Enter');
+      await page.waitForTimeout(900);
+      const began = Date.now();
+      await id('trim-play').click();
+      await expect.poll(() => apart(page), { timeout: 8000 }).toBeLessThan(0.05);
+      console.log('treated sound after', Date.now() - began, 'ms');
+      await page.keyboard.press('b');
+      expect(await id('sound-original').getAttribute('aria-checked')).toBe('true');
+      // Over the cut at 4 s, and still in step.
+      await expect.poll(async () => (await id('editor-cursor').innerText()) > '00:05.500', { timeout: 9000 }).toBe(true);
+      expect(await apart(page)).toBeLessThan(0.05);
+      await page.keyboard.press('b');
+      await id('trim-play').click();
+      await id('sound-denoise').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: path.join(run, 'sound.png'), scale: 'css' });
+      await id('trim-export').click();
+      await expect.poll(async () => { const job = await page.evaluate(() => window.videoTrimmer!.status()); return !!job && !job.running && (job.failure ? 'failed' : job.files.join()); }, { timeout: 30000 }).toBe('talk-裁剪.mp4');
+      const read = (name: string, from: number, seconds: number) => {
+        const pcm = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-ss', String(from), '-i', name, '-t', String(seconds), '-map', '0:a', '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'], { windowsHide: true });
+        let sum = 0;
+        for (let i = 0; i + 1 < pcm.length; i += 2) sum += pcm.readInt16LE(i) ** 2;
+        return 10 * Math.log10(sum / (pcm.length / 2) / 32768 ** 2 + 1e-12);
+      };
+      const saved = path.join(path.dirname(file), 'talk-裁剪.mp4');
+      // In the file: speech some 10 dB apart. Saved: much closer, and the pauses quieter against the speech.
+      const before = { quiet: read(file, 8.5, 1.5), loud: read(file, 32.5, 1.5), pause: read(file, 35, 0.7) };
+      const after = { quiet: read(saved, 4.5, 1.5), loud: read(saved, 28.5, 1.5), pause: read(saved, 31, 0.7) };
+      console.log('treated', before, after);
+      expect(after.loud - after.quiet).toBeLessThan(before.loud - before.quiet - 4);
+      expect(after.loud - after.pause).toBeGreaterThan(before.loud - before.pause + 8);
+      await id('trim-copy').click();
+      await id('trim-plan-issue').waitFor();
+      expect(media.errors).toEqual([]);
+    } catch (error) {
+      console.log(run, (await page.locator('body').innerText()).slice(-700), media.errors, media.mainLog.slice(-5));
+      throw error;
+    } finally { await media.close(); }
+  }, 90000);
 });
