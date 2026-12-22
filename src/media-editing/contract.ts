@@ -1,3 +1,4 @@
+import type { Measured } from "../audio-editor/contract";
 import type { Edit, Span } from "../audio-editor/timeline";
 import type { Look, Picture, Size } from "./look";
 import type { Captions, Index, Mode, Scope } from "./timeline";
@@ -29,6 +30,8 @@ export interface TrimmerApi extends TextApi {
   frame(request: { id: string; at: number; small: boolean; look?: Look }): Promise<string>;
   /** Saves one frame as a picture, with the crop and turn of the edit. Answers with its file name. */
   snapshot(request: { id: string; at: number; look: Look }): Promise<string>;
+  /** The sound of one block of a track, on the clock of the picture. */
+  peaks(request: { id: string; track: number; block: number }): Promise<Measured>;
   preview(request: VideoDraft & Span): Promise<Uint8Array | "recording">;
   stopPreview(): Promise<void>;
   directory(): Promise<string | null>;

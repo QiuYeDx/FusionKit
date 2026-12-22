@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cropOf, isPlain, lookSchema, outputSize, partOf, PLAIN, pull, savedFrames, shaped, shapeOf, turned, unturned, validLook, WHOLE, type Handle } from '../../src/media-editing/look';
-import { mappedFiles } from '../../src/media-editing/timeline';
-import { RATE } from '../../src/audio-editor/timeline';
+import { mappedFiles, planCuts } from '../../src/media-editing/timeline';
+import { initialEdit, RATE } from '../../src/audio-editor/timeline';
 
 const wide = { width: 1920, height: 1080, aspect: 1 };
 const least = { width: 0.1, height: 0.1 };
@@ -67,5 +67,19 @@ describe('speed', () => {
   it('rejects a look it cannot make', () => {
     expect(isPlain(lookSchema.parse(PLAIN))).toBe(true);
     for (const bad of [{ speed: 5 }, { rotate: 45 }, { volume: 300 }, { filter: 'x' }]) expect(lookSchema.safeParse({ ...PLAIN, ...bad }).success).toBe(false);
+  });
+});
+
+describe('plans of many clips', () => {
+  const parts = Array.from({ length: 300 }, (_, i) => ({ start: i * 4800, end: i * 4800 + 2400 }));
+  const edit = { ...initialEdit(300 * 4800), parts };
+  it('joins any number, but limits the files', () => {
+    expect(planCuts(edit, 'all', 'exact', [0], 1440000)[0].parts).toHaveLength(300);
+    expect(planCuts(edit, 'split', 'exact', [0], 1440000)).toEqual([]);
+    const glued = { ...edit, glue: parts.filter((_, i) => i % 100).map(p => p.start) };
+    const files = planCuts(glued, 'split', 'exact', [0], 1440000);
+    expect(files.map(file => file.parts.length)).toEqual([100, 100, 100]);
+    // A copy cannot leave out the pauses inside a clip.
+    expect(planCuts(glued, 'split', 'copy', [0], 1440000)).toEqual([]);
   });
 });

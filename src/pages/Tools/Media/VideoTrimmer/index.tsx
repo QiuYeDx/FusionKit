@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BetweenVerticalStart, ChevronLeft, ChevronRight, Eye, Film as FilmIcon, FolderOpen, LoaderCircle, Redo2, RotateCcw, Scissors, Trash2, Undo2 } from "lucide-react";
-import { cut, duration, formatTime, initialEdit, length, point, type Cut, type Edit } from "@/audio-editor/timeline";
+import { cut, duration, formatTime, initialEdit, length, MAX_PARTS, point, RATE, type Cut, type Edit, type Span } from "@/audio-editor/timeline";
 import type { VideoProject } from "@/media-editing/contract";
 import { activeCue, snap, sourceAt } from "@/media-editing/timeline";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,9 @@ import { isMacRecorder } from "../AudioRecorder/labels";
 import { Arrive, ShortcutHints } from "../_shared/controls";
 import { PlayIcon, SelectionBar } from "../_shared/SelectionBar";
 import { UnsupportedTool } from "../_shared/UnsupportedTool";
+import { PausePanel } from "../AudioEditor/PausePanel";
+import type { Reader } from "../AudioEditor/peaks";
+import { usePauses, type Pause } from "../AudioEditor/usePauses";
 import { Waveform, type FilmProps } from "../AudioEditor/Waveform";
 import { isPlain, PLAIN, samePicture, type Crop, type Look } from "@/media-editing/look";
 import { LookBar, ratioOf, type Shape } from "./LookBar";
@@ -81,6 +84,7 @@ export default function VideoTrimmer() {
 }
 
 type Step = { edit: Edit; look: Look };
+const readTrack: Reader["peaks"] = ({ id, track, block }) => window.videoTrimmer!.peaks({ id, track, block });
 
 function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: boolean; setBusy: (v: boolean) => void }) {
   const { t } = useTranslation("recorder");
@@ -121,7 +125,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
     setEdit({ ...next, cursor: align(next.cursor), selection: { start: align(selection.start), end: align(selection.end) } });
   }
   function commit(next: Edit) {
-    if (next.parts.length > 32) { showToast(t("trim.noPlan"), "error"); return; }
+    if (next.parts.length > MAX_PARTS) { showToast(t("trim.noPlan"), "error"); return; }
     preview.stop();
     remember(look);
     setEdit(next);
@@ -158,6 +162,16 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
     to.push({ edit, look });
     setEdit(prev.edit);
     setLook(prev.look);
+  }
+  // Without sound there are no pauses to find; the hook then just stays closed.
+  const alignTo = useCallback((parts: Span[], at: number) => snap(parts, frames, at), [frames]);
+  const pauses = usePauses({ id, track: audio ?? -1, peaks: readTrack }, edit, busy || recording || audio === null, alignTo);
+  function hearPause({ remove }: Pause) {
+    setCropping(false);
+    const { start, end } = remove;
+    setEdit({ ...edit, selection: remove, cursor: start });
+    // A second and a half on either side of the cut, on the timeline without it.
+    void preview.play({ start: align(Math.max(0, start - 1.5 * RATE)), end: align(Math.min(total, end + 1.5 * RATE)) - length(remove) }, remove);
   }
   const stage = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotionPreference();
@@ -250,7 +264,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
       </div>
       <LookBar picture={project} look={look} commit={changeLook} cropping={cropping} setCropping={setCropping} shape={shape} setShape={setShape} sound={audio !== null} disabled={busy} shoot={() => void shoot()} />
       <div className="border-t px-4 pt-3 pb-1.5">
-        <Waveform draft={waveDraft} change={change} cursor={cursor} paused={busy} stop={preview.stop} film={film} stepFrame={align}
+        <Waveform draft={waveDraft} marks={pauses.marks} change={change} cursor={cursor} paused={busy} stop={preview.stop} film={film} stepFrame={align}
           leading={<div className="flex items-center gap-1">
             <Button size="sm" className="min-w-[76px]" data-testid="trim-play" disabled={blocked} onClick={toggle}>
               <PlayIcon playing={preview.playing} />{preview.playing ? t("editor.pause") : t("editor.play")}
@@ -272,6 +286,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
         {saveError && <p role="alert" className="text-destructive">{t("editor.saveError")}</p>}
       </div>}
     </ToolPanel>
-    <ExportPanel project={project} draft={draft} commit={commit} setAudio={value => { preview.stop(); setAudio(value); }} busy={busy} setBusy={setBusy} stop={() => setCropping(false)} captions={captions} />
+    {audio !== null && <PausePanel pauses={pauses} edit={edit} commit={commit} hear={hearPause} silent={!project.exact || look.volume === 0} recording={recording} disabled={busy} />}
+    <ExportPanel project={project} draft={draft} commit={commit} setAudio={value => { preview.stop(); pauses.close(); setAudio(value); }} busy={busy} setBusy={setBusy} stop={() => setCropping(false)} captions={captions} />
   </>;
 }

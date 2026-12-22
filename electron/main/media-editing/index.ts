@@ -4,19 +4,20 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
-import { RATE, clips, duration, editSchema, initialEdit, length, slice, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
+import { BLOCK, MAX_PARTS, RATE, clips, duration, editSchema, initialEdit, length, slice, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
 import { audioCoverage } from './timing';
-import { copyIssue, lowerBound, mergeSpans, planCuts } from '../../../src/media-editing/timeline';
+import { copyIssue, lowerBound, MAX_FILES, mergeSpans, planCuts } from '../../../src/media-editing/timeline';
 import type { VideoDraft, VideoJob, VideoProject } from '../../../src/media-editing/contract';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import { MediaProber } from '../media-converter/engine/probe';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import { mainWindowTrust } from '../media-converter/ipc';
+import { peaks } from '../audio-editor/render';
 import { fingerprint, stamp } from './files';
 import { captionRequest, exportText, readCaptions, textRequest } from './captions';
 import { isPlain, lookSchema, PLAIN, SIZES, validLook } from '../../../src/media-editing/look';
-import { embeddedText, exportVideos, indexVideo, picture, previewVideo, shownAs, snapshot, validBoundaries, type VideoInput } from './video';
+import { embeddedText, exportVideos, indexVideo, picture, previewVideo, shownAs, snapshot, soundInput, validBoundaries, type VideoInput } from './video';
 
 const filePath = z.string().max(32767).refine(s => path.isAbsolute(s) && !s.includes('\0'));
 const state = z.object({ edit: editSchema, audio: z.number().int().nonnegative().nullable(), look: lookSchema.default(PLAIN) }).strict();
@@ -25,7 +26,7 @@ const draft = state.extend({ id: z.string().uuid() });
 type Session = VideoInput & { key: string; stamp: string; stop: AbortController };
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
 function valid(project: VideoProject, { edit, audio, look }: Pick<VideoDraft, 'edit' | 'audio'> & { look?: VideoDraft['look'] }) {
-  return (!look || validLook(look, project)) && edit.parts.length <= 32 && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
+  return (!look || validLook(look, project)) && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
     edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.denoise && !edit.leveling && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
 }
 
@@ -116,7 +117,7 @@ export function registerVideoTrimmer(options: {
         const captions = await drafts.captions(key, previous.data);
         Object.assign(project, { edit, audio, look, captions });
       }
-      const next: Session = { runtime, key, path: file, stamp: before, stop, signal: stop.signal, project, info, video, offset, delays };
+      const next: Session = { sound: {}, runtime, key, path: file, stamp: before, stop, signal: stop.signal, project, info, video, offset, delays };
       await picture(next, 0, true);
       if (project.exact) {
         const probe = { parts: [{ start: 0, end: frames[Math.min(frames.length - 1, 3)] }], mode: 'exact', quality: 'standard', audio: project.audio } as const;
@@ -159,13 +160,19 @@ export function registerVideoTrimmer(options: {
     const session = checked(request);
     if (options.capturing()) return 'recording';
     const parts = mergeSpans(slice(request.edit.parts, request.start, request.end));
-    if (!session.project.exact || length(request) > RATE * 12 || !parts.length || parts.length > 32 ||
+    if (!session.project.exact || length(request) > RATE * 12 || !parts.length ||
       !validBoundaries(session.project, parts)) throw new Error('Invalid preview');
     preview?.abort();
     const stop = preview = new AbortController();
     await unchanged(session);
-    const data = await previewVideo({ ...session, signal: stop.signal }, { parts, mode: 'exact', audio: request.audio, quality: 'standard', look: request.look }, root);
+    const data = await previewVideo({ ...session, signal: stop.signal }, { parts, mode: 'exact', audio: request.audio, quality: 'standard', look: request.look, glue: request.edit.glue }, root);
     return options.capturing() ? 'recording' : data;
+  });
+  handle('peaks', z.object({ id: z.string().uuid(), track: z.number().int().nonnegative(), block: z.number().int().nonnegative() }).strict(), async request => {
+    const session = resolve(request.id);
+    if (request.block * BLOCK >= total(session.project)) throw new Error('Invalid block');
+    await unchanged(session);
+    return peaks(soundInput(session, request.track), request.block);
   });
   handle('stop-preview', z.undefined(), () => preview?.abort());
   handle('captions', captionRequest, async request => {
@@ -192,7 +199,7 @@ export function registerVideoTrimmer(options: {
     return folder;
   });
   handle('start', draft.extend({ scope: z.enum(['all', 'selection', 'split']), mode: z.enum(['exact', 'copy']),
-    quality: z.enum(['standard', 'high']), size: z.literal([...SIZES]), confirmed: z.array(z.array(spanSchema).max(32)).max(32) }), request => {
+    quality: z.enum(['standard', 'high']), size: z.literal([...SIZES]), confirmed: z.array(z.array(spanSchema).max(MAX_PARTS)).max(MAX_FILES) }), request => {
     if (opening || exporting) throw new Error('Busy');
     const session = checked(request);
     const { project } = session;
@@ -211,7 +218,7 @@ export function registerVideoTrimmer(options: {
     outputs = [];
     const timer = setInterval(() => { state.elapsed = Math.floor((Date.now() - started) / 1000); }, 500);
     const done = exportVideos({ ...session, project: { ...project }, signal: stop.signal }, prober,
-      plans.map(({ parts }, i) => ({ parts, mode, audio, quality, look, size, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state)
+      plans.map(({ parts }, i) => ({ parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state)
       .then(async files => {
         outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })));
         state.files = files.map(file => path.basename(file));

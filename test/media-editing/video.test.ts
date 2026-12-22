@@ -124,4 +124,49 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
       expect(pieces.map(file => path.basename(file))).toEqual(['plain-裁剪-01.mp4', 'plain-裁剪-02 片尾.mp4']);
     } finally { prober.dispose(); }
   }, 60000);
+
+  it('keeps picture and sound together through 150 cuts, with one decoder for clips that are close', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'many-');
+    // Every second a white flash and a tone of the same 0.2 s.
+    const file = await makeMedia(run, 'beat.mp4', ['-f', 'lavfi', '-i', 'color=black:s=160x90:r=25:d=170,geq=lum=16+219*lt(mod(T\\,1)\\,0.2):cb=128:cr=128', '-f', 'lavfi', '-i',
+      'aevalsrc=0.5*sin(2*PI*1000*t)*lt(mod(t\\,1)\\,0.2):s=48000:d=170', '-c:v', FIXTURE_H264, '-b:v', '300k', '-g', '50', '-c:a', 'aac']);
+    const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
+    const prober = new MediaProber({ runtime });
+    try {
+      const result = await prober.probe(file);
+      if (!result.ok) throw new Error('Probe failed');
+      const data = await indexVideo(runtime, file, result.info, new AbortController().signal);
+      const source = { ...data, runtime, info: result.info, path: file, signal: new AbortController().signal, project: { ...data, ...shownAs(data.video), fps: 25 } } as unknown as VideoInput;
+      // 0.2 s before each beat to 0.52 s after it; beats 81-95 are gone altogether, which takes a second decoder.
+      const parts = Array.from({ length: 165 }, (_, i) => i + 1).filter(beat => beat <= 80 || beat > 95).map(beat => ({ start: beat * 48000 - 9600, end: beat * 48000 + 24960 }));
+      expect(parts).toHaveLength(150);
+      const reports: number[] = [];
+      const state = { files: [], running: true, elapsed: 0, total: 1, get progress() { return reports.at(-1) ?? 0; }, set progress(value: number) { reports.push(value); } };
+      const [out] = await exportVideos(source, prober, [{ parts, glue: parts.slice(1).map(p => p.start), audio: result.info.audio[0].index, mode: 'exact', quality: 'standard' }], run, async () => {}, state);
+      const light = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', out, '-vf', 'scale=1:1:flags=area,format=gray', '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
+      const pcm = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', out, '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'], { windowsHide: true, maxBuffer: 64e6 });
+      expect(light.length).toBe(150 * 18);
+      for (const beat of [0, 1, 40, 79, 80, 81, 120, 149]) {
+        const from = beat * 18;
+        const flash = from + light.subarray(from, from + 18).findIndex(value => value > 128);
+        expect(flash - from).toBe(5);
+        let at = from * 1920;
+        while (Math.abs(pcm.readInt16LE(at * 2)) < 3000) at++;
+        // Within half a frame, at the last cut as at the first.
+        expect(Math.abs(at / 48000 - flash / 25)).toBeLessThan(0.02);
+      }
+      expect(reports.every((value, i) => !i || value >= reports[i - 1])).toBe(true);
+      reports.length = 0;
+      expect(await readdir(run)).not.toContainEqual(expect.stringMatching(/partial|fusionkit-cut/));
+      // Far more in one decoder than ffmpeg adds up at one level, and than a command line holds.
+      const dense = Array.from({ length: 700 }, (_, i) => ({ start: i * 5760, end: i * 5760 + 3840 }));
+      const [many] = await exportVideos(source, prober, [{ parts: dense, audio: result.info.audio[0].index, mode: 'exact', quality: 'standard' }], run, async () => {}, state);
+      const info = await prober.probe(many);
+      expect(info.ok && info.info.video[0].durationUs! / 1e6).toBeCloseTo(700 * 0.08, 2);
+      const preview = await previewVideo(source, { parts: parts.slice(74, 86), audio: result.info.audio[0].index, mode: 'exact', quality: 'standard' }, run);
+      await writeFile(path.join(run, 'preview.mp4'), preview);
+      const shown = await prober.probe(path.join(run, 'preview.mp4'));
+      expect(shown.ok && shown.info.video[0].durationUs! / 1e6).toBeCloseTo(12 * 0.72, 1);
+    } finally { prober.dispose(); }
+  }, 60000);
 });

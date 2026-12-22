@@ -159,7 +159,7 @@ export function CaptionPanel({ id, api, captions, setCaptions, edit, commit, cha
         onCheck={handlers.check} onPick={handlers.pick} />)}
     </div>
     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-2.5 py-1.5 text-xs text-muted-foreground">
-      <Button size="sm" variant="outline" data-testid="caption-keep" disabled={locked || !keep.length || keep.length > (frames ? 32 : MAX_PARTS)}
+      <Button size="sm" variant="outline" data-testid="caption-keep" disabled={locked || !keep.length || keep.length > MAX_PARTS}
         onClick={() => { commit(withParts(edit, keep)); setSelected(new Set()); }}>
         <Scissors />{t("trim.keepLines")} · <span className="tabular-nums">{keep.length}</span>
       </Button>

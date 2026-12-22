@@ -29,6 +29,8 @@ export interface Input {
   track: Track;
   runtime: MediaToolRunner;
   signal: AbortSignal;
+  /** Of a video: sound that ends sooner than the file says is followed by silence instead of being refused. */
+  lenient?: boolean;
   /** The volume of each step of the timeline; needed for an edit with leveling (`levelCurve`). */
   curve?: Float32Array;
 }
@@ -64,7 +66,7 @@ async function decodeWindow(input: Input, range: Span) {
   const slack = range.end >= (clock?.end ?? track.frames) || range.end === track.frames ? RATE / 8 : 2;
   const stride = track.channels * 2;
   if (result.status !== 'closed' || result.exitCode !== 0 || result.aborted || result.timedOut || result.outputExceeded ||
-      !pcm.length || pcm.length < (frames - slack) * stride) throw new Error('Audio decode failed');
+      !input.lenient && (!pcm.length || pcm.length < (frames - slack) * stride)) throw new Error('Audio decode failed');
   if (clock) {
     const aligned = Buffer.alloc(bytes);
     pcm.copy(aligned, leading * stride, 0, frames * stride);

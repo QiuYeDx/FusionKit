@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { pieceSuffix, publishGroup } from './publish';
 import path from 'node:path';
-import { duration, formatTime, length, RATE, timeline, type Span } from '../../../src/audio-editor/timeline';
+import { BLOCK, duration, formatTime, initialEdit, length, RATE, timeline, type Span } from '../../../src/audio-editor/timeline';
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
 import { lowerBound, mappedFiles, type Index, type Mode } from '../../../src/media-editing/timeline';
 import { CLOSEST, outputSize, PLAIN, samePicture, savedFrames, type Look, type Size } from '../../../src/media-editing/look';
@@ -10,6 +10,8 @@ import type { VideoProject, VideoJob } from '../../../src/media-editing/contract
 import { LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY } from '../subtitle-studio/transcription/native/media-process';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
 import type { MediaProber } from '../media-converter/engine/probe';
+import { render as renderAudio, type DecodeCache, type Input as SoundInput } from '../audio-editor/render';
+import { editorTiming } from './timing';
 import { parseCaptions } from './captions';
 
 const sec = (frames: number) => (frames / RATE).toFixed(8);
@@ -18,6 +20,8 @@ const input = (file: string, demuxer: string) => ['-f', demuxer, '-protocol_whit
 export type VideoInput = {
   runtime: MediaToolRunner; path: string; info: MediaInfo; video: VideoStreamInfo; project: VideoProject;
   offset: number; delays: Map<number, number>; signal: AbortSignal;
+  /** What was decoded of the sound last, kept between previews. */
+  sound?: DecodeCache;
 };
 
 async function run(runtime: MediaToolRunner, tool: 'ffprobe' | 'ffmpeg', args: string[], signal: AbortSignal,
@@ -142,75 +146,144 @@ export function shownAs({ width, height, rotation, sampleAspectRatio }: VideoStr
   return rotation % 180 ? { width: height, height: width, aspect: 1 / aspect } : { width, height, aspect };
 }
 
-export type Render = { parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string };
-export function videoArgs(source: VideoInput, render: Render, preview: boolean) {
-  const { video, path, info, project, offset } = source;
-  const { parts, audio, mode, look = PLAIN } = render;
-  const args = [...flags, '-n'];
-  if (mode === 'copy') {
-    const p = parts[0];
-    const stop = p.end - (source.delays.get(p.end) ?? 0);
-    args.push('-ss', sec(p.start + offset), ...input(path, info.container.demuxer), '-t', sec(stop - p.start), '-map', '0:' + video.index);
-    if (audio !== null) args.push('-map', '0:' + audio);
-    args.push('-c', 'copy');
-  } else {
-    const filters: string[] = [];
-    const videos: string[] = [], audios: string[] = [];
-    for (const [i, clip] of timeline(parts).entries()) {
-      const p = clip.source;
-      // Seek slightly early, within the same display-frame interval, to avoid a microsecond rounding up.
-      args.push('-threads', '2', '-ss', sec(Math.max(0, p.start + offset - 2)), '-t', sec(length(p) + 2), ...input(path, info.container.demuxer));
-      const count = lowerBound(project.frames, p.end) - lowerBound(project.frames, p.start);
-      filters.push('[' + i + ':' + video.index + ']trim=end_frame=' + count + ',settb=1/48000,setpts=PTS-STARTPTS+' + clip.start + '[v' + i + ']');
-      videos.push('[v' + i + ']');
-      if (audio !== null) {
-        filters.push('[' + i + ':' + audio + ']aresample=48000:async=1:first_pts=0,apad,atrim=end_sample=' +
-          length(p) + ',asetpts=PTS-STARTPTS[a' + i + ']');
-        audios.push('[a' + i + ']');
-      }
+export type Render = { parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
+/** Clips this close are read by one decoder that skips what is between them; more decoders than this never run at once. */
+const NEAR = 10 * RATE, DECODERS = 24;
+function decoders(parts: Span[]) {
+  const gaps = parts.slice(1).map((part, i) => ({ at: i + 1, size: part.start - parts[i].end })).filter(gap => gap.size > NEAR);
+  const splits = gaps.sort((a, b) => b.size - a.size).slice(0, DECODERS - 1).map(gap => gap.at).sort((a, b) => a - b);
+  return [0, ...splits].map((from, i, all) => ({ from, to: all[i + 1] ?? parts.length }));
+}
+
+/** ffmpeg gives up on a sum of more than a hundred terms, but not on one of sums. */
+function sum(terms: string[]): string {
+  const half = terms.length >> 1;
+  return half ? `(${sum(terms.slice(0, half))}+${sum(terms.slice(half))})` : terms[0];
+}
+
+/** The arguments before and after the filter, which can be too long for a command line. */
+interface Command { before: string[]; filter: string; after: string[] }
+/** `sound`: the finished sound of these parts, as 16-bit samples (see `renderSound`). */
+function videoCommand(source: VideoInput, render: Render, preview: boolean, sound: { file: string; channels: number } | null): Command {
+  const { path, info, video, project, offset } = source;
+  const { parts, look = PLAIN } = render;
+  const { frames } = project;
+  const before = [...flags, '-n'];
+  const filters: string[] = [], videos: string[] = [];
+  const timed = timeline(parts);
+  for (const [i, { from, to }] of decoders(parts).entries()) {
+    const group = timed.slice(from, to);
+    const first = group[0].source.start, end = group[group.length - 1].source.end;
+    // Seek slightly early, within the same display-frame interval, to avoid a microsecond rounding up.
+    before.push('-threads', '2', '-ss', sec(Math.max(0, first + offset - 2)), '-t', sec(end - first + 2), ...input(path, info.container.demuxer));
+    const base = lowerBound(frames, first);
+    // By number, never by time: which frames belong to a clip is known exactly from the index.
+    let kept = 0;
+    const chosen: string[] = [], skips: string[] = [];
+    for (const [k, { source: part }] of group.entries()) {
+      const a = lowerBound(frames, part.start) - base, b = lowerBound(frames, part.end) - base;
+      chosen.push(`between(n\\,${a}\\,${b - 1})`);
+      if (k) skips.push(`gte(N\\,${kept})*${part.start - group[k - 1].source.end}`);
+      kept += b - a;
     }
-    // Explicit presentation offsets avoid accumulating a nominal last-frame duration at VFR joins.
-    const join = parts.length > 1 ? 'interleave=n=' + parts.length + ':duration=longest,' : '';
-    const size = outputSize(look, project, render.size);
-    const whole = outputSize(look, project);
-    // The page crops, turns and speeds up what it plays by itself, so that changing them needs no new preview.
-    const speed = preview ? 100 : look.speed;
-    const changes = preview ? ['scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2'] : [
-      // Joining clips leaves the times in microseconds.
-      ...speed === 100 ? [] : [`settb=1/${RATE},setpts=trunc(PTS*100/${speed})`],
-      ...speed > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
-      ...pictureFilters(look), ...size.width === whole.width && size.height === whole.height ? [] : [`scale=${size.width}:${size.height}:flags=lanczos`],
-    ];
-    const mac = process.platform === 'darwin';
-    const pixels = mac ? 'nv12' : 'yuv420p';
-    filters.push(videos.join('') + join + changes.join(',') + ',format=' + pixels + '[v]');
-    const saved = savedFrames(project.frames, parts, speed);
-    const sound = [
-      ...audios.length > 1 ? ['concat=n=' + parts.length + ':v=0:a=1'] : [],
-      ...look.volume === 100 ? [] : ['volume=' + look.volume / 100, ...look.volume > 100 ? ['alimiter=limit=0.97:level=0:latency=1'] : []],
-      ...speed === 100 ? [] : ['atempo=' + speed / 100, 'apad', 'atrim=end_sample=' + saved.total],
-    ];
-    if (sound.length && audio !== null) filters.push(audios.join('') + sound.join(',') + '[a]');
-    args.push('-filter_complex', filters.join(';'), '-map', '[v]');
-    if (audio !== null) args.push('-map', sound.length ? '[a]' : '[a0]', '-c:a', 'aac', '-b:a', '192k');
-    const bitrate = Math.round(Math.max(500000, Math.min(80000000, size.width * size.height * Math.min(look.speed > 100 ? 60 : Infinity, project.fps * speed / 100) * (render.quality === 'high' ? 0.20 : 0.10))));
-    args.push('-bsf:v', 'setts=duration=' + (saved.total - saved.times[saved.times.length - 1]));
-    args.push('-c:v', mac ? 'h264_videotoolbox' : 'libopenh264');
-    if (mac) args.push('-bf', '0');
-    args.push('-b:v', preview ? '1200000' : String(bitrate), '-g', String(Math.max(1, Math.round(project.fps * 2))),
-      '-pix_fmt', pixels, '-fps_mode:v', 'passthrough', '-enc_time_base:v', '1:48000');
+    filters.push(`[${i}:${video.index}]${group.length > 1 ? 'select=' + sum(chosen) : 'trim=end_frame=' + kept},settb=1/${RATE},setpts=PTS-STARTPTS+${group[0].start}${skips.length ? '-' + sum(skips) : ''}[v${i}]`);
+    videos.push(`[v${i}]`);
   }
-  args.push('-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-movflags', '+faststart', '-f', 'mp4');
-  return args;
+  // Explicit presentation offsets avoid accumulating a nominal last-frame duration at VFR joins.
+  const join = videos.length > 1 ? 'interleave=n=' + videos.length + ':duration=longest,' : '';
+  const size = outputSize(look, project, render.size);
+  const whole = outputSize(look, project);
+  // The page crops, turns and speeds up what it plays by itself, so that changing them needs no new preview.
+  const speed = preview ? 100 : look.speed;
+  const changes = preview ? ['scale=854:480:force_original_aspect_ratio=decrease:force_divisible_by=2'] : [
+    // Joining clips leaves the times in microseconds.
+    ...speed === 100 ? [] : [`settb=1/${RATE},setpts=trunc(PTS*100/${speed})`],
+    ...speed > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
+    ...pictureFilters(look), ...size.width === whole.width && size.height === whole.height ? [] : [`scale=${size.width}:${size.height}:flags=lanczos`],
+  ];
+  const mac = process.platform === 'darwin';
+  const pixels = mac ? 'nv12' : 'yuv420p';
+  filters.push(videos.join('') + join + changes.join(',') + ',format=' + pixels + '[v]');
+  const saved = savedFrames(frames, parts, speed);
+  const after = ['-map', '[v]'];
+  if (sound) {
+    before.push('-f', 's16le', '-ar', String(RATE), '-ac', String(sound.channels), '-protocol_whitelist', 'file', '-i', 'file:' + sound.file);
+    filters.push(`[${videos.length}:a]` + [
+      ...look.volume === 100 ? ['anull'] : ['volume=' + look.volume / 100, ...look.volume > 100 ? ['alimiter=limit=0.97:level=0:latency=1'] : []],
+      ...speed === 100 ? [] : ['atempo=' + speed / 100, 'apad', 'atrim=end_sample=' + saved.total],
+    ].join(',') + '[a]');
+    after.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');
+  }
+  const bitrate = Math.round(Math.max(500000, Math.min(80000000, size.width * size.height * Math.min(look.speed > 100 ? 60 : Infinity, project.fps * speed / 100) * (render.quality === 'high' ? 0.20 : 0.10))));
+  after.push('-bsf:v', 'setts=duration=' + (saved.total - saved.times[saved.times.length - 1]), '-c:v', mac ? 'h264_videotoolbox' : 'libopenh264', ...mac ? ['-bf', '0'] : [],
+    '-b:v', preview ? '1200000' : String(bitrate), '-g', String(Math.max(1, Math.round(project.fps * 2))),
+    '-pix_fmt', pixels, '-fps_mode:v', 'passthrough', '-enc_time_base:v', '1:' + RATE);
+  return { before, filter: filters.join(';'), after };
+}
+
+function copyArgs({ path, info, video, offset, delays }: VideoInput, { parts: [part], audio }: Render) {
+  const stop = part.end - (delays.get(part.end) ?? 0);
+  return [...flags, '-n', '-ss', sec(part.start + offset), ...input(path, info.container.demuxer), '-t', sec(stop - part.start), '-map', '0:' + video.index,
+    ...audio === null ? [] : ['-map', '0:' + audio], '-c', 'copy'];
+}
+const FILE = ['-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-movflags', '+faststart', '-f', 'mp4'];
+
+/** The track as the audio editor's renderer reads it: on the clock of the picture, silent where it has nothing. */
+export function soundInput(source: VideoInput, index: number): SoundInput {
+  const stream = source.info.audio.find(a => a.index === index);
+  if (!stream) throw new Error('No such track');
+  const { frames } = source.project;
+  return {
+    runtime: source.runtime, signal: source.signal, path: source.path, demuxer: source.info.container.demuxer, cache: source.sound ??= {}, lenient: true,
+    track: { index, label: '', codec: stream.codec, sampleRate: stream.sampleRate ?? RATE, channels: Math.max(1, Math.min(8, stream.channels ?? 2)),
+      frames: frames[frames.length - 1], clock: editorTiming(source.info, stream).clock },
+  };
+}
+
+/** The sound of the parts, cut to the sample and joined, for any number of them. */
+async function renderSound(source: VideoInput, render: Render, file: string, progress: (part: number) => void = () => undefined) {
+  if (render.audio === null) return null;
+  const sound = soundInput(source, render.audio);
+  const edit = { ...initialEdit(sound.track.frames), parts: render.parts, glue: render.glue ?? [] };
+  const total = duration(render.parts);
+  const out = await open(file, 'wx');
+  try {
+    for (let start = 0; start < total; start += BLOCK) {
+      const end = Math.min(total, start + BLOCK);
+      await out.writeFile(await renderAudio(sound, edit, { start, end }));
+      progress(end / total);
+    }
+  } finally { await out.close(); }
+  return { file, channels: sound.track.channels };
+}
+
+const INLINE = 6000;
+async function encode(source: VideoInput, { before, filter, after }: Command, script: string, output: string[], timeoutMs?: number) {
+  // Hundreds of clips do not fit into a Windows command line.
+  if (filter.length > INLINE) await writeFile(script, filter, { flag: 'wx' });
+  await run(source.runtime, 'ffmpeg', [...before, ...filter.length > INLINE ? ['-/filter_complex', script] : ['-filter_complex', filter], ...after, ...FILE, ...output], source.signal, 65536, timeoutMs);
 }
 
 export async function previewVideo(source: VideoInput, render: Render, root: string) {
-  const temp = path.join(root, randomUUID() + '.mp4');
+  const name = path.join(root, randomUUID());
+  const [temp, pcm, script] = ['.mp4', '.pcm', '.txt'].map(extension => name + extension);
   try {
-    await run(source.runtime, 'ffmpeg', [...videoArgs(source, render, true), '-fs', '16777216', 'file:' + temp], source.signal);
+    const sound = await renderSound(source, render, pcm);
+    await encode(source, videoCommand(source, render, true, sound), script, ['-fs', '16777216', 'file:' + temp]);
     if ((await lstat(temp)).size >= 16777216) throw new Error('Preview too large');
     return new Uint8Array(await readFile(temp));
-  } finally { await rm(temp, { force: true }).catch(() => undefined); }
+  } finally { await Promise.allSettled([temp, pcm, script].map(file => rm(file, { force: true }))); }
+}
+
+/** Follows the report ffmpeg keeps writing, as a part of `total` frames of time. */
+function watch(file: string, total: number, report: (part: number) => void) {
+  const timer = setInterval(() => {
+    void readFile(file, 'utf8').then(text => {
+      const at = Number(/.*out_time_us=(\d+)/s.exec(text)?.[1]);
+      if (at) report(Math.min(1, at * RATE / 1e6 / total));
+    }, () => undefined);
+  }, 400);
+  return () => clearInterval(timer);
 }
 
 export async function verifyOutput(source: VideoInput, render: Render, file: string, prober: MediaProber) {
@@ -236,15 +309,32 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
   const scratch: string[] = [];
   const base = path.parse(source.path).name + '-裁剪';
   try {
+    const whole = renders.reduce((sum, render) => sum + duration(render.parts), 0);
+    let done = 0;
     for (const [i, render] of renders.entries()) {
       await verify();
       signal.throwIfAborted();
       const suffix = renders.length > 1 ? pieceSuffix(base, i, renders.length, render.name ?? '') : '';
-      const file = path.join(temp, i + '.mp4');
-      scratch.push(file);
-      const seconds = duration(render.parts) / RATE * Math.max(1, 100 / (render.look?.speed ?? 100));
-      await run(runtime, 'ffmpeg', [...videoArgs(source, render, false), 'file:' + file], signal, 65536, Math.min(LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY.maxTimeoutMs, Math.max(120000, Math.ceil(seconds * 20000))));
+      const [file, pcm, script, log] = ['.mp4', '.pcm', '.txt', '.log'].map(extension => path.join(temp, i + extension));
+      scratch.push(file, pcm, script, log);
+      const own = duration(render.parts);
+      const report = (part: number) => { job.progress = Math.max(job.progress, Math.floor((done + own * part) / whole * 97)); };
+      const saved = own * 100 / (render.look?.speed ?? 100);
+      const spanned = render.parts[render.parts.length - 1].end - render.parts[0].start;
+      const timeout = Math.min(LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY.maxTimeoutMs, Math.max(120000, Math.ceil(Math.max(saved, own, spanned) / RATE * 20000)));
+      if (render.mode === 'copy') await run(runtime, 'ffmpeg', [...copyArgs(source, render), ...FILE, 'file:' + file], signal, 65536, timeout);
+      else {
+        // The sound takes a small part of the time, the picture nearly all of it.
+        const sound = await renderSound(source, render, pcm, part => report(part * 0.08));
+        const command = videoCommand(source, render, false, sound);
+        const stop = watch(log, saved, part => report(0.08 + part * 0.88));
+        try { await encode(source, { ...command, before: [...command.before.slice(0, flags.length), '-progress', 'file:' + log, '-stats_period', '0.4', ...command.before.slice(flags.length)] }, script, ['file:' + file], timeout); }
+        finally { stop(); }
+        await rm(pcm, { force: true });
+      }
       await verifyOutput(source, render, file, prober);
+      done += own;
+      report(0);
       staged.push({ file, suffix: suffix + '.mp4' });
       if (project.captions) {
         const text = mappedFiles(project.captions, render.parts, render.look?.speed);
@@ -256,7 +346,6 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
           staged.push({ file: side, suffix: suffix + ext });
         }
       }
-      job.progress = Math.round((i + 1) * 95 / renders.length);
     }
     await verify();
     return await publishGroup(directory, base, staged, signal);

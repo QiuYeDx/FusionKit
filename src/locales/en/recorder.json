@@ -44,7 +44,7 @@
     "hdrHint": "Video is copied. Container HDR metadata may be lost",
     "sidecars": "Includes a JSON map and retimed SRT if any lines remain",
     "confirm": "Use the actual ranges shown above",
-    "noPlan": "Select a valid range of up to 32 clips. Use separate clips for non-adjacent stream copies.",
+    "noPlan": "Select a valid range, or up to 200 separate clips. Stream copy cannot join clips that are apart: save them separately or use Frame accurate.",
     "copyFrames": "Frames near the cut decode out of display order. Fast trimming could drop frames.",
     "copyAudio": "The selected audio track may not cover the entire cut. Choose another track or remove audio.",
     "useExact": "Switch to frame accurate mode",

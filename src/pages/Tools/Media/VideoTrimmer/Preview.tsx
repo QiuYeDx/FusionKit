@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { LoaderCircle, Play } from "lucide-react";
 import type { VideoDraft, VideoProject } from "@/media-editing/contract";
 import { lowerBound, nearest, snap, sourceAt } from "@/media-editing/timeline";
-import { duration, formatTime, length, RATE, timeline, type Span } from "@/audio-editor/timeline";
+import { cut, duration, formatTime, length, RATE, timeline, type Edit, type Span } from "@/audio-editor/timeline";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { showToast } from "@/utils/toast";
 import { isPlain, type Crop, type Look } from "@/media-editing/look";
@@ -96,6 +96,8 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   const [showing, setShowing] = useState(false);
   const active = useRef(0);
   const last = useRef(0);
+  /** Another edit than the one on the page may be heard: a proposed cut, `gap` being what it would take out. */
+  const heard = useRef<{ edit: Edit; gap: Span | null }>({ edit: draft.edit, gap: null });
   const video = useRef<HTMLVideoElement>(null);
   /** The piece after the one that plays, made while it does, so the two run into each other. */
   const ahead = useRef<{ start: number; piece: Promise<Chunk | "recording"> } | null>(null);
@@ -136,7 +138,10 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
     let next: number;
     const follow = () => {
       const element = video.current;
-      if (element && !element.paused) setPosition(Math.min(last.current, chunk.start + Math.round(element.currentTime * RATE)));
+      if (element && !element.paused) {
+        const at = Math.min(last.current, chunk.start + Math.round(element.currentTime * RATE)), { gap } = heard.current;
+        setPosition(gap && at >= gap.start ? at + length(gap) : at);
+      }
       next = requestAnimationFrame(follow);
     };
     next = requestAnimationFrame(follow);
@@ -145,9 +150,9 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
 
   async function make(start: number): Promise<Chunk | "recording"> {
     const generation = active.current;
-    const end = Math.min(last.current, snap(edit.parts, project.frames, start + (look.speed > 200 ? LONG_CHUNK : CHUNK)));
+    const end = Math.min(last.current, snap(heard.current.edit.parts, project.frames, start + (look.speed > 200 ? LONG_CHUNK : CHUNK)));
     if (end <= start) throw new Error();
-    const bytes = await window.videoTrimmer!.preview({ ...draft, start, end });
+    const bytes = await window.videoTrimmer!.preview({ ...draft, edit: heard.current.edit, start, end });
     if (bytes === "recording") return bytes;
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "video/mp4" }));
     if (generation === active.current) urls.current.add(url); else URL.revokeObjectURL(url);
@@ -171,9 +176,12 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
       if (generation === active.current) { stop(); showToast(t("trim.previewError"), "error"); }
     }
   }
-  async function play(range?: Span) {
+  /** `gap`: plays across it as if it were cut out. */
+  async function play(range?: Span, gap?: Span) {
     if (recording || !project.exact) return;
     release();
+    const proposed = gap && cut({ ...edit, selection: gap }, "delete");
+    heard.current = { edit: proposed || edit, gap: proposed ? gap : null };
     const first = range?.start ?? (edit.cursor === total ? 0 : edit.cursor);
     last.current = range?.end ?? total;
     setChunk(null);

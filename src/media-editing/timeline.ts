@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { duration, length, RATE, slice, spanSchema, timeline, type Edit, type Span } from "../audio-editor/timeline";
+import { clips, duration, length, RATE, slice, spanSchema, timeline, type Edit, type Span } from "../audio-editor/timeline";
 
 export const captionsSchema = z.object({
   name: z.string().max(512),
@@ -123,17 +123,19 @@ export function copyIssue(project: { unsafeKeys: number[]; audioTracks: { index:
   return null;
 }
 
+/** The most files one export makes. */
+export const MAX_FILES = 200;
 export function planCuts(edit: Edit, scope: Scope, mode: Mode, keys: number[], total: number) {
-  const wanted = scope === "selection" ? slice(edit.parts, edit.selection.start, edit.selection.end) : edit.parts;
-  const parts = scope === "split" ? wanted : mergeSpans(wanted);
-  if (!parts.length || parts.length > 32 || (mode === "copy" && (scope !== "split" && parts.length > 1 || !keys.length))) return [];
-  const adjusted = parts.map(part => {
-    if (mode === "exact") return part;
+  const files = (scope === "selection" ? [edit.selection] : scope === "split" ? clips(edit) : [{ start: 0, end: duration(edit.parts) }])
+    .map(({ start, end }) => mergeSpans(slice(edit.parts, start, end)));
+  // A copy cannot join what is apart, and a clip may hold shortened pauses.
+  if (files.length > MAX_FILES || files.some(parts => !parts.length || (mode === "copy" && parts.length > 1)) || (mode === "copy" && !keys.length)) return [];
+  if (mode === "exact") return files.map(parts => ({ parts, wanted: parts }));
+  return files.map(wanted => ({ wanted, parts: wanted.map(part => {
     const i = lowerBound(keys, part.start);
     return { start: keys[i] === part.start ? part.start : keys[i - 1] ?? 0,
       end: keys[lowerBound(keys, part.end)] ?? total };
-  });
-  return scope === "split" ? adjusted.map((p, i) => ({ parts: [p], wanted: [parts[i]] })) : [{ parts: adjusted, wanted: parts }];
+  }) }));
 }
 
 // Imported captions are immutable. A new import gets a new array and its own index.

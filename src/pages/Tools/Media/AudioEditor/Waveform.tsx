@@ -400,7 +400,7 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
         style={{ left: (shape.offsets[i] - view.start) / view.size * 100 + "%", width: length(segment) * share(segment, progress) / view.size * 100 + "%", opacity: 1 - progress }} />)}
       {marks?.map(mark => {
         const style = spanAt(place(mark.start), place(mark.end, true));
-        return style && <div key={mark.start} data-testid="editor-mark" className={"pointer-events-none absolute bottom-0 transition-colors duration-200 " + (packed ? "h-2 " : "h-full ") + (mark.on ? "bg-amber-500/25" : "bg-foreground/5")} style={style} />;
+        return style && <div key={mark.start} data-testid="editor-mark" className={"pointer-events-none absolute bottom-0 transition-colors duration-200 " + (packed ? "h-2 " : "h-full ") + (film ? mark.on ? "bg-black/60" : "bg-black/20" : mark.on ? "bg-amber-500/25" : "bg-foreground/5")} style={style} />;
       })}
       {edit.levels.map(level => {
         const style = spanAt((shape.at(level.start) - view.start) / view.size, (shape.at(level.end) - view.start) / view.size);
