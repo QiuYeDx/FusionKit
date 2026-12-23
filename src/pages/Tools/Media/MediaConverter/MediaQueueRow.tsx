@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import { useTranslation } from "react-i18next";
 import { useIsPresent } from "motion/react";
 import type { TFunction } from "i18next";
-import { Check, CircleAlert, CircleMinus, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Square, TriangleAlert, X } from "lucide-react";
+import { Check, CircleAlert, CircleMinus, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Square, SquareSplitHorizontal, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -63,6 +63,7 @@ import {
   requestErrorLabel,
   type NotApplicableReason,
 } from "./labels";
+import { comparable } from "./CompareDialog";
 import { FORMAT_NAMES } from "./MediaConverterSettings";
 import { PlanSummaryView, lossWarnings, planWarningText } from "./PlanSummaryView";
 
@@ -429,13 +430,15 @@ export interface MediaQueueRowProps {
   startDisabled: boolean;
   /** Opens the failure details. */
   onDetails: (itemId: string) => void;
+  /** Opens the source and the result side by side. */
+  onCompare: (itemId: string) => void;
   /** Too many rows to move them one by one. */
   still?: boolean;
 }
 
 type PendingAction = "cancel" | "retry" | "remove";
 
-export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails, still }: MediaQueueRowProps) {
+export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails, onCompare, still }: MediaQueueRowProps) {
   const present = useIsPresent();
   const { t, i18n } = useTranslation("media");
   const language = i18n.language;
@@ -586,6 +589,9 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   if (RETRYABLE.has(status)) {
     actions.push(<StudioIconButton key="retry" data-testid="media-row-retry" label={`${t("queue.retry")} · ${name}`} disabled={busy !== null}
       onClick={() => void act("retry", () => controller.retry([item.id]))}>{busy === "retry" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <RotateCcw />}</StudioIconButton>);
+  }
+  if (comparable(item)) {
+    actions.push(<StudioIconButton key="compare" data-testid="media-row-compare" label={`${t("compare.open")} · ${name}`} onClick={() => onCompare(item.id)}><SquareSplitHorizontal /></StudioIconButton>);
   }
   if (status === "succeeded" && outputs.length) {
     actions.push(<StudioIconButton key="reveal" data-testid="media-row-reveal" label={`${t("queue.reveal")} · ${outputs[0].fileName}`} onClick={() => reveal(outputs[0])}><FolderOpen /></StudioIconButton>);

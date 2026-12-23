@@ -47,6 +47,38 @@ describeMacMediaUi('Media converter in Electron on a Mac', () => {
       await id('media-row-reveal').first().click();
       await uiExpect.poll(() => revealedFiles(media)).toEqual(['录屏 1-compressed.mp4']);
 
+      // The same moment of both files, one over the other.
+      await id('media-row-compare').click();
+      await uiExpect(id('media-compare-stage')).toHaveAttribute('data-at', /\d+/, { timeout: 15_000 });
+      const pictures = () => page.evaluate(() => Array.from(document.querySelectorAll<HTMLImageElement>('[data-testid=media-compare-stage] img')).map(image => {
+        const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 36;
+        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0, 64, 36);
+        return { width: image.naturalWidth, pixels: Array.from(context.getImageData(0, 0, 64, 36).data) };
+      }));
+      const [saved, source] = await pictures();
+      expect([saved.width, source.width]).toEqual([1280, 1280]);
+      // One frame off and the moving parts of the pattern would differ far more.
+      expect(saved.pixels.reduce((sum, value, i) => sum + Math.abs(value - source.pixels[i]), 0) / saved.pixels.length).toBeLessThan(4);
+      const line = id('media-compare-line');
+      const stage = (await id('media-compare-stage').boundingBox())!;
+      await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height * 0.7);
+      await page.mouse.down();
+      await page.mouse.move(stage.x + stage.width * 0.25, stage.y + stage.height * 0.7, { steps: 5 });
+      await page.mouse.up();
+      expect(Number(await line.getAttribute('aria-valuenow'))).toBe(25);
+      await line.press('ArrowRight');
+      expect(Number(await line.getAttribute('aria-valuenow'))).toBe(27);
+      await page.waitForTimeout(400);
+      await shoot(page, dir, '1b-compare');
+      const before = await id('media-compare-stage').getAttribute('data-at');
+      await id('media-compare-time').focus();
+      await page.keyboard.press('End');
+      await uiExpect(id('media-compare-stage')).not.toHaveAttribute('data-at', before!, { timeout: 15_000 });
+      await id('media-compare-zoom-4').click();
+      await shoot(page, dir, '1c-compare-zoom');
+      await page.keyboard.press('Escape');
+      await uiExpect(id('media-compare')).toHaveCount(0);
+
       // Overwriting: the words are a Mac's, and the old file goes to the Trash after a confirmation.
       await page.getByText('输出与性能').click();
       await page.getByRole('radio', { name: '覆盖' }).or(page.getByRole('button', { name: '覆盖' })).first().click();

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
+import { serveMedia } from '../media-editing/stream';
+import { FrameComparison } from './compare';
 import { MediaAgentService } from './agent/service';
 import { MediaCapabilities } from './engine/capabilities';
 import { MediaConversionExecutor } from './engine/executor';
@@ -142,6 +144,9 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   });
   const registration = registerMediaConverterIpc({ ipc, handlers, ready, trust, log });
 
+  const comparison = new FrameComparison({ runtime, find: async (id, output) => stopping ? null : mediaQueue.compared(id, output) });
+  const unserve = serveMedia('convert', (id, rest) => comparison.read(id, rest));
+
   let stopping: Promise<void> | undefined;
   const addRecording = async (filePath: string) => {
     if (stopping) return null;
@@ -158,6 +163,7 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   };
   const shutdown = (reason: ApplicationShutdownReason) => stopping ??= (async () => {
     registration.close();
+    unserve();
     try {
       await Promise.all([
         mediaQueue.shutdown(reason),

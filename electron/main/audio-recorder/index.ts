@@ -5,7 +5,8 @@ import { app, dialog, globalShortcut, ipcMain, Notification, powerSaveBlocker, s
 import { recorderUnsupportedReason, recordingFormatsFor, type RecorderValues } from '../../../src/audio-recorder/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import { mainWindowTrust } from '../media-converter/ipc';
-import { mediaUrl, serveMedia } from '../media-editing/stream';
+import { serveMedia } from '../media-editing/stream';
+import { mediaUrl } from '../../../src/media-editing/media-url';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { AppMute } from './app-mute';

@@ -2,19 +2,17 @@ import { createReadStream } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { app, protocol } from 'electron';
+import { MEDIA_SCHEME } from '../../../src/media-editing/media-url';
 
 /**
  * How the page plays a file without waiting for ffmpeg: it reads the file itself, piece by piece as the
  * player asks. Both calls must come before the app is ready, so they run when this module is loaded.
  */
-const SCHEME = 'fusionkit-media';
+const SCHEME = MEDIA_SCHEME;
 // Absent in unit tests, which have no Electron around them.
 protocol?.registerSchemesAsPrivileged?.([{ scheme: SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }]);
 // To play another sound track than the first one of a file.
 app?.commandLine?.appendSwitch('enable-blink-features', 'AudioVideoTracks');
-
-/** `host` is the tool that serves it. */
-export const mediaUrl = (host: string, id: string) => `${SCHEME}://${host}/${id}/`;
 
 const HEADERS = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Type': 'application/octet-stream' };
 

@@ -208,6 +208,18 @@
     },
     "dismiss": "關閉提示"
   },
+  "compare": {
+    "open": "畫質對比",
+    "title": "畫質對比",
+    "description": "左邊是原始檔案，右邊是成品。拖曳分界線比較，放大後可以拖曳畫面。",
+    "source": "原始檔案",
+    "result": "成品",
+    "divider": "分界線",
+    "position": "畫面時間",
+    "zoom": "放大",
+    "loading": "正在讀取畫面…",
+    "failed": "無法讀取畫面。原始檔案或成品可能已被移動或修改。"
+  },
   "queue": {
     "title": "佇列",
     "remove": "移除",

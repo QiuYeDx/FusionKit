@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 const electron = vi.hoisted(() => ({
   app: { isPackaged: false, getGPUInfo: vi.fn(async () => ({ gpuDevice: [] })), getPath: vi.fn(() => '') },
+  protocol: { handle: vi.fn(), unhandle: vi.fn() },
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   dialog: { showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] as string[] })) },
   shell: { showItemInFolder: vi.fn(), trashItem: vi.fn(async () => undefined) },

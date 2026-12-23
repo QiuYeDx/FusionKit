@@ -208,6 +208,18 @@
     },
     "dismiss": "Dismiss"
   },
+  "compare": {
+    "open": "Compare quality",
+    "title": "Compare quality",
+    "description": "The original is on the left, the result on the right. Drag the line to compare, and drag the picture when it is enlarged.",
+    "source": "Original",
+    "result": "Result",
+    "divider": "Dividing line",
+    "position": "Position",
+    "zoom": "Zoom",
+    "loading": "Reading the picture…",
+    "failed": "The picture could not be read. The original or the result may have been moved or changed."
+  },
   "queue": {
     "title": "Queue",
     "remove": "Remove",

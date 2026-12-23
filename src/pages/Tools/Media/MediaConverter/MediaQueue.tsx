@@ -26,6 +26,7 @@ import {
   type MediaConverterState,
 } from "@/services/media-converter/controller";
 import { toConversionSettings, toOutputSelection, useMediaConverterPreferences } from "@/store/tools/media/useMediaConverterPreferences";
+import { comparable, CompareDialog } from "./CompareDialog";
 import { showToast } from "@/utils/toast";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { ToolSummaryLine } from "../../_shared/ui/ToolSummaryLine";
@@ -536,6 +537,8 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const onStart = useCallback((itemIds: string[], override?: ConversionSettings) => { void begin(itemIds, override); }, [begin]);
+  const [comparedId, setComparedId] = useState<string | null>(null);
+  const onCompare = useCallback((itemId: string) => setComparedId(itemId), []);
   const onDetails = useCallback((itemId: string) => setDetailsId(itemId), []);
 
   const items = state.items;
@@ -608,6 +611,7 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
           onStart={onStart}
           startDisabled={startDisabled}
           onDetails={onDetails}
+          onCompare={onCompare}
         />)}</AnimatePresence>
       </StudioTaskQueue>
     </ToolPanel>
@@ -621,6 +625,7 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
       cancelText={t("queue.cancel_all_keep")}
       onConfirm={() => { if (cancelAll) confirmCancelAll(cancelAll); }}
     />
+    <CompareDialog item={items.find(item => item.id === comparedId && comparable(item)) ?? null} onClose={() => setComparedId(null)} />
     <FailureDetails item={detailsItem} onClose={() => setDetailsId(null)} />
   </>;
 }

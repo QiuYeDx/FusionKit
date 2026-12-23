@@ -10,6 +10,7 @@ import {
   type ItemResult, type ItemState, type ItemSummary, type MediaInfo, type OutputConflict, type OutputDirectory, type PlanSkipCode, type PlanSummary,
   type PlanWarningCode, type QueueEvent, type QueueNotice, type QueueOptions, type QueueSnapshot, type StartResult,
 } from '../../../../src/media-converter/contract';
+import { matrixOf, type ComparedFiles } from '../compare';
 import { fullyQualifiedPath, readInputState, sameInputState, type InputFileState, type InputRegistry, type RegisteredInput } from '../engine/inputs';
 import { createLogRedactor, redactedLogTail, utf8Tail } from '../engine/progress';
 import { outputFileName } from '../plan/naming';
@@ -369,6 +370,17 @@ export class MediaQueue {
   /** A published output of this tool, for "show in folder"; null for anything else. */
   outputPath(itemId: string, outputIndex = 0): string | null {
     return this.#items.get(itemId)?.result?.outputs.find(output => output.index === outputIndex)?.path ?? null;
+  }
+
+  /** A finished video and its source, while both are still what the conversion read and wrote; null otherwise. */
+  async compared(itemId: string, outputIndex: number): Promise<ComparedFiles | null> {
+    const item = this.#items.get(itemId);
+    const input = this.#inputs.get(itemId), output = item?.result?.outputs.find(output => output.index === outputIndex);
+    const video = item?.media?.video.find(stream => stream.index === item.media?.primaryVideoIndex);
+    if (item?.state.status !== 'succeeded' || !input || !output || !video) return null;
+    const [source, saved] = await Promise.all([readInputState(input.path), readInputState(output.path)]);
+    if (typeof source === 'string' || typeof saved === 'string' || !sameInputState(source, input.state) || saved.size !== output.sizeBytes) return null;
+    return { source: input.path, output: output.path, stream: video.index, fps: video.fps, matrix: matrixOf(video) };
   }
 
   /** A running item uses a hardware encoder: detecting the capabilities again would compete with it (AC-ENGINE-03-2). */

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const electron = vi.hoisted(() => ({
   app: { isPackaged: false, getGPUInfo: async () => ({ gpuDevice: [] }), getPath: () => '' },
+  protocol: { handle: () => undefined, unhandle: () => undefined },
   ipcMain: {}, dialog: {}, shell: { trashItem: vi.fn() }, powerSaveBlocker: { start: () => 1, stop: () => undefined },
 }));
 vi.mock('electron', () => electron);
