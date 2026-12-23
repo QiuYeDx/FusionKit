@@ -136,6 +136,7 @@
       "platform_unsupported": "影音轉換需要 Windows，或搭載 Apple 晶片的 Mac。",
       "reinstall": "隨附的 FFmpeg 遺失或遭到變更。請重新安裝 FusionKit 後再試。",
       "build_tools": "開發環境尚未建置 FFmpeg。請在儲存庫目錄執行 node scripts/media-tools/build-macos-arm64.mjs --download，完成後點「重新偵測」。",
+      "copy_tools": "開發環境裡沒有 FFmpeg。請依 docs/features/media-editing/windows-checklist.md 的 1.3，從已安裝的 FusionKit 複製，完成後點「重新偵測」。",
       "spawn_failed": "FFmpeg 無法啟動，可能被安全軟體攔截。請檢查後點「重新偵測」。",
       "retry": "請稍後點「重新偵測」。",
       "driver": "請更新顯示卡驅動程式後點「重新偵測」。"

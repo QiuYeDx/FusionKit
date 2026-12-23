@@ -194,6 +194,8 @@ node scripts/media-tools/build-macos-arm64.mjs --download
 
 This also needs the Xcode command line tools (`xcode-select --install`). You can copy the whole `build/media-tools-resources` folder from another Mac that has built it instead.
 
+On Windows there is nothing to build: copy it from an installed FusionKit, as step 1.3 of the [Windows checklist](docs/features/media-editing/windows-checklist.md) (in Chinese) shows.
+
 ### Test
 
 ```bash

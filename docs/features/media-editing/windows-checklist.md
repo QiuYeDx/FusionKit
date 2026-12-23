@@ -46,7 +46,7 @@ robocopy "$env:LOCALAPPDATA\Programs\FusionKit\resources\subtitle-studio\transcr
 .\build\subtitle-studio-resources\transcription\win-x64\media\ffmpeg.exe -version
 ```
 
-> 开发版在 Windows 上找不到 FFmpeg 时，界面会提示“请重新安装 FusionKit”。这时不用重装，回到 1.3 检查即可。
+> 之后如果界面提示“缺少编码组件”，说明 FFmpeg 不在原位，回到 1.3 检查即可，不用重装。
 
 ## 2. 自动测试
 

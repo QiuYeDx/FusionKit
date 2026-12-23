@@ -155,7 +155,7 @@ export const ENGINE_UNAVAILABLE_LABELS = {
 export const ENGINE_ADVICE_LABELS = {
   platform_unsupported: "engine.advice.platform_unsupported",
   // A checkout on a Mac has no ffmpeg until its script has built one; there is nothing to reinstall.
-  runtime_missing: import.meta.env.DEV && isMacConverter() ? "engine.advice.build_tools" : "engine.advice.reinstall",
+  runtime_missing: !import.meta.env.DEV ? "engine.advice.reinstall" : isMacConverter() ? "engine.advice.build_tools" : "engine.advice.copy_tools",
   runtime_invalid: "engine.advice.reinstall",
   runtime_version_mismatch: "engine.advice.reinstall",
   runtime_spawn_failed: "engine.advice.spawn_failed",
