@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, rmdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
@@ -31,6 +31,28 @@ describeMacMediaUi('Media converter in Electron on a Mac', () => {
       await uiExpect(id('media-engine-badge')).toHaveText('Apple VideoToolbox');
       // No Mac encodes AV1 in hardware, so there is no switch that could never be turned on.
       await uiExpect(page.getByText('使用显卡加速')).toHaveCount(0);
+
+      // A whole folder from the menu; one without media says so.
+      const empty = path.join(folder, '空文件夹');
+      await mkdir(empty);
+      const pick = async (directory: string) => {
+        await stubDialogs(app, { directory });
+        await id('media-upload-filter').click();
+        await id('media-upload-filter-folder').click();
+        await uiExpect(id('media-upload-filter-menu')).toHaveCount(0);
+      };
+      await pick(empty);
+      await uiExpect(id('media-add-notice-folder_not_supported')).toHaveText('「空文件夹」里没有音视频文件。');
+      await rmdir(empty);
+      await pick(folder);
+      await uiExpect(id('media-queue-row')).toHaveCount(1);
+      await uiExpect(id('media-add-notice')).toHaveCount(0);
+      await id('media-upload-filter').click();
+      await shoot(page, dir, '0-folder-menu');
+      await page.keyboard.press('Escape');
+      await id('media-row-remove').click();
+      await uiExpect(id('media-queue-row')).toHaveCount(0);
+      await stubDialogs(app, { files: [clip] });
 
       const start = async () => {
         await id('media-start-all').click();

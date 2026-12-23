@@ -7,19 +7,20 @@
   },
   "upload": {
     "title": "Add audio and video files",
-    "hint": "Drop video or audio files anywhere on the page, or choose them; several at once is fine",
+    "hint": "Drop video or audio files or a whole folder anywhere on the page, or choose files",
     "choose": "Choose files",
     "unavailable": "Files cannot be added right now: {{reason}}. {{advice}}",
     "added": "{{count}} files added",
     "added_one": "1 file added",
-    "hint_more": "Drop or choose more files, up to 100 at a time",
+    "hint_more": "Drop or choose more files or folders; files picked one by one, up to 100 at a time",
     "drop_label": "Release to add to the Media Converter",
     "drop_hint": "Release to add the files",
     "filter_menu": "Choose files by type",
     "filter": {
       "video": "Video files only",
       "audio": "Audio files only",
-      "all": "All audio and video files"
+      "all": "All audio and video files",
+      "folder": "Choose a folder"
     }
   },
   "settings": {
@@ -195,13 +196,13 @@
     "queue_full": "The list is full (500 files at most); {{count}} more were not added.",
     "queue_full_one": "The list is full (500 files at most); 1 more was not added.",
     "rejected": {
-      "folder_not_supported": "“{{name}}” is a folder. Folders are not supported yet; choose the files inside it.",
+      "folder_not_supported": "“{{name}}” has no audio or video files in it.",
       "temporary_copy_unresolved": "“{{name}}” is a temporary copy whose original cannot be found. Extract it first, or add it with Choose files.",
       "file_unavailable": "“{{name}}” cannot be read: its place on disk is unknown. Add it with Choose files.",
       "not_a_regular_file": "“{{name}}” is not a regular file and was not added. Choose the actual audio or video file."
     },
     "rejected_many": {
-      "folder_not_supported": "{{count}} folders were not added ({{names}}). Folders are not supported yet; choose the files inside them.",
+      "folder_not_supported": "{{count}} folders have no audio or video files in them: {{names}}.",
       "temporary_copy_unresolved": "{{count}} temporary copies have no original that can be found ({{names}}). Extract them first, or add them with Choose files.",
       "file_unavailable": "{{count}} files cannot be read ({{names}}). Add them with Choose files.",
       "not_a_regular_file": "{{count}} items are not regular files and were not added ({{names}}). Choose the actual audio or video files."

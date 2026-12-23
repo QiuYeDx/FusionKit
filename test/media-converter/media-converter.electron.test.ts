@@ -1122,7 +1122,7 @@ const FILES_COPY = {
     analyzing: '分析中…', vfr: /约 \d+(\.\d)? fps（可变帧率）/, notApplicable: '当前任务不适用', audioCompress: '这是音频文件，「压缩视频」只处理视频', toMp3: '改为转换成 MP3',
     stereo: '立体声', tracks: '2 条音轨', subtitle: '1 条字幕', subtitles: '3 条字幕', cover: '含封面', hdr: 'HDR10', planTitle: '处理计划',
     duplicate: (name: string) => `「${name}」已在列表中，没有重复加入。`,
-    folder: (name: string) => `「${name}」是文件夹：暂不支持文件夹，请选择其中的文件。`,
+    folder: (name: string) => `「${name}」里没有音视频文件。`,
     tempCopy: (name: string) => `「${name}」是临时副本，找不到原文件：请先解压，或用选择文件添加。`,
     unreadable: (name: string) => `「${name}」无法读取：找不到它在磁盘上的位置，请用选择文件添加。`,
     added100: '已加入 100 个文件。', truncated: '一次最多加入 100 个文件，另有 1 个没有加入。', queueFull: '列表已满（最多 500 个），另有 3 个文件没有加入。', dropLabel: '松开以加入音视频转换', remove: '移除',
@@ -1132,7 +1132,7 @@ const FILES_COPY = {
     analyzing: 'Analyzing…', vfr: /~\d+(\.\d)? fps \(variable\)/, notApplicable: 'Not for this task', audioCompress: 'This is an audio file; Compress handles videos', toMp3: 'Convert to MP3 instead',
     stereo: 'Stereo', tracks: '2 audio tracks', subtitle: '1 subtitle', subtitles: '3 subtitles', cover: 'Cover art', hdr: 'HDR10', planTitle: 'Plan',
     duplicate: (name: string) => `“${name}” is already in the list, so it was not added again.`,
-    folder: (name: string) => `“${name}” is a folder. Folders are not supported yet; choose the files inside it.`,
+    folder: (name: string) => `“${name}” has no audio or video files in it.`,
     tempCopy: (name: string) => `“${name}” is a temporary copy whose original cannot be found. Extract it first, or add it with Choose files.`,
     unreadable: (name: string) => `“${name}” cannot be read: its place on disk is unknown. Add it with Choose files.`,
     added100: '100 files added.', truncated: 'Up to 100 files can be added at a time; 1 more was not added.', queueFull: 'The list is full (500 files at most); 3 more were not added.', dropLabel: 'Release to add to the Media Converter', remove: 'Remove',
@@ -1686,7 +1686,7 @@ describeMediaUi('Media converter files, media information and plans in Electron 
       await settle(page, '[data-testid=media-add-notice], [data-testid=media-upload]');
       await shoot(page, run, `T-WORKBENCH-03-duplicate-notice-${label}`, await noticeClip());
 
-      // A folder, dragged as Explorer drags it: the page-wide drop shows, then the notice says to choose its files (AC-WORKBENCH-02-1).
+      // A folder, dragged as Explorer drags it: the page-wide drop shows, then the notice says that nothing in it can be converted (AC-WORKBENCH-02-1).
       const drag = await startNativeDrag(page, upload, [folder]);
       const overlay = page.getByTestId('tool-page-drop-overlay');
       await uiExpect(overlay).toBeVisible();

@@ -4,14 +4,14 @@ import type { BrowserWindow, Dialog, FileFilter, IpcMain, IpcMainInvokeEvent, Op
 import type { z } from 'zod';
 import { MEDIA_CONVERTER_CHANNELS } from '../../../src/media-converter/channels';
 import {
-  itemFailureCodeSchema, mediaConverterRequestSchemas,
+  itemFailureCodeSchema, mediaConverterRequestSchemas, QUEUE_LIMITS,
   type AddFilesResult, type ItemFailureCode, type MediaConverterError, type MediaConverterMethod, type MediaConverterRequest, type MediaConverterResult,
   type MediaConverterValues, type PickFileFilter, type QueueEvent,
 } from '../../../src/media-converter/contract';
 import { isTrustedAppSender } from '../fs/trusted-sender';
 import type { MediaAgentService } from './agent/service';
 import type { MediaCapabilities } from './engine/capabilities';
-import { resolveDroppedMediaPaths, type DropResolveOptions } from './engine/inputs';
+import { mediaFilesIn, PICK_FILE_EXTENSIONS, resolveDroppedMediaPaths, type DropResolveOptions } from './engine/inputs';
 import { MediaRuntimeError } from './engine/runtime';
 import type { MediaQueue } from './queue/queue';
 import { MediaQueueError } from './queue/types';
@@ -151,14 +151,6 @@ export function mediaConverterRevealer(override: MediaRevealOverride | null, she
 
 // ── Handlers ───────────────────────────────────────────────────────────────────────────────────
 
-/** Extensions the dialog offers; ffprobe decides what a file really is, whatever its extension. */
-export const PICK_FILE_EXTENSIONS = Object.freeze({
-  video: Object.freeze(['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', 'asf', 'flv', 'f4v', 'ts', 'mts', 'm2ts', 'm2t', 'mpg', 'mpeg', 'm2v', 'vob',
-    '3gp', '3g2', 'mxf', 'rm', 'rmvb', 'ogv', 'h264', '264', 'hevc', '265']),
-  audio: Object.freeze(['mp3', 'm4a', 'm4b', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff', 'aifc', 'ape', 'amr', 'ac3', 'eac3', 'dts',
-    'caf', 'wv', 'tta', 'mka', 'w64', 'ra']),
-});
-
 /** The dialog's filters for `pick-files`; "all" offers every file as well, the media types first. */
 export function pickFileFilters(filter: PickFileFilter): FileFilter[] {
   if (filter === 'video') return [{ name: 'Video', extensions: [...PICK_FILE_EXTENSIONS.video] }];
@@ -197,6 +189,27 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
     return window && !window.isDestroyed() ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options);
   };
 
+  /** Adds the media files of folders, on top of what an add already did, until the queue is full. */
+  const addFolders = async (result: AddFilesResult, folders: readonly string[]): Promise<AddFilesResult> => {
+    if (!folders.length) return result;
+    const { added, duplicates, rejected } = result;
+    let { truncated } = result;
+    for (const folder of folders) {
+      const found = await mediaFilesIn(folder, dependencies.drop);
+      if (!Array.isArray(found)) { rejected.push({ displayName: path.basename(folder).slice(0, 1000) || folder, code: found.code }); continue; }
+      for (let from = 0; from < found.length; from += QUEUE_LIMITS.filesPerAdd) {
+        const step = await queue.add(found.slice(from, from + QUEUE_LIMITS.filesPerAdd));
+        added.push(...step.added);
+        duplicates.push(...step.duplicates.filter(id => !duplicates.includes(id) && !added.includes(id)));
+        rejected.push(...step.rejected);
+        truncated += step.truncated;
+        if (step.truncated) { truncated += Math.max(0, found.length - from - QUEUE_LIMITS.filesPerAdd); break; }
+      }
+    }
+    // Finished items made room, so more may have been added than the queue still keeps.
+    return { added: added.slice(-QUEUE_LIMITS.items), duplicates: duplicates.slice(0, QUEUE_LIMITS.items), rejected: rejected.slice(0, QUEUE_LIMITS.items), truncated, folders: folders.length };
+  };
+
   return {
     getSnapshot: async () => {
       detect();
@@ -208,17 +221,21 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
       const dropped = await resolveDroppedMediaPaths(paths, dependencies.drop);
       const rejected: AddFilesResult['rejected'] = [];
       const accepted: string[] = [];
-      for (const entry of dropped) {
+      const folders: string[] = [];
+      for (const [index, entry] of dropped.entries()) {
         if (entry.ok) accepted.push(entry.path);
+        else if (entry.code === 'folder_not_supported') folders.push(paths[index]);
         else rejected.push({ displayName: entry.displayName, code: entry.code });
       }
       const result = accepted.length ? await queue.add(accepted) : nothingAdded();
-      return { ...result, rejected: [...rejected, ...result.rejected] };
+      return addFolders({ ...result, rejected: [...rejected, ...result.rejected] }, folders);
     },
     pickFiles: async ({ filter }) => {
-      const selection = await showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: pickFileFilters(filter) });
+      const selection = await showOpenDialog(filter === 'folder' ? { properties: ['openDirectory', 'multiSelections'] }
+        : { properties: ['openFile', 'multiSelections'], filters: pickFileFilters(filter) });
       if (selection.canceled || !selection.filePaths.length) return nothingAdded();
       detect();
+      if (filter === 'folder') return addFolders(nothingAdded(), selection.filePaths);
       return queue.add(selection.filePaths);
     },
     pickOutputDirectory: async () => {

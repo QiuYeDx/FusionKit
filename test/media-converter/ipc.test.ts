@@ -392,7 +392,7 @@ describe('media converter IPC: adding files', () => {
     expect(addFilesResultSchema.safeParse((result as { value: unknown }).value).success).toBe(true);
   });
 
-  it('refuses a dropped folder, a missing file and a link, and adds the rest', async () => {
+  it('refuses a dropped folder without media, a missing file and a link, and adds the rest', async () => {
     const h = await harness('drop-codes', ['a.mp4', 'target.mp4']);
     const folder = path.join(h.media, 'Season 1');
     await mkdir(folder);
@@ -406,9 +406,9 @@ describe('media converter IPC: adding files', () => {
     const value = addFilesResultSchema.parse((result as { value: unknown }).value);
     expect(value.added).toHaveLength(1);
     expect(value.rejected).toEqual([
-      { displayName: 'Season 1', code: 'folder_not_supported' },
       { displayName: 'gone.mp4', code: 'file_unavailable' },
       ...(linked ? [{ displayName: 'link.mp4', code: 'not_a_regular_file' }] : []),
+      { displayName: 'Season 1', code: 'folder_not_supported' },
     ]);
     await h.queue.drain();
     const items = (await h.snapshot()).items;
@@ -416,6 +416,32 @@ describe('media converter IPC: adding files', () => {
     // The same file again is a duplicate: its existing item, no new one.
     const again = await h.api().addDroppedFiles(dropOf(['a.mp4', h.file('a.mp4')]));
     expect(again).toEqual({ ok: true, value: { added: [], duplicates: value.added, rejected: [], truncated: 0 } });
+  });
+
+  it('adds the media files of a dropped or chosen folder by name, without hidden and other files', async () => {
+    const h = await harness('drop-folder', ['single.mp4']);
+    const folder = path.join(h.media, 'Season 1');
+    await mkdir(path.join(folder, 'extras'), { recursive: true });
+    await mkdir(path.join(folder, '.Trashes'));
+    for (const name of ['e10.mp4', 'e2.MKV', '._e2.MKV', 'notes.txt', 'extras/song.flac', '.Trashes/old.mp4']) await writeFile(path.join(folder, name), name);
+    await writeFile(path.join(folder, 'source.ts'), 'export {};');
+    await writeFile(path.join(folder, 'tv.ts'), Buffer.concat([Buffer.from([0x47]), Buffer.alloc(187)]));
+    const result = await h.api().addDroppedFiles(dropOf(['Season 1', folder], ['single.mp4', h.file('single.mp4')]));
+    const value = addFilesResultSchema.parse((result as { value: unknown }).value);
+    expect(value).toMatchObject({ duplicates: [], rejected: [], truncated: 0, folders: 1 });
+    await h.queue.drain();
+    expect((await h.snapshot()).items.map(item => item.displayName)).toEqual(['single.mp4', 'e2.MKV', 'e10.mp4', 'tv.ts', 'song.flac']);
+  });
+
+  it('takes more than one add from a folder, up to what the queue keeps', async () => {
+    const h = await harness('drop-many', []);
+    const folder = path.join(h.media, 'camera');
+    await mkdir(folder);
+    await Promise.all(Array.from({ length: 510 }, (_, i) => writeFile(path.join(folder, `clip ${i}.mp4`), String(i))));
+    const value = addFilesResultSchema.parse((await h.api().addDroppedFiles(dropOf(['camera', folder])) as { value: unknown }).value);
+    expect(value.added).toHaveLength(500);
+    expect(value).toMatchObject({ truncated: 10, folders: 1, rejected: [] });
+    await h.queue.drain();
   });
 
   it('refuses only the %TEMP% copy the resolver cannot trace, and adds the file dropped with it', async () => {

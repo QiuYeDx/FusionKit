@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, open, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { EngineReasonCode } from '../../../../src/media-converter/contract';
+import { collectTypedPaths } from '../../fs/typed-paths';
 import { resolveDroppedInputPaths, type NativeInputSelection } from '../../subtitle-studio/drop-input-service';
 import { localSubtitleFileIdentityFromBigIntStats, sameLocalSubtitleFilesystemObjectIdentity, snapshotLocalSubtitleFilesystemObjectIdentity,
   type LocalSubtitleFilesystemObjectIdentity } from '../../subtitle-studio/transcription/native/filesystem-object-identity';
@@ -267,6 +268,48 @@ export async function resolveDroppedMediaPaths(paths: readonly string[], options
   }
   const temp = await canonicalPath(options.tempDirectory ?? os.tmpdir(), platform);
   return Promise.all(selections.map((selection, index) => settleDrop(paths[index], selection, temp, platform)));
+}
+
+/** Extensions the dialog offers; ffprobe decides what a file really is, whatever its extension. */
+export const PICK_FILE_EXTENSIONS = Object.freeze({
+  video: Object.freeze(['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'wmv', 'asf', 'flv', 'f4v', 'ts', 'mts', 'm2ts', 'm2t', 'mpg', 'mpeg', 'm2v', 'vob',
+    '3gp', '3g2', 'mxf', 'rm', 'rmvb', 'ogv', 'h264', '264', 'hevc', '265']),
+  audio: Object.freeze(['mp3', 'm4a', 'm4b', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff', 'aifc', 'ape', 'amr', 'ac3', 'eac3', 'dts',
+    'caf', 'wv', 'tta', 'mka', 'w64', 'ra']),
+});
+
+/** How many files of one folder are looked at; the queue keeps far fewer. */
+const FOLDER_FILES = 5000;
+const MEDIA_EXTENSIONS = [...PICK_FILE_EXTENSIONS.video, ...PICK_FILE_EXTENSIONS.audio];
+/** Folders of the system, met when a whole drive is chosen. */
+const SYSTEM_FOLDERS = new Set(['$recycle.bin', 'system volume information']);
+
+/** Video in a `.ts` or `.mts` file, which are the names of TypeScript sources too: its packets begin with 0x47. */
+async function isTransportStream(file: string) {
+  const handle = await open(file, 'r').catch(() => null);
+  if (!handle) return false;
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(5), 0, 5, 0);
+    // Cameras put four bytes of time in front of each packet.
+    return bytesRead === 5 && (buffer[0] === 0x47 || buffer[4] === 0x47);
+  } catch { return false; } finally { await handle.close(); }
+}
+
+/**
+ * The media files in a folder and the folders inside it, by name; links are not followed. Hidden files
+ * are left out: on a memory card or a network drive macOS keeps a `._clip.mp4` beside every `clip.mp4`.
+ */
+export async function mediaFilesIn(folder: string, options: DropResolveOptions = {}): Promise<string[] | { code: InputRejectionCode }> {
+  const platform = options.platform ?? process.platform;
+  if (await readInputState(folder) !== 'folder_not_supported') return { code: 'file_unavailable' };
+  // What an archive unpacks on the way to a drop is deleted soon after.
+  if (isInside(await canonicalPath(options.tempDirectory ?? os.tmpdir(), platform), await canonicalPath(folder, platform))) return { code: 'temporary_copy_unresolved' };
+  const found = await collectTypedPaths([folder], { extensions: MEDIA_EXTENSIONS, recursive: true, limit: FOLDER_FILES });
+  const visible = found.flatMap(entry => entry.path === undefined || path.relative(folder, entry.path).split(/[\\/]/)
+    .some(name => name.startsWith('.') || SYSTEM_FOLDERS.has(name.toLowerCase())) ? [] : [entry.path]);
+  const files: string[] = [];
+  for (const file of visible) if (!/\.m?ts$/i.test(file) || await isTransportStream(file)) files.push(file);
+  return files.length ? files : { code: 'folder_not_supported' };
 }
 
 async function settleDrop(requested: string, selection: NativeInputSelection, temp: string, platform: NodeJS.Platform | string): Promise<DroppedInput> {

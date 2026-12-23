@@ -7,19 +7,20 @@
   },
   "upload": {
     "title": "添加音视频文件",
-    "hint": "拖入视频或音频文件，或点「选择文件」，可一次添加多个",
+    "hint": "拖入视频、音频文件或整个文件夹，也可以点「选择文件」",
     "choose": "选择文件",
     "unavailable": "暂时无法添加文件：{{reason}}。{{advice}}",
     "added": "已加入 {{count}} 个文件",
     "added_one": "已加入 {{count}} 个文件",
-    "hint_more": "可以继续拖入或选择文件，一次最多 100 个",
+    "hint_more": "可以继续拖入文件或文件夹；单独选择文件时一次最多 100 个",
     "drop_label": "松开以加入音视频转换",
     "drop_hint": "松开即可加入列表",
     "filter_menu": "按类型选择文件",
     "filter": {
       "video": "只选视频文件",
       "audio": "只选音频文件",
-      "all": "所有音视频文件"
+      "all": "所有音视频文件",
+      "folder": "选择文件夹"
     }
   },
   "settings": {
@@ -195,13 +196,13 @@
     "queue_full": "列表已满（最多 500 个），另有 {{count}} 个文件没有加入。",
     "queue_full_one": "列表已满（最多 500 个），另有 {{count}} 个文件没有加入。",
     "rejected": {
-      "folder_not_supported": "「{{name}}」是文件夹：暂不支持文件夹，请选择其中的文件。",
+      "folder_not_supported": "「{{name}}」里没有音视频文件。",
       "temporary_copy_unresolved": "「{{name}}」是临时副本，找不到原文件：请先解压，或用选择文件添加。",
       "file_unavailable": "「{{name}}」无法读取：找不到它在磁盘上的位置，请用选择文件添加。",
       "not_a_regular_file": "「{{name}}」不是普通文件，没有加入：请选择实际的音视频文件。"
     },
     "rejected_many": {
-      "folder_not_supported": "{{count}} 个文件夹没有加入（{{names}}）：暂不支持文件夹，请选择其中的文件。",
+      "folder_not_supported": "{{count}} 个文件夹里没有音视频文件：{{names}}。",
       "temporary_copy_unresolved": "{{count}} 个临时副本找不到原文件（{{names}}）：请先解压，或用选择文件添加。",
       "file_unavailable": "{{count}} 个文件无法读取（{{names}}）：请用选择文件添加。",
       "not_a_regular_file": "{{count}} 个项目不是普通文件，没有加入（{{names}}）：请选择实际的音视频文件。"

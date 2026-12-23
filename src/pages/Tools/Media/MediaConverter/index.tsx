@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { FileAudio, FilePlay, Files, Info, ListFilter, MonitorX, TriangleAlert, X } from "lucide-react";
+import { FolderOpen, FileAudio, FilePlay, Files, Info, ListFilter, MonitorX, TriangleAlert, X } from "lucide-react";
 import { DialogMotionRegion } from "@/components/qiuye-ui/dialog-motion";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import { Button } from "@/components/ui/button";
@@ -70,6 +70,8 @@ interface AddOutcome {
  */
 function splitTruncated(result: AddFilesResult): { truncated: number; queueFull: number } {
   const offered = result.added.length + result.duplicates.length + result.rejected.length + result.truncated;
+  // Folders are not held to it.
+  if (result.folders) return { truncated: 0, queueFull: result.truncated };
   const truncated = Math.min(result.truncated, Math.max(0, offered - QUEUE_LIMITS.filesPerAdd));
   return { truncated, queueFull: result.truncated - truncated };
 }
@@ -184,7 +186,7 @@ function MediaConverterWorkbench({ title, description }: { title: string; descri
   </div>;
 }
 
-const FILTER_ICONS = { video: FilePlay, audio: FileAudio, all: Files } as const satisfies Record<PickFileFilter, unknown>;
+const FILTER_ICONS = { video: FilePlay, audio: FileAudio, all: Files, folder: FolderOpen } as const satisfies Record<PickFileFilter, unknown>;
 
 /**
  * Adding files through the main-process dialog, every media type at once or, from the menu, only

@@ -7,19 +7,20 @@
   },
   "upload": {
     "title": "加入影音檔案",
-    "hint": "拖入影片或音訊檔案，或點「選擇檔案」，可一次加入多個",
+    "hint": "拖入影片、音訊檔案或整個資料夾，也可以點「選擇檔案」",
     "choose": "選擇檔案",
     "unavailable": "暫時無法加入檔案：{{reason}}。{{advice}}",
     "added": "已加入 {{count}} 個檔案",
     "added_one": "已加入 {{count}} 個檔案",
-    "hint_more": "可以繼續拖入或選擇檔案，一次最多 100 個",
+    "hint_more": "可以繼續拖入檔案或資料夾；單獨選擇檔案時一次最多 100 個",
     "drop_label": "放開以加入影音轉換",
     "drop_hint": "放開即可加入清單",
     "filter_menu": "依類型選擇檔案",
     "filter": {
       "video": "只選影片檔案",
       "audio": "只選音訊檔案",
-      "all": "所有影音檔案"
+      "all": "所有影音檔案",
+      "folder": "選擇資料夾"
     }
   },
   "settings": {
@@ -195,13 +196,13 @@
     "queue_full": "清單已滿（最多 500 個），另有 {{count}} 個檔案沒有加入。",
     "queue_full_one": "清單已滿（最多 500 個），另有 {{count}} 個檔案沒有加入。",
     "rejected": {
-      "folder_not_supported": "「{{name}}」是資料夾：暫不支援資料夾，請選擇其中的檔案。",
+      "folder_not_supported": "「{{name}}」裡沒有音訊或影片檔案。",
       "temporary_copy_unresolved": "「{{name}}」是暫存副本，找不到原始檔案：請先解壓縮，或用選擇檔案加入。",
       "file_unavailable": "「{{name}}」無法讀取：找不到它在磁碟上的位置，請用選擇檔案加入。",
       "not_a_regular_file": "「{{name}}」不是一般檔案，沒有加入：請選擇實際的影音檔案。"
     },
     "rejected_many": {
-      "folder_not_supported": "{{count}} 個資料夾沒有加入（{{names}}）：暫不支援資料夾，請選擇其中的檔案。",
+      "folder_not_supported": "{{count}} 個資料夾裡沒有音訊或影片檔案：{{names}}。",
       "temporary_copy_unresolved": "{{count}} 個暫存副本找不到原始檔案（{{names}}）：請先解壓縮，或用選擇檔案加入。",
       "file_unavailable": "{{count}} 個檔案無法讀取（{{names}}）：請用選擇檔案加入。",
       "not_a_regular_file": "{{count}} 個項目不是一般檔案，沒有加入（{{names}}）：請選擇實際的影音檔案。"

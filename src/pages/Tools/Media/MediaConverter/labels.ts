@@ -190,6 +190,7 @@ export const PICK_FILTER_LABELS = {
   video: "upload.filter.video",
   audio: "upload.filter.audio",
   all: "upload.filter.all",
+  folder: "upload.filter.folder",
 } as const satisfies Record<PickFileFilter, string>;
 
 type AddRejectionCode = AddFilesResult["rejected"][number]["code"];

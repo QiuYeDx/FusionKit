@@ -821,15 +821,18 @@ export const startResultSchema = z.strictObject({
 export type StartResult = z.infer<typeof startResultSchema>;
 
 export const addFilesResultSchema = z.strictObject({
-  added: z.array(itemIdSchema).max(QUEUE_LIMITS.filesPerAdd),
+  added: z.array(itemIdSchema).max(QUEUE_LIMITS.items),
   /** Files already in the queue (by identity): their existing items. */
-  duplicates: z.array(itemIdSchema).max(QUEUE_LIMITS.filesPerAdd),
+  duplicates: z.array(itemIdSchema).max(QUEUE_LIMITS.items),
   rejected: z.array(z.strictObject({
     displayName,
+    // `folder_not_supported`: a folder without a media file in it.
     code: engineReasonCodeSchema.extract(['folder_not_supported', 'not_a_regular_file', 'file_unavailable', 'temporary_copy_unresolved']),
-  })).max(QUEUE_LIMITS.filesPerAdd),
+  })).max(QUEUE_LIMITS.items),
   /** Files not added: past the 100 of one add, or beyond the 500 items the queue keeps. */
   truncated: count,
+  /** Folders whose files were added. The 100 of one add do not apply to those: only the queue's own limit does. */
+  folders: count.optional(),
 });
 export type AddFilesResult = z.infer<typeof addFilesResultSchema>;
 
@@ -840,7 +843,7 @@ export type AddFilesResult = z.infer<typeof addFilesResultSchema>;
 // a drop's paths are taken by the preload from the dropped `File`s, and the dialogs run in the main process.
 
 /** What `pick-files` offers in the main-process dialog. */
-export const PICK_FILE_FILTERS = ['video', 'audio', 'all'] as const;
+export const PICK_FILE_FILTERS = ['video', 'audio', 'all', 'folder'] as const;
 export type PickFileFilter = (typeof PICK_FILE_FILTERS)[number];
 
 /** A path the preload read from a dropped `File`; the main process checks it again (fully qualified, a regular file, not a %TEMP% copy). */

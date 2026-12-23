@@ -11,9 +11,8 @@ import {
 } from '../../../../src/media-converter/contract';
 import { collectTypedPaths } from '../../fs/typed-paths';
 import type { MediaCapabilities } from '../engine/capabilities';
-import { fullyQualifiedPath, readInputState, type InputFileState } from '../engine/inputs';
+import { PICK_FILE_EXTENSIONS, fullyQualifiedPath, readInputState, type InputFileState } from '../engine/inputs';
 import type { ProbeOutcome } from '../engine/probe';
-import { PICK_FILE_EXTENSIONS } from '../ipc';
 import { buildPlan } from '../plan/stream-plan';
 import { outputTargets, type MediaQueue, type PlannedFile } from '../queue/queue';
 import { MediaQueueError, type QueuePlanner } from '../queue/types';
