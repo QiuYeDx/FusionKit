@@ -23,7 +23,7 @@ vi.mock("@/i18n", () => ({ default: { t: (key: string, args?: { error?: string }
 import useAgentStore from "@/store/agent/useAgentStore";
 import useWebLookupStore from "@/store/useWebLookupStore";
 import { patchActiveSlot } from "@/store/agent/agent-store-test-utils";
-import { abortCurrentStream, abortSessionTurn, handleUserMessage, isSessionRunning, onTurnEnd, reportUiEvent } from "./orchestrator";
+import { abortCurrentStream, abortSessionTurn, handleUserMessage, retryFailedReply, isSessionRunning, onTurnEnd, reportUiEvent } from "./orchestrator";
 import { sessionOfSignal } from "./turn-context";
 import { registerPageContext, usePageContextStore } from "./page-context";
 
@@ -313,6 +313,31 @@ describe("Agent turn ownership and receipts", () => {
     mocks.chat.mockReturnValue(turn((async function* () { throw new Error("odd failure"); yield* []; })()));
     await handleUserMessage("second");
     expect(useAgentStore.getState().session.messages.at(-1)).not.toHaveProperty("failure");
+  });
+
+  it("sends a failed request again in its place, and asks to go on once tools have run", async () => {
+    const failing = () => turn((async function* () { throw new Error("odd failure"); yield* []; })());
+    mocks.chat.mockImplementation(failing);
+    await handleUserMessage("translate this");
+    expect(useAgentStore.getState().session.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+    const sent = mocks.chat.mock.calls.length;
+    retryFailedReply();
+    await vi.waitFor(() => expect(useAgentStore.getState().session.messages).toHaveLength(2));
+    expect(mocks.chat.mock.calls.length).toBe(sent + 1);
+    const again = useAgentStore.getState().session.messages;
+    expect(again.map((message) => message.role)).toEqual(["user", "assistant"]);
+    expect(again[0].content).toBe("translate this");
+
+    // Something already ran in the failed turn: nothing is taken back, the agent goes on from there.
+    const store = useAgentStore.getState();
+    store.removeMessages([again[1].id]);
+    store.addMessages([{ ...again[1], id: "step", content: "Imported the file." }, { ...again[1], id: "failed" }]);
+    retryFailedReply();
+    await vi.waitFor(() => expect(useAgentStore.getState().session.messages).toHaveLength(5));
+    const after = useAgentStore.getState().session.messages;
+    expect(after.slice(0, 3).map((message) => message.id)).toEqual([again[0].id, "step", "failed"]);
+    expect(after[3]).toMatchObject({ role: "user" });
+    expect(after[3].content).not.toBe("translate this");
   });
 
   it("restores the composer when stopping an abort-aware tool request", async () => {

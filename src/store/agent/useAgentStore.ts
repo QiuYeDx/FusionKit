@@ -69,6 +69,8 @@ export interface UsageRecord {
 export interface SessionActions {
   addMessage: (message: AgentMessage) => void;
   addMessages: (messages: AgentMessage[]) => void;
+  /** Takes messages back, such as a failed request that is sent again. */
+  removeMessages: (messageIds: readonly string[]) => void;
   setStatus: (status: AgentSessionStatus) => void;
   updatePlan: (input: AgentPlanInput) => AgentPlan;
   interruptPlan: (reason?: string) => void;
@@ -326,6 +328,9 @@ const useAgentStore = create<AgentStore>()(
             session: touch(titledByFirstMessage(current.session, messages), { messages: [...current.session.messages, ...messages] }),
             ...unreadIf(id, state, messages.filter((message) => message.role === "assistant").map((message) => message.content).join("")),
           })),
+          removeMessages: (messageIds) => patch(id, (current) => ({
+            session: touch(current.session, { messages: current.session.messages.filter((message) => !messageIds.includes(message.id)) }),
+          })),
           setStatus: (status) => patch(id, (current) => current.session.status === status ? null : { session: { ...current.session, status } }),
           updatePlan: (input) => {
             const plan = createAgentPlan(input, slot()?.session.plan);
@@ -499,6 +504,7 @@ const useAgentStore = create<AgentStore>()(
 
         addMessage: (message) => active().addMessage(message),
         addMessages: (messages) => active().addMessages(messages),
+        removeMessages: (messageIds) => active().removeMessages(messageIds),
         setStatus: (status) => active().setStatus(status),
         updatePlan: (input) => active().updatePlan(input),
         interruptPlan: (reason) => active().interruptPlan(reason),

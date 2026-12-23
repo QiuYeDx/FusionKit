@@ -1,4 +1,4 @@
-import { AlertTriangle, CircleHelp, ExternalLink, Globe, Settings, Wallet } from "lucide-react";
+import { AlertTriangle, CircleHelp, ExternalLink, Globe, RotateCw, Settings, Wallet } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import type { ModelErrorCategory } from "@/lib/model-error-category";
@@ -41,12 +41,14 @@ export interface ModelErrorGuideProps {
   detail?: string;
   /** Whose words the detail are: the service's answer (default) or what the connection reported. */
   detailSource?: "service" | "connection";
+  /** Tries the failed request again, once the user has dealt with the cause. */
+  onRetry?: () => void;
   className?: string;
   testId?: string;
 }
 
 /** Why a model request failed and what to do next, with a button for that step. */
-export function ModelErrorGuide({ category, profile, onBeforeAction, hideCause, excludeActions, context, cause, next, detail, detailSource = "service", className, testId = "model-error-guide" }: ModelErrorGuideProps) {
+export function ModelErrorGuide({ category, profile, onBeforeAction, hideCause, excludeActions, context, cause, next, detail, detailSource = "service", onRetry, className, testId = "model-error-guide" }: ModelErrorGuideProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const guide = modelErrorGuide(category, profile, context);
@@ -73,7 +75,7 @@ export function ModelErrorGuide({ category, profile, onBeforeAction, hideCause, 
             {t(detailSource === "connection" ? "common:model_error.connection_detail" : "common:model_error.detail", { detail })}
           </p>
         )}
-        {actions.length > 0 && (
+        {(actions.length > 0 || onRetry) && (
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             {actions.map((kind) => {
               const Icon = ACTION_ICONS[kind];
@@ -84,6 +86,9 @@ export function ModelErrorGuide({ category, profile, onBeforeAction, hideCause, 
                 </Button>
               );
             })}
+            {onRetry && <Button type="button" variant="outline" size="xs" data-action="retry" onClick={onRetry} className="bg-background/80 text-foreground">
+              <RotateCw />{t("common:model_error.actions.retry")}
+            </Button>}
           </div>
         )}
       </div>

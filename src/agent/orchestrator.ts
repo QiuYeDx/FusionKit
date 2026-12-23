@@ -335,6 +335,23 @@ export function submitUserMessage(content: string, options: { now?: boolean; ses
   return "queued";
 }
 
+/**
+ * Tries again after a reply that failed. A request that did nothing yet is simply sent again in place of the
+ * failed exchange; once tools have run, the agent is asked to go on from there, so that no step runs twice.
+ */
+export function retryFailedReply(sessionId = useAgentStore.getState().activeSessionId): void {
+  const slot = useAgentStore.getState().slots[sessionId];
+  if (!slot || turns.has(sessionId)) return;
+  const [request, reply] = slot.session.messages.slice(-2);
+  if (reply?.role !== "assistant" || !(reply.failure || slot.session.status === "error")) return;
+  if (request.role === "user") {
+    useAgentStore.getState().forSession(sessionId).removeMessages([request.id, reply.id]);
+    void runTurn(sessionId, { ...request, id: generateId(), timestamp: Date.now() });
+    return;
+  }
+  void runTurn(sessionId, userMessage(i18n.t("home:agent_retry_prompt")));
+}
+
 /** A queued message goes out now: the running reply is stopped first. */
 export function sendQueuedMessageNow(messageId: string, sessionId = useAgentStore.getState().activeSessionId): void {
   const store = useAgentStore.getState().forSession(sessionId);

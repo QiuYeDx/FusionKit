@@ -192,6 +192,7 @@
       "next_test": "少し待ってからもう一度お試しください。それでも失敗する場合は、下のサービスの応答を参考に設定を確認してください。"
     },
     "actions": {
+      "retry": "再試行",
       "open_model_settings": "モデル設定を開く",
       "open_network_settings": "ネットワーク設定を開く",
       "open_deepseek_keys": "新しいキーを取得",

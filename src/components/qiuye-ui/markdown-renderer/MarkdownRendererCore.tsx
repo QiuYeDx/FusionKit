@@ -161,7 +161,6 @@ export function MarkdownRendererCore({
       "function",
       isDark ? "#d2a8ff" : "#8250df",
     );
-    const inlineColor = getSyntaxColor(resolved, "string", accent);
     const muted = getSyntaxColor(resolved, "comment", vars.lnColor);
     const shadowAlpha = alphaFromMode(isDark, 0.3, 0.12);
     const fullscreenShadowAlpha = alphaFromMode(isDark, 0.45, 0.16);
@@ -175,7 +174,8 @@ export function MarkdownRendererCore({
       "--qv-md-accent": accent,
       "--qv-md-secondary": secondary,
       "--qv-md-inline-bg": vars.hover,
-      "--qv-md-inline-color": inlineColor,
+      // Inline code is read as part of the sentence, on the page's own background: theme colours can be too faint there.
+      "--qv-md-inline-color": "currentColor",
       "--qv-md-inline-border": vars.border,
       "--qv-md-mermaid-bg": mermaid.bg,
       "--qv-md-mermaid-border": mermaid.border,

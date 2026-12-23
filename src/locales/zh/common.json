@@ -192,6 +192,7 @@
       "next_test": "稍后再试一次；仍然失败的话，可以对照下面服务返回的信息检查配置。"
     },
     "actions": {
+      "retry": "重试",
       "open_model_settings": "打开模型设置",
       "open_network_settings": "打开网络设置",
       "open_deepseek_keys": "获取新的 Key",

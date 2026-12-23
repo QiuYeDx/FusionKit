@@ -3,10 +3,10 @@ import { useTranslation } from "react-i18next";
 import type { NavigateFunction } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";
 import AgentOrb from "@/components/agent-orb/AgentOrb";
-import { Check, CheckCircle2, Copy, ListPlus, MessageSquareMore, PauseCircle, XCircle, Zap } from "lucide-react";
+import { Check, CheckCircle2, Copy, ListPlus, MessageSquareMore, PauseCircle, RotateCw, XCircle, Zap } from "lucide-react";
 import useAgentStore from "@/store/agent/useAgentStore";
 import { usePreparedActionsStore } from "@/agent/prepared-actions";
-import { reportUiEvent } from "@/agent/orchestrator";
+import { reportUiEvent, retryFailedReply } from "@/agent/orchestrator";
 import { AgentToolGroup } from "./components/AgentToolCall";
 import AgentPlanPanel from "./components/AgentPlanPanel";
 import AgentPreparedActions, { AgentPreparedActionCard } from "./components/AgentPreparedActions";
@@ -269,8 +269,11 @@ export function ConversationFeed({ contexts, onCheckProgress, canCheckProgress }
   // While the reply is still being written, the turn's decision cards wait below it.
   let split = items.length;
   if (isStreaming) while (split > 0 && DECISION_KINDS.has(items[split - 1].kind)) split--;
+  const last = messages.at(-1);
+  // Only the newest reply can be tried again, and a failure without a known cause has no card to hold the button.
+  const retryId = !isStreaming && last?.role === "assistant" && (last.failure || session.status === "error") ? last.id : undefined;
   const render = (item: FeedItem) => <FeedItemView key={item.key} item={item} contexts={contexts} pendingNamePlanId={pendingNamePlanId}
-    pendingExecution={pendingExecution} busy={isStreaming} />;
+    pendingExecution={pendingExecution} busy={isStreaming} retryId={retryId} />;
   return <>
     {items.slice(0, split).map(render)}
     {isStreaming && <StreamingAssistant widgetContext={contexts.streamingWidgetContext} />}
@@ -280,17 +283,18 @@ export function ConversationFeed({ contexts, onCheckProgress, canCheckProgress }
   </>;
 }
 
-function FeedItemView({ item, contexts, pendingNamePlanId, pendingExecution, busy }: {
+function FeedItemView({ item, contexts, pendingNamePlanId, pendingExecution, busy, retryId }: {
   item: FeedItem;
   contexts: AgentWidgetContexts;
   pendingNamePlanId?: string;
   pendingExecution: PendingExecution | null;
   busy: boolean;
+  retryId?: string;
 }) {
   switch (item.kind) {
     case "user": return <UserMessage message={item.message} />;
     case "event": return <UiEventLine message={item.message} />;
-    case "text": return <AssistantText message={item.message} widgetContext={contexts.widgetContext} />;
+    case "text": return <AssistantText message={item.message} widgetContext={contexts.widgetContext} canRetry={item.message.id === retryId} />;
     case "tools": return <ToolGroup entries={item.entries} />;
     case "name-plan": {
       const context = isNamePlanResultFor(item.message, pendingNamePlanId) ? contexts.namePlanWidgetContext : contexts.widgetContext;
@@ -313,7 +317,9 @@ const UserMessage = React.memo(function UserMessage({ message }: { message: Agen
   );
 });
 
-const AssistantText = React.memo(function AssistantText({ message, widgetContext }: { message: AgentMessage; widgetContext: MarkdownWidgetContext }) {
+const AssistantText = React.memo(function AssistantText({ message, widgetContext, canRetry }: { message: AgentMessage; widgetContext: MarkdownWidgetContext; canRetry: boolean }) {
+  const { t } = useTranslation();
+  const retry = canRetry ? () => retryFailedReply() : undefined;
   return (
     <div className="min-w-0 text-sm leading-relaxed" data-message-role="assistant">
       <ChatMarkdownRenderer
@@ -322,15 +328,16 @@ const AssistantText = React.memo(function AssistantText({ message, widgetContext
         widgetContext={widgetContext}
         codeBlock={{ colorTheme: "qiuvision" }}
       />
-      {message.failure && <AgentFailureGuide category={message.failure.category} />}
+      {message.failure ? <AgentFailureGuide category={message.failure.category} onRetry={retry} />
+        : retry && <Button type="button" variant="outline" size="xs" className="mt-2" data-testid="agent-retry" onClick={retry}><RotateCw />{t("common:model_error.actions.retry")}</Button>}
     </div>
   );
 });
 
 /** Why the request failed and the next step, under the error the assistant reported. */
-function AgentFailureGuide({ category }: { category: NonNullable<AgentMessage["failure"]>["category"] }) {
+function AgentFailureGuide({ category, onRetry }: { category: NonNullable<AgentMessage["failure"]>["category"]; onRetry?: () => void }) {
   const profile = useModelStore((state) => state.getAgentProfile());
-  return <ModelErrorGuide category={category} profile={profile} className="mt-2" testId="agent-error-guide" />;
+  return <ModelErrorGuide category={category} profile={profile} onRetry={onRetry} className="mt-2" testId="agent-error-guide" />;
 }
 
 const ToolGroup = React.memo(function ToolGroup({ entries }: { entries: ToolEntry[] }) {

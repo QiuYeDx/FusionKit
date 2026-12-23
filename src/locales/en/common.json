@@ -192,6 +192,7 @@
       "next_test": "Try again in a moment. If it still fails, check the profile against what the service said below."
     },
     "actions": {
+      "retry": "Try again",
       "open_model_settings": "Open model settings",
       "open_network_settings": "Open network settings",
       "open_deepseek_keys": "Get a new key",

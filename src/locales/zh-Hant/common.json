@@ -192,6 +192,7 @@
       "next_test": "稍後再試一次；仍然失敗的話，可以對照下面服務回傳的資訊檢查設定。"
     },
     "actions": {
+      "retry": "重試",
       "open_model_settings": "開啟模型設定",
       "open_network_settings": "開啟網路設定",
       "open_deepseek_keys": "取得新的 Key",

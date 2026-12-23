@@ -19,11 +19,12 @@ import {
   Upload,
   ArrowDown,
 } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useAnimate } from "motion/react";
 import useAgentStore from "@/store/agent/useAgentStore";
 import useModelStore from "@/store/useModelStore";
 import { handleUserMessage, abortCurrentStream, submitUserMessage } from "@/agent/orchestrator";
 import { isAgentProfileApiFormatSupported } from "@/agent/api-format-capability";
+import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { settingPath } from "@/pages/Setting/settingNavigation";
 import { helpPath } from "@/pages/Help/helpNavigation";
 import { exportSession, importSession } from "@/agent/session-io";
@@ -109,6 +110,8 @@ function HomeAgent() {
   })));
   const { messages, status } = session;
   const isEmpty = messages.length === 0;
+  const emptyRef = useRef(isEmpty);
+  emptyRef.current = isEmpty;
   // Leaving home hands the conversation to the floating panel, which flies from this column.
   const handoffActive = useRef(false);
   handoffActive.current = !isEmpty || isStreaming;
@@ -185,7 +188,8 @@ function HomeAgent() {
 
       scrollFrameRef.current = requestAnimationFrame(() => {
         scrollFrameRef.current = null;
-        if (!isAtBottomRef.current) return;
+        // The empty page is read from its top; only a conversation follows its end.
+        if (!isAtBottomRef.current || emptyRef.current) return;
         scrollToBottom(behavior);
       });
     },
@@ -213,7 +217,10 @@ function HomeAgent() {
     draftOwner.current = activeSessionId;
     setInput(readSessionDraft(activeSessionId));
     setBottomState(true);
-    requestAnimationFrame(() => scrollToBottom("auto"));
+    requestAnimationFrame(() => {
+      if (emptyRef.current) scrollViewportRef.current?.scrollTo({ top: 0 });
+      else scrollToBottom("auto");
+    });
   }, [activeSessionId, setBottomState, scrollToBottom]);
 
   useEffect(() => {
@@ -380,10 +387,20 @@ function HomeAgent() {
     void handleUserMessage(t("home:plan_check_prompt"));
   };
 
+  // Enter without a usable model: the text stays, and the notice above says what is missing.
+  const [configNotice, animateNotice] = useAnimate<HTMLDivElement>();
+  const reduceMotion = useReducedMotionPreference();
+  const nudgeConfigNotice = () => {
+    if (!configNotice.current) return;
+    configNotice.current.scrollIntoView({ block: "nearest" });
+    void animateNotice(configNotice.current, reduceMotion ? { opacity: [1, 0.4, 1] } : { x: [0, -6, 5, -3, 2, 0] }, { duration: 0.42, ease: "easeOut" });
+  };
+
   // While a reply runs the message waits in the session's queue; now stops the reply and sends it next.
   const handleSend = (now = false) => {
     const trimmed = input.trim();
-    if (!trimmed || !hasAgentConfig || hasUnsupportedAgentApiFormat) return;
+    if (!trimmed) return;
+    if (!hasAgentConfig || hasUnsupportedAgentApiFormat) { nudgeConfigNotice(); return; }
     setSessionFeedback(null);
     rememberInput(trimmed);
     setInput("");
@@ -423,8 +440,9 @@ function HomeAgent() {
       <motion.div
         layout="position"
         transition={EMPTY_STATE_LAYOUT_TRANSITION}
-        className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-smooth-xl border border-amber-500/30 bg-amber-500/5 max-w-md mx-auto mb-4 z-10"
+        className="pointer-events-auto max-w-md mx-auto mb-4 z-10"
       >
+        <div ref={configNotice} role="status" data-testid="agent-config-notice" className="flex items-center gap-3 px-4 py-3 rounded-smooth-xl border border-amber-500/30 bg-amber-500/5">
         <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
         <span className="text-sm text-amber-700 dark:text-amber-400 flex-1">
           {hasUnsupportedAgentApiFormat
@@ -442,6 +460,7 @@ function HomeAgent() {
           <Settings className="h-3 w-3" />
           {t("home:go_settings")}
         </Button>
+        </div>
       </motion.div>
     ) : null;
   const inputCapsule = (
@@ -693,9 +712,9 @@ function HomeAgent() {
           <motion.p
             layout="position"
             transition={EMPTY_STATE_LAYOUT_TRANSITION}
-            className="text-sm text-muted-foreground max-w-sm text-center mb-6 z-10"
+            className="text-sm text-muted-foreground max-w-md text-center text-balance mb-6 z-10"
           >
-            {t("home:home_description")}
+            {t("home:agent_intro")}
           </motion.p>
 
           {agentConfigNotice}
