@@ -11,6 +11,7 @@ import {
 import { SubtitleTranslationDirectoryCapabilityRegistry } from "./translation/directory-capability";
 import { GeneratedSubtitleImportCandidateService } from "./translation/generated-import-candidate";
 import { update } from "./update";
+import { appMenuTemplate } from "./app-menu";
 import {
   installTestWindowMode,
   resolveTestWindowMode,
@@ -250,8 +251,8 @@ async function createWindow() {
       }
     });
 
-    // 设置空菜单，移除默认菜单中的刷新/开发者工具快捷键
-    Menu.setApplicationMenu(Menu.buildFromTemplate([]));
+    // 不带刷新/开发者工具的菜单。macOS 必须保留编辑菜单，否则 ⌘C/⌘V 等按键全部失效
+    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform, app.getPreferredSystemLanguages()[0] ?? app.getLocale())));
   }
 
   // Test actively push message to the Electron-Renderer
