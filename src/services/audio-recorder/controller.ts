@@ -87,6 +87,10 @@ export class RecorderController {
   getDualPeaks = () => this.#dualPeaks;
   #peaks: (readonly [number, number])[] = [];
   #heard = false;
+  /** The peaks during which a mark was set, and how many marks were known by then. */
+  readonly #marked = new WeakSet<object>();
+  #marks = 0;
+  isMarked = (peak: object): boolean => this.#marked.has(peak);
   #load?: Promise<void>;
   #unsubscribe: Array<() => void> = [];
   /** Snapshots that arrive while the first one is being read; the newest wins. */
@@ -168,6 +172,9 @@ export class RecorderController {
       if (this.#dualPeaks.length > WAVEFORM_POINTS) this.#dualPeaks.shift();
     }
     this.#peaks.push(event.peak);
+    const marks = this.#state.snapshot.activeMarks?.length ?? 0;
+    if (marks > this.#marks) for (const peak of [this.#peaks.at(-1), this.#dualPeaks.at(-1)]) if (peak) this.#marked.add(peak);
+    this.#marks = marks;
     if (this.#peaks.length > WAVEFORM_POINTS) this.#peaks.splice(0, this.#peaks.length - WAVEFORM_POINTS);
     if (this.#state.snapshot.testingInput ? Math.max(...event.peak) >= 0.008 : event.silentMs === 0) this.#heard = true;
     this.#emitLevel({ recordedMs: event.recordedMs, ...(event.dual ? { dual: event.dual } : {}), peak: event.peak, silentMs: event.silentMs });
@@ -187,6 +194,7 @@ export class RecorderController {
   start = async (request: StartRequest): Promise<void> => { await this.#invoke(api => api.start(request)); };
   pause = async (): Promise<void> => { await this.#invoke(api => api.pause()); };
   resume = async (): Promise<void> => { await this.#invoke(api => api.resume()); };
+  mark = async (): Promise<boolean> => (await this.#invoke(api => api.mark())).marked;
   cancelStart = async (): Promise<void> => { await this.#invoke(api => api.stop({ startingOnly: true })); };
   stop = async (): Promise<void> => { await this.#invoke(api => api.stop()); };
   discardActive = async (): Promise<void> => { await this.#invoke(api => api.discardActive()); };

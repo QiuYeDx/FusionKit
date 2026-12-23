@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cut, duration, editSchema, formatTime, initialEdit, parseTime, RATE, seam, slice, timeline, validEdit } from '../../src/audio-editor/timeline';
+import { cut, duration, editSchema, formatTime, initialEdit, parseTime, RATE, seam, slice, timeline, validEdit, editedAt, splitAt } from '../../src/audio-editor/timeline';
 import { assertLegacyEditorChannelAllowed } from '../../electron/preload/audio-editor-api';
 import { render, type Input } from '../../electron/main/audio-editor/render';
 
@@ -98,4 +98,16 @@ describe('bounded PCM renderer', () => {
     await expect(render(input, base, { start: 0, end: 31 * RATE })).rejects.toThrow();
     expect(run).toHaveBeenCalledTimes(1);
   });
+});
+
+it('finds moments of the source again and splits at them', () => {
+  const edit = { ...initialEdit(100), parts: [{ start: 0, end: 30 }, { start: 50, end: 100 }], glue: [50], cursor: 35, names: [{ at: 60, text: 'B' }] };
+  expect([10, 30, 49, 50, 99, 100].map(at => editedAt(edit.parts, at))).toEqual([10, null, null, 30, 79, null]);
+  const next = splitAt(edit, [70, 10, 40, 50, 0])!;
+  expect(next.parts).toEqual([{ start: 0, end: 10 }, { start: 10, end: 30 }, { start: 50, end: 70 }, { start: 70, end: 100 }]);
+  expect(next.glue).toEqual([]);
+  expect(next.cursor).toBe(35);
+  expect(next.names).toEqual(edit.names);
+  expect(splitAt(next, [70, 10, 40, 50])).toBeNull();
+  expect(splitAt(edit, [40, 0])).toBeNull();
 });

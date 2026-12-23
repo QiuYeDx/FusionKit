@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BetweenVerticalStart, FileAudio, Headphones, Redo2, RotateCcw, Scissors, SkipBack, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
+import { BetweenVerticalStart, FileAudio, Flag, Headphones, Redo2, RotateCcw, Scissors, SkipBack, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
 import type { Project, Track } from "@/audio-editor/contract";
 import { CaptionPanel } from "../VideoTrimmer/CaptionPanel";
 import { StemMixer } from "./StemMixer";
-import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, treated, untreated, type Cut, type Edit } from "@/audio-editor/timeline";
+import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, splitAt, treated, untreated, type Cut, type Edit } from "@/audio-editor/timeline";
 import { activeCue, sourceAt } from "@/media-editing/timeline";
 import { Button } from "@/components/ui/button";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
@@ -51,6 +51,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
   const hasSelection = length(edit.selection) > 0;
   const cursor = playback.position ?? edit.cursor;
   const canDelete = !!cut(edit, "delete");
+  const byMarks = useMemo(() => project.marks ? splitAt(edit, project.marks) : null, [edit, project.marks]);
   const canSplit = !!cut({ ...edit, cursor }, "split");
   const { undo, redo } = history.current;
   const [gain, setGain] = useState<number | null>(null);
@@ -172,7 +173,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         [[mod, "Z"], t("editor.undo")], [[mod, t("editor.key_wheel")], t("editor.key_zoom")], ...(treated(edit) ? [[["B"], t("sound.compare")] as [string[], string]] : []),
       ]}>{t("editor.autosaved")}</ShortcutHints>}>
       <div className="px-4 pt-3 pb-1.5">
-        <Waveform draft={{ ...draft, edit: shown }} curve={original ? undefined : sound.curve?.gains} marks={pauses.marks} cursor={cursor} change={next => setEdit({ ...next, levels: edit.levels, denoise: edit.denoise, leveling: edit.leveling })} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
+        <Waveform draft={{ ...draft, edit: shown }} curve={original ? undefined : sound.curve?.gains} marks={pauses.marks} flags={project.marks} cursor={cursor} change={next => setEdit({ ...next, levels: edit.levels, denoise: edit.denoise, leveling: edit.leveling })} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
           <StudioIconButton label={t("editor.rewind")} onClick={() => { playback.stop(); setEdit({ ...edit, cursor: 0 }); }}><SkipBack /></StudioIconButton>
           <Button size="sm" className="min-w-[76px]" data-testid="editor-play" data-mode={playback.playing ?? "idle"} disabled={blocked} onClick={toggle}>
             <PlayIcon playing={!!playback.playing} />{playback.playing ? t("editor.pause") : t("editor.play")}
@@ -183,6 +184,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         <Button variant="ghost" size="sm" data-testid="editor-preview" disabled={!hasSelection || blocked} onClick={() => void playback.play("selection")}><Headphones />{t("editor.preview")}</Button>
         <Button variant="ghost" size="sm" data-testid="editor-seam" disabled={!canDelete || blocked} onClick={() => void playback.play("seam")}>{t("editor.seam")}</Button>
         <Button variant="outline" size="sm" data-testid="editor-split" disabled={!canSplit} onClick={() => apply("split")}><BetweenVerticalStart />{t("editor.split")}</Button>
+        {project.marks && <Button variant="outline" size="sm" data-testid="editor-split-marks" title={t("editor.split_marks_hint")} disabled={!byMarks} onClick={() => { if (byMarks) commit(byMarks); }}><Flag />{t("editor.split_marks")}</Button>}
         <Button variant="outline" size="sm" data-testid="editor-keep" disabled={!cut(edit, "keep")} onClick={() => apply("keep")}><Scissors />{t("editor.keep")}</Button>
         <Button variant="outline" size="sm" data-testid="editor-delete" disabled={!canDelete} className="text-destructive hover:text-destructive" onClick={() => apply("delete")}><Trash2 />{t("editor.delete")}</Button>
       </SelectionBar>

@@ -13,6 +13,7 @@ export const RECORDER_CHANNELS = {
   start: 'audio-recorder:start',
   pause: 'audio-recorder:pause',
   resume: 'audio-recorder:resume',
+  mark: 'audio-recorder:mark',
   stop: 'audio-recorder:stop',
   discardActive: 'audio-recorder:discard-active',
   pickOutputDirectory: 'audio-recorder:pick-output-directory',

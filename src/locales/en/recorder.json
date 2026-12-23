@@ -186,7 +186,9 @@
     "forget_confirm": "Remove",
     "forget_hint": "Removes only the edit. The original file stays.",
     "forget_error": "Could not remove the edit. Try again.",
-    "reopen_error": "The original file was moved or changed. Click the entry again to locate it."
+    "reopen_error": "The original file was moved or changed. Click the entry again to locate it.",
+    "split_marks": "Split at marks",
+    "split_marks_hint": "Splits at every mark set while recording, ready to save as separate clips"
   },
   "sound": {
     "title": "Sound",
@@ -287,7 +289,8 @@
       "start": "Start recording",
       "pause": "Pause / resume",
       "stop": "Stop and save",
-      "discard": "Discard recording"
+      "discard": "Discard recording",
+      "mark": "Add a mark"
     },
     "none": "Not set",
     "capture": "Press the new keys…",
@@ -332,7 +335,9 @@
     "remaining_hint": "{{time}} left, then the recording stops and is saved.",
     "permission_title": "FusionKit may not record system audio",
     "permission_body": "Allow FusionKit to record system audio in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen FusionKit.",
-    "permission_open": "Open System Settings"
+    "permission_open": "Open System Settings",
+    "mark": "Mark",
+    "mark_hint": "Mark this moment to find it later"
   },
   "list": {
     "title": "Recordings",
@@ -388,7 +393,10 @@
     "more": "More actions",
     "trash_mac": "Move to Trash",
     "trash_title_mac": "Move this file to the Trash?",
-    "trash_description_mac": "The file goes to the Trash and its entry leaves the list."
+    "trash_description_mac": "The file goes to the Trash and its entry leaves the list.",
+    "marks": "{{count}} marks",
+    "marks_one": "{{count}} mark",
+    "mark_at": "Mark {{number}} · {{time}}"
   },
   "warning": {
     "source_ended": "The sound source stopped partway; what came after was not recorded.",
@@ -443,7 +451,8 @@
     "stopped": "Recording stopped, saving…",
     "discardArm": "Press again to discard the recording",
     "discarded": "Recording discarded",
-    "failed": "Could not start recording"
+    "failed": "Could not start recording",
+    "marked": "Mark added"
   },
   "auto_stop": {
     "silence": "Stopped by itself after the quiet you set.",

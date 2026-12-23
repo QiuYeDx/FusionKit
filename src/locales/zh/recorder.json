@@ -186,7 +186,9 @@
     "forget_confirm": "移除",
     "forget_hint": "只移除剪辑进度，原文件不受影响。",
     "forget_error": "未能移除剪辑记录，请重试。",
-    "reopen_error": "原文件已移动或更改。再次点击这条记录，可以重新定位。"
+    "reopen_error": "原文件已移动或更改。再次点击这条记录，可以重新定位。",
+    "split_marks": "按标记分割",
+    "split_marks_hint": "在录音时打的每个标记处分割，方便按片段分别保存"
   },
   "sound": {
     "title": "声音处理",
@@ -287,7 +289,8 @@
       "start": "开始录音",
       "pause": "暂停 / 继续",
       "stop": "停止并保存",
-      "discard": "放弃录音"
+      "discard": "放弃录音",
+      "mark": "打标记"
     },
     "none": "未设置",
     "capture": "按下新的组合键…",
@@ -332,7 +335,9 @@
     "remaining_hint": "还剩 {{time}}，到时自动停止并保存。",
     "permission_title": "没有录制系统音频的权限",
     "permission_body": "请在“系统设置 → 隐私与安全性 → 录屏与系统录音”中允许 FusionKit 录制系统音频，然后重新打开 FusionKit。",
-    "permission_open": "打开系统设置"
+    "permission_open": "打开系统设置",
+    "mark": "标记",
+    "mark_hint": "标记这一刻，之后方便找到"
   },
   "list": {
     "title": "录音记录",
@@ -388,7 +393,10 @@
     "more": "更多操作",
     "trash_mac": "移到废纸篓",
     "trash_title_mac": "把这个文件移到废纸篓？",
-    "trash_description_mac": "文件会被移到废纸篓，列表里的记录也会一并移除。"
+    "trash_description_mac": "文件会被移到废纸篓，列表里的记录也会一并移除。",
+    "marks": "{{count}} 个标记",
+    "marks_one": "{{count}} 个标记",
+    "mark_at": "标记 {{number}} · {{time}}"
   },
   "warning": {
     "source_ended": "录音中途声音来源中断，之后的部分没有录下。",
@@ -443,7 +451,8 @@
     "stopped": "录音已停止，正在保存…",
     "discardArm": "再按一次放弃录音",
     "discarded": "录音已放弃",
-    "failed": "无法开始录音"
+    "failed": "无法开始录音",
+    "marked": "已打标记"
   },
   "auto_stop": {
     "silence": "安静达到设定时间，已自动停止。",

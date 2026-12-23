@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Circle, LoaderCircle, LockKeyhole, Mic, Pause, Play, Square, Trash2, TriangleAlert } from "lucide-react";
+import { Circle, Flag, LoaderCircle, LockKeyhole, Mic, Pause, Play, Square, Trash2, TriangleAlert } from "lucide-react";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { CAPTURE_BIT_DEPTH, CAPTURE_SAMPLE_RATE, INPUT_TEST_MS, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
-import { RowItem, Swap } from "../_shared/controls";
+import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
+import { MOVE, RowItem, Swap } from "../_shared/controls";
 import { DualMixer } from "./DualMixer";
 import { InputPicker } from "./InputPicker";
 import { recorderErrorCodeOf, useRecorderLevel, type RecorderController } from "@/services/audio-recorder/controller";
@@ -101,6 +102,8 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
 
   const waiting = active && snapshot?.waitingForSound === true;
   const mac = isMacRecorder();
+  const marks = snapshot?.activeMarks?.length ?? 0;
+  const reduce = useReducedMotionPreference();
   const silentSeconds = Math.floor(level.silentMs / 1000);
   const quiet = phase === "recording" && !waiting && level.silentMs >= SILENCE_HINT_MS;
   // The settings are locked while recording, so they are the ones this recording runs with (a shortcut uses them too).
@@ -210,6 +213,14 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
               <Button data-testid="recorder-pause" variant="outline" size="lg" disabled={busy} onClick={() => void run("pause", phase === "paused" ? controller.resume : controller.pause)}>
                 {phase === "paused" ? <Play /> : <Pause />}
                 {phase === "paused" ? t("record.resume") : t("record.pause")}
+              </Button>
+            </ShortcutTip></RowItem>}
+            {active && <RowItem key="mark"><ShortcutTip label={t("record.mark_hint")} keys={keysOf("mark")} always>
+              <Button data-testid="recorder-mark" variant="outline" size="lg" disabled={busy || waiting || phase !== "recording"}
+                onClick={() => { controller.mark().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")); }}>
+                <Flag />{t("record.mark")}
+                {marks > 0 && <motion.span key={marks} data-testid="recorder-mark-count" className="min-w-4 rounded-full bg-[color-mix(in_oklab,var(--tool-media)_16%,transparent)] px-1.5 text-[11px] leading-[18px] tabular-nums text-[var(--tool-media)]"
+                  initial={{ scale: reduce ? 1 : 1.35 }} animate={{ scale: 1 }} transition={MOVE}>{marks}</motion.span>}
               </Button>
             </ShortcutTip></RowItem>}
             {testing ? null : phase === "starting" ? (

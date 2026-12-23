@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { mixSchema, gapSchema, roles, RECORDING_FORMATS, autoStopSchema, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
+import { marksSchema, mixSchema, gapSchema, roles, RECORDING_FORMATS, autoStopSchema, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
 
 /**
  * One folder per recording under `<userData>/audio-recorder/sessions/<id>/`: `audio.wav` (the spool)
@@ -31,6 +31,7 @@ export const journalSchema = z.object({
   identities: z.object({ mix: identity.optional(), system: identity.optional(), input: identity.optional() }).strict().optional(),
   gaps: z.array(gapSchema).optional(),
   tracks: z.array(z.enum(roles)).optional(),
+  marks: marksSchema.optional(),
   pauses: z.array(z.number().int().nonnegative()).optional(),
   trackFrames: z.object({ system: z.number(), input: z.number() }).optional(),
   inputLabel: z.string().max(256).optional(),

@@ -10,7 +10,7 @@ export function createAudioEditorApi(ipc: Pick<Electron.IpcRenderer, 'invoke'>, 
   return {
     supported: mediaConverterSupported(process.platform, process.arch),
     resume: () => call('resume'), pick: relink => call('pick', relink),
-    drop: file => call('drop', files.getPathForFile(file)), recording: id => call('recording', id),
+    drop: file => call('drop', files.getPathForFile(file)), recording: (id, marks) => call('recording', { id, marks }),
     recent: () => call('recent'), reopen: request => call('reopen', request), forget: key => call('forget', key),
     save: request => call('save', request), peaks: request => call('peaks', request),
     preview: request => call('preview', request), stopPreview: () => call('stop-preview'),

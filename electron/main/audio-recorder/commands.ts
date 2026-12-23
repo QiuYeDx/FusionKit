@@ -11,7 +11,7 @@ import type { RecorderService } from './service';
 export const DISCARD_CONFIRM_WINDOW_MS = 4_000;
 
 export interface RecorderCommandsOptions {
-  service: Pick<RecorderService, 'start' | 'pause' | 'resume' | 'stop' | 'discardActive' | 'snapshot'>;
+  service: Pick<RecorderService, 'start' | 'pause' | 'resume' | 'mark' | 'stop' | 'discardActive' | 'snapshot'>;
   /** The start settings and messages the page last sent. */
   preferences: () => PreferencesRequest;
   /** Shows a short message the system's way; it must stay silent (a sound would be recorded). */
@@ -49,6 +49,9 @@ export class RecorderCommands {
       case 'pause':
         if (phase === 'recording') { service.pause(); notify(notices.paused); }
         else if (phase === 'paused') { service.resume(); notify(notices.resumed); }
+        return;
+      case 'mark':
+        if (phase === 'recording' && service.mark() && notices.marked) notify(notices.marked);
         return;
       case 'stop':
         if (phase === 'idle') return;

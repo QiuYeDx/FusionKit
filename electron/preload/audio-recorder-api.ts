@@ -36,6 +36,7 @@ export function createAudioRecorderApi(ipc: RecorderIpcRenderer, platform: strin
     start: request => ipc.invoke(C.start, request),
     pause: () => ipc.invoke(C.pause, {}),
     resume: () => ipc.invoke(C.resume, {}),
+    mark: () => ipc.invoke(C.mark, {}),
     stop: request => ipc.invoke(C.stop, request?.startingOnly ? { startingOnly: true } : {}),
     discardActive: () => ipc.invoke(C.discardActive, {}),
     pickOutputDirectory: () => ipc.invoke(C.pickOutputDirectory, {}),

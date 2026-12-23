@@ -71,6 +71,7 @@ const SHORTCUTS: ShortcutsState = {
   enabled: true,
   bindings: {
     start: { accelerator: 'Ctrl+Alt+R', status: 'active' }, pause: { accelerator: 'Ctrl+Alt+P', status: 'active' },
+    mark: { accelerator: 'Ctrl+Alt+M', status: 'active' },
     stop: { accelerator: 'Ctrl+Alt+S', status: 'active' }, discard: { accelerator: 'Ctrl+Alt+D', status: 'unavailable' },
   },
 };

@@ -103,10 +103,10 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               item={item}
               language={language}
               onEdit={() => perform(async () => {
-                await window.audioEditor!.recording(item.id);
+                await window.audioEditor!.recording(item.id, item.marks);
                 navigate(AUDIO_EDITOR_ROUTE);
               })}
-              player={heard?.id === item.id ? <RecordingPlayer url={heard.url} seconds={item.durationMs / 1000} blocked={recording} speed={speed} setSpeed={setSpeed}
+              player={heard?.id === item.id ? <RecordingPlayer url={heard.url} seconds={item.durationMs / 1000} marks={(item.marks ?? []).map(at => at / 1000)} blocked={recording} speed={speed} setSpeed={setSpeed}
                 failed={t("item.play_failed")} onOutside={() => perform(() => controller.open(item.id))} /> : null}
               quiet={recording}
               onPlay={() => { if (heard?.id === item.id) setHeard(null); else perform(async () => setHeard({ id: item.id, ...await controller.listen(item.id) })); }}
@@ -251,6 +251,7 @@ function RecordingRow({ item, language, player, quiet, onRename, onTrack, onEdit
         <span>{t(STATUS_LABELS[item.status])}</span>
         <span aria-hidden>·</span>
         <span>{meta}</span>
+        {item.marks?.length ? <><span aria-hidden>·</span><span data-testid="recorder-item-marks">{t("item.marks", { count: item.marks.length })}</span></> : null}
         <span aria-hidden>·</span>
         <span data-testid="recorder-item-spec" className="tabular-nums">{captureSummary(t, item.capture)}</span>
       </>}

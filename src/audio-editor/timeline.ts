@@ -245,6 +245,25 @@ export function takeOut(edit: Edit, ranges: Span[]): Edit | null {
   return withParts({ ...edit, glue: [...edit.glue, ...glue] }, parts, cursor);
 }
 
+/** Where a moment of the source is in the edit, or null if it was cut out. */
+export function editedAt(parts: Span[], source: number): number | null {
+  const part = timeline(parts).find(p => p.source.start <= source && source < p.source.end);
+  return part ? part.start + source - part.source.start : null;
+}
+
+/** Splits at moments of the source, wherever they are still inside a clip. */
+export function splitAt(edit: Edit, sources: number[]): Edit | null {
+  const at = new Set(sources);
+  const points = Array.from(at).sort((a, b) => a - b);
+  const parts = edit.parts.flatMap(({ start, end }) => {
+    const edges = [start, ...points.filter(point => point > start && point < end), end];
+    return edges.slice(1).map((edge, i) => ({ start: edges[i], end: edge }));
+  });
+  const glue = edit.glue.filter(joint => !at.has(joint));
+  if (parts.length > MAX_PARTS || (parts.length === edit.parts.length && glue.length === edit.glue.length)) return null;
+  return withParts({ ...edit, glue }, parts, edit.cursor);
+}
+
 export function seam(edit: Edit) {
   const next = cut(edit, "delete");
   if (!next) return null;

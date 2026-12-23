@@ -10,7 +10,7 @@ import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
 import { SCOPES, type Draft, type Job, type Project } from '../../../src/audio-editor/contract';
 import { assetPath, assetDirectory } from '../audio-recorder/dual';
-import { BITRATES_KBPS, mixSchema, RECORDING_FORMATS, roles, type Mix } from '../../../src/audio-recorder/contract';
+import { BITRATES_KBPS, marksSchema, MAX_MARKS, mixSchema, RECORDING_FORMATS, roles, type Mix } from '../../../src/audio-recorder/contract';
 import { parseWavHeader } from '../audio-recorder/wav';
 import { BLOCK, clips, silent, validSample, duration, editSchema, initialEdit, length, PREVIEW, RATE, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
@@ -25,7 +25,7 @@ const filePath = z.string().min(1).max(32767).refine(value => path.isAbsolute(va
 const trackIndex = z.number().int().min(0).max(65535);
 const source = z.object({ id: z.string().uuid(), track: trackIndex }).strict();
 const draft = source.extend({ edit: editSchema });
-const saved = z.object({ ...captionFields, mix: mixSchema.optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+const saved = z.object({ ...captionFields, mix: mixSchema.optional(), marks: z.array(z.number().int().nonnegative()).max(MAX_MARKS).optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   track: trackIndex, edit: editSchema, rate: z.literal(RATE) });
 type Linked = { files: Record<'system' | 'input', string>; stamps: string[]; stemFrames: Record<'system' | 'input', number>; frames: number; mix: Mix; key: string };
 type Session = { loudness: Loudness; cache: DecodeCache; linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
@@ -113,11 +113,11 @@ export function registerAudioEditor(options: {
   }
   function persist(session: Session, request: Draft) {
     const { fingerprint, project } = session;
-    return drafts.write(fingerprint, { version: 1, rate: RATE, path: session.path, fingerprint, mix: session.linked?.mix,
+    return drafts.write(fingerprint, { version: 1, rate: RATE, path: session.path, fingerprint, mix: session.linked?.mix, marks: project.marks,
       track: request.track, edit: request.edit }, { fingerprint }, project.captions);
   }
   /** `restore`: only as the source of the last edit, or of the one with this key. */
-  async function load(file: string, restore: boolean | string = false, mix?: Mix) {
+  async function load(file: string, restore: boolean | string = false, mix?: Mix, marks?: number[]) {
     if (opening || exporting) throw new Error('Busy');
     opening = true;
     try {
@@ -149,7 +149,8 @@ export function registerAudioEditor(options: {
       const resume = previous?.fingerprint === key ? previous : null;
       const track = resume ? tracks.find(t => t.index === resume.track) : !video && tracks.length === 1 ? tracks[0] : null;
       if (resume && (!track || !!resume.edit.stems !== !!linked || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
-      const project: Project = { stemFrames: linked?.stemFrames, unlinked: !!config?.keepTracks && !linked,
+      const known = (marks?.length ? marks.map(ms => Math.round(ms * RATE / 1000)) : resume?.marks)?.filter(at => tracks.some(t => at < t.frames));
+      const project: Project = { ...known?.length && { marks: known }, stemFrames: linked?.stemFrames, unlinked: !!config?.keepTracks && !linked,
         captions: resume ? await drafts.captions(key, resume) : undefined, id: randomUUID(), name: path.basename(file), mix: linked?.mix, tracks, video, track: track?.index ?? null,
         edit: resume?.edit ?? (track ? initialEdit(track.frames, linked?.mix) : null) };
       preview?.abort();
@@ -191,7 +192,8 @@ export function registerAudioEditor(options: {
     return file ? load(file, relink) : null;
   });
   handle('drop', filePath, file => load(file));
-  handle('recording', z.string().min(1).max(128), id => load(filePath.parse(options.recording(id)), false, options.recordingMix(id)));
+  handle('recording', z.object({ id: z.string().min(1).max(128), marks: marksSchema.optional() }).strict(), ({ id, marks }) =>
+    load(filePath.parse(options.recording(id)), false, options.recordingMix(id), marks));
   handle('recent', z.undefined(), () => recentEdits(drafts, current?.fingerprint));
   handle('reopen', z.object({ key: digest, relink: z.boolean() }).strict(), async ({ key, relink }) => {
     const file = relink ? await choose(false) : (await readDraft(drafts.draft(key)))?.path;

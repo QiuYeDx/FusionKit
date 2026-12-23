@@ -130,7 +130,11 @@ export const gapSchema = z.object({
   role: z.enum(roles), start: z.number().int().nonnegative(), frames: z.number().int().positive(),
 }).strict();
 export type Gap = z.infer<typeof gapSchema>;
+/** Moments the user marked while recording, in ms of the recording, in order. */
+export const MAX_MARKS = 500;
+export const marksSchema = z.array(z.number().int().nonnegative()).max(MAX_MARKS);
 export const recordingItemSchema = z.object({
+  marks: marksSchema.optional(),
   needsMixChoice: z.boolean().optional(),
   canTrash: z.boolean().optional(),
   cleanupPending: z.boolean().optional(),
@@ -168,12 +172,13 @@ export const outputDirectorySummarySchema = z.object({
 export type OutputDirectorySummary = z.infer<typeof outputDirectorySummarySchema>;
 
 /** What a global shortcut does. `pause` toggles between pausing and resuming; `discard` asks twice. */
-export const SHORTCUT_ACTIONS = ['start', 'pause', 'stop', 'discard'] as const;
+export const SHORTCUT_ACTIONS = ['start', 'pause', 'mark', 'stop', 'discard'] as const;
 export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
 
 export const DEFAULT_SHORTCUTS: Readonly<Record<ShortcutAction, string>> = Object.freeze({
   start: 'Ctrl+Alt+R',
   pause: 'Ctrl+Alt+P',
+  mark: 'Ctrl+Alt+M',
   stop: 'Ctrl+Alt+S',
   discard: 'Ctrl+Alt+D',
 });
@@ -199,6 +204,7 @@ export const shortcutsStateSchema = z.object({
   bindings: z.object({
     start: shortcutBindingSchema,
     pause: shortcutBindingSchema,
+    mark: shortcutBindingSchema,
     stop: shortcutBindingSchema,
     discard: shortcutBindingSchema,
   }).strict(),
@@ -206,6 +212,8 @@ export const shortcutsStateSchema = z.object({
 export type ShortcutsState = z.infer<typeof shortcutsStateSchema>;
 
 export const recorderSnapshotSchema = z.object({
+  /** Those of the running recording. */
+  activeMarks: marksSchema.optional(),
   mix: mixSchema.optional(),
   testingInput: z.boolean().optional(),
   inputLabel: z.string().max(256).optional(),
@@ -268,6 +276,8 @@ export type StartRequest = { mix?: Mix; inputId?: string; format: RecordingForma
  */
 const notice = z.string().min(1).max(120);
 export const shortcutNoticesSchema = z.object({
+  // Absent in what earlier builds stored.
+  marked: notice.optional(),
   started: notice, paused: notice, resumed: notice, stopped: notice, discardArm: notice, discarded: notice, failed: notice,
 }).strict();
 export type ShortcutNotices = z.infer<typeof shortcutNoticesSchema>;
@@ -288,6 +298,7 @@ export const recorderRequestSchemas = {
   start: startRequestSchema,
   pause: emptyRequestSchema,
   resume: emptyRequestSchema,
+  mark: emptyRequestSchema,
   stop: emptyRequestSchema.extend({ startingOnly: z.literal(true).optional() }),
   discardActive: emptyRequestSchema,
   pickOutputDirectory: emptyRequestSchema,
@@ -319,6 +330,8 @@ export interface RecorderValues {
   start: Record<string, never>;
   pause: Record<string, never>;
   resume: Record<string, never>;
+  /** False right after another mark, while waiting for the first sound, and when there are too many. */
+  mark: { marked: boolean };
   stop: Record<string, never>;
   discardActive: Record<string, never>;
   /** False when the dialog was cancelled. */
@@ -359,6 +372,7 @@ export interface RecorderApi {
   start(request: StartRequest): Promise<RecorderResult<RecorderValues['start']>>;
   pause(): Promise<RecorderResult<RecorderValues['pause']>>;
   resume(): Promise<RecorderResult<RecorderValues['resume']>>;
+  mark(): Promise<RecorderResult<RecorderValues['mark']>>;
   stop(request?: { startingOnly: true }): Promise<RecorderResult<RecorderValues['stop']>>;
   discardActive(): Promise<RecorderResult<RecorderValues['discardActive']>>;
   pickOutputDirectory(): Promise<RecorderResult<RecorderValues['pickOutputDirectory']>>;

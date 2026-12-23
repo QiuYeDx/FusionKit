@@ -44,7 +44,9 @@ export function Waveform({ controller, live, className, role }: { role?: 0 | 1; 
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       context.setTransform(scale, 0, 0, scale, 0, 0);
       context.clearRect(0, 0, width, height);
-      context.fillStyle = getComputedStyle(canvas).color;
+      const style = getComputedStyle(canvas);
+      const mark = style.getPropertyValue("--tool-media") || style.color;
+      context.fillStyle = style.color;
       const progress = live && !reduce ? Math.min(1, Math.max(0, (now - arrived) / interval)) : 1;
       const sink = ended === null ? 1 : (1 - Math.min(1, (now - ended) / SETTLE_MS)) ** 3;
       if (ended !== null && now - ended >= SETTLE_MS) { ended = null; shown.current = []; }
@@ -62,6 +64,16 @@ export function Waveform({ controller, live, className, role }: { role?: 0 | 1; 
         context.globalAlpha = peak ? 0.25 + 0.75 * sink : 0.25;
         context.beginPath();
         context.roundRect(x, middle - up, BAR, up + down, BAR / 2);
+        context.fill();
+      }
+      // A line where the user set a mark, running along with the wave.
+      context.globalAlpha = sink;
+      context.fillStyle = mark;
+      for (let i = 0; i < Math.min(count, peaks.length); i++) if (controller.isMarked(peaks[peaks.length - 1 - i])) {
+        const x = width - BAR - i * STEP + slide + BAR / 2;
+        context.fillRect(x - 0.75, 0, 1.5, height);
+        context.beginPath();
+        context.moveTo(x, 0); context.lineTo(x + 8, 4); context.lineTo(x, 8);
         context.fill();
       }
       context.globalAlpha = 1;

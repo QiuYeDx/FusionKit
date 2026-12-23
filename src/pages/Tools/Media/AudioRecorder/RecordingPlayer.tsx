@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsPresent } from "motion/react";
-import { Pause, Play, Volume2 } from "lucide-react";
+import { Flag, Pause, Play, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { showToast } from "@/utils/toast";
@@ -16,8 +16,10 @@ const clock = (seconds: number) => {
 };
 
 /** Plays a recording where it is listed, straight from its file. `blocked`: a recording runs, which must not record this. */
-export function RecordingPlayer({ url, seconds, blocked, speed, setSpeed, onOutside, failed }: {
-  url: string; seconds: number; blocked: boolean; speed: number; setSpeed: (speed: number) => void;
+export function RecordingPlayer({ url, seconds, marks, blocked, speed, setSpeed, onOutside, failed }: {
+  url: string; seconds: number;
+  /** In seconds. */
+  marks: number[]; blocked: boolean; speed: number; setSpeed: (speed: number) => void;
   /** Opens it in the system's player. */
   onOutside: () => void; failed: string;
 }) {
@@ -57,14 +59,27 @@ export function RecordingPlayer({ url, seconds, blocked, speed, setSpeed, onOuts
       onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => jump(0)} onError={() => showToast(failed, "error")} />
     <StudioIconButton data-testid={present ? "recording-toggle" : undefined} label={playing ? t("item.pause") : t("item.play")} disabled={blocked} onClick={toggle}>{playing ? <Pause /> : <Play />}</StudioIconButton>
     <span className="w-10 text-right tabular-nums" data-testid="recording-time">{clock(shown)}</span>
-    <MediaSlider data-testid="recording-seek" aria-label={t("item.position")} aria-valuetext={clock(shown)} className="min-w-24 flex-1" min={0} max={Math.max(0.1, length)} step={0.1} value={Math.min(shown, length)}
+    <span className="relative flex min-w-24 flex-1 items-center">
+    <MediaSlider data-testid="recording-seek" aria-label={t("item.position")} aria-valuetext={clock(shown)} className="w-full" min={0} max={Math.max(0.1, length)} step={0.1} value={Math.min(shown, length)}
       onChange={event => setHeld(+event.target.value)} onPointerUp={event => jump(+event.currentTarget.value)} onKeyUp={event => { if (held !== null) jump(+event.currentTarget.value); }}
       onBlur={event => { if (held !== null) jump(+event.target.value); }} onPointerCancel={() => setHeld(null)} />
+      {marks.map(mark => <i key={mark} aria-hidden className="pointer-events-none absolute -top-0.5 h-1.5 w-0.5 -translate-x-1/2 rounded-full bg-[var(--tool-media)]"
+        style={{ left: `calc(${mark / Math.max(0.1, length) * 100}% + ${(0.5 - mark / Math.max(0.1, length)) * 14}px)` }} />)}
+    </span>
     <span className="w-10 tabular-nums text-muted-foreground">{clock(length)}</span>
     <Select value={String(speed)} onValueChange={value => setSpeed(+value)}>
       <SelectTrigger size="sm" data-testid="recording-speed" aria-label={t("item.speed")} className="h-7 text-xs"><SelectValue /></SelectTrigger>
       <SelectContent>{LISTEN_SPEEDS.map(value => <SelectItem key={value} value={String(value)}>{value}×</SelectItem>)}</SelectContent>
     </Select>
     <Button type="button" size="sm" variant="ghost" data-testid="recording-outside" onClick={() => { audio.current?.pause(); onOutside(); }}><Volume2 />{t("item.play_outside")}</Button>
+    {marks.length > 0 && <div data-testid="recording-marks" className="flex max-h-[68px] w-full flex-wrap gap-1 overflow-y-auto border-t pt-1.5" aria-label={t("item.marks", { count: marks.length })} role="group">
+      {marks.map((mark, i) => {
+        const current = shown >= mark && shown < (marks[i + 1] ?? Infinity);
+        return <button type="button" key={mark} disabled={blocked} aria-current={current || undefined} onClick={() => { jump(mark); void audio.current?.play().catch(() => undefined); }}
+          className="flex h-6 items-center gap-1 rounded-md px-1.5 tabular-nums text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-current:text-[var(--tool-media)]">
+          <Flag aria-hidden className="size-3" />{clock(mark)}
+        </button>;
+      })}
+    </div>}
   </div>;
 }

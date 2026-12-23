@@ -5,7 +5,7 @@ import { deliver, resumeDelivery } from './delivery';
 import { Stems, mixBlock, assetDirectory, assetPath, repairPair, recoverMix, clearSpools, type Pair } from './dual';
 import { INPUT_TEST_MS, type Role, type InputDevice } from '../../../src/audio-recorder/contract';
 import {
-  CAPTURE_BIT_DEPTH, DEFAULT_BITRATE_KBPS, RECORDER_LIMITS, type AutoStopReason, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
+  CAPTURE_BIT_DEPTH, DEFAULT_BITRATE_KBPS, MAX_MARKS, RECORDER_LIMITS, type AutoStopReason, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
   type RecordingFormat, type RecordingItem, type RecordingStatus, type ShortcutsState, type StartRequest,
 } from '../../../src/audio-recorder/contract';
 import { FinalizeError, recordingExtension, partialFileName, type FinalizeJob, type FinalizeResult } from './finalize';
@@ -62,6 +62,8 @@ export const SERVICE_POLICY = Object.freeze({
   /** The spool header, the journal and the disk are looked after this often while recording. */
   heartbeatMs: 5_000,
   levelIntervalMs: 66,
+  /** Marks closer than this are one. */
+  markGapMs: 300,
   /** After the source ends: tries to bring it back before the recording stops with what it has. */
   restartAttempts: 3,
   restartDelayMs: 500,
@@ -284,6 +286,7 @@ export class RecorderService {
     return {
       mix: this.#active?.request.mix,
       testingInput: !!this.#test,
+      activeMarks: this.#active?.journal.marks,
       inputLabel: this.#test?.label ?? this.#active?.journal.inputLabel,
       revision: this.#revision,
       phase: this.#phase,
@@ -304,6 +307,7 @@ export class RecorderService {
     return {
       id: journal.id,
       inputLabel: journal.inputLabel,
+      marks: journal.marks,
       needsMixChoice: journal.needsMixChoice,
       cleanupPending: journal.cleanupPending,
       canTrash: !!journal.identities?.mix && !journal.cleanupPending,
@@ -706,6 +710,22 @@ export class RecorderService {
     this.#publish();
   }
 
+  /** Marks this moment of the recording, to find it again later. */
+  mark(): boolean {
+    const active = this.#active;
+    if (!active || this.#phase !== 'recording') throw new RecorderError('not_recording', 'Nothing is being recorded.');
+    const marks = active.journal.marks ?? [];
+    const at = framesToMs(active.timeline.frames, SESSION_FORMAT.sampleRate);
+    const last = marks.at(-1);
+    // Nothing is written before the first sound, and a key held down is one mark.
+    if (active.preRoll || marks.length >= MAX_MARKS || (last !== undefined && at - last < SERVICE_POLICY.markGapMs)) return false;
+    active.journal = { ...active.journal, marks: [...marks, at] };
+    // With the next heartbeat at the latest.
+    void this.#deps.store.write(active.journal).catch(error => this.#deps.log('A mark could not be written yet.', error));
+    this.#publish();
+    return true;
+  }
+
   async cancelStart(): Promise<void> {
     if (this.#phase !== 'starting') return;
     const starting = this.#starting;
@@ -784,7 +804,8 @@ export class RecorderService {
       this.#publish();
       return;
     }
-    const journal: Journal = { ...active.journal, ...active.stems?.metadata(), state: 'finalizing', durationMs, warning: closeError ? 'disk_space_low' : active.warning, autoStop: active.autoStop };
+    const marks = active.journal.marks?.filter(at => at < durationMs);
+    const journal: Journal = { ...active.journal, ...active.stems?.metadata(), ...marks && { marks }, state: 'finalizing', durationMs, warning: closeError ? 'disk_space_low' : active.warning, autoStop: active.autoStop };
     try { await store.write(journal); } catch (error) { this.#deps.log('The journal could not be written.', error); }
     this.#journals.set(journal.id, journal);
     this.#publish();

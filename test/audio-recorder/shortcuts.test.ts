@@ -126,7 +126,7 @@ describe('recorder shortcuts', () => {
     expect(system.registered.size).toBe(0);
     expect(shortcuts.state().bindings.start).toEqual({ accelerator: 'Ctrl+Alt+R', status: 'inactive' });
     await shortcuts.setEnabled(true);
-    expect(system.registered.size).toBe(4);
+    expect(system.registered.size).toBe(5);
     const saved = JSON.parse(await readFile(path.join(root, 'shortcuts.json'), 'utf8'));
     expect(saved.enabled).toBe(true);
   });
@@ -166,10 +166,24 @@ describe('recorder shortcuts', () => {
     shortcuts.hold(true);
     expect(system.registered.size).toBe(0);
     shortcuts.hold(false);
-    expect(system.registered.size).toBe(4);
+    expect(system.registered.size).toBe(5);
     shortcuts.hold(true);
     vi.advanceTimersByTime(HOLD_LIMIT_MS + 1);
-    expect(system.registered.size).toBe(4);
+    expect(system.registered.size).toBe(5);
+  });
+
+  it('gives settings from before the mark key its default, unless another action has it', async () => {
+    const old = { start: 'Ctrl+Alt+F8', pause: null, stop: 'Ctrl+Alt+S', discard: null };
+    await writeFile(path.join(root, 'shortcuts.json'), JSON.stringify({ enabled: false, bindings: old }), 'utf8');
+    const first = await createShortcuts();
+    expect(first.settings.get()).toEqual({ enabled: false, bindings: { ...old, mark: DEFAULT_SHORTCUTS.mark } });
+    await writeFile(path.join(root, 'shortcuts.json'), JSON.stringify({ enabled: true, bindings: { ...old, start: DEFAULT_SHORTCUTS.mark } }), 'utf8');
+    const second = await createShortcuts();
+    expect(second.settings.get().bindings).toEqual({ ...old, start: DEFAULT_SHORTCUTS.mark, mark: null });
+    // A key that was taken away stays away.
+    await second.shortcuts.setBinding('start', null);
+    const third = await createShortcuts();
+    expect(third.settings.get().bindings).toEqual({ ...old, start: null, mark: null });
   });
 
   it('gives the keys back at the end and survives a damaged settings file', async () => {
@@ -177,7 +191,7 @@ describe('recorder shortcuts', () => {
     const { shortcuts, settings } = await createShortcuts();
     expect(settings.get().enabled).toBe(true);
     shortcuts.initialize();
-    expect(system.registered.size).toBe(4);
+    expect(system.registered.size).toBe(5);
     shortcuts.dispose();
     expect(system.registered.size).toBe(0);
     await shortcuts.setEnabled(false).catch(() => undefined);

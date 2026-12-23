@@ -4,7 +4,8 @@ import type { Captions } from "../media-editing/timeline";
 import type { Edit, Span } from "./timeline";
 
 export type Track = { clock?: { origin: number; start: number; end: number }; index: number; label: string; codec: string; frames: number; channels: number; sampleRate: number };
-export type Project = { stemFrames?: Record<"input" | "system", number>; unlinked?: boolean; captions?: Captions; mix?: { system: number; input: number }; id: string; name: string; tracks: Track[]; video: boolean; directory?: string; track: number | null; edit: Edit | null };
+/** `marks`: moments of the source marked while it was recorded. */
+export type Project = { marks?: number[]; stemFrames?: Record<"input" | "system", number>; unlinked?: boolean; captions?: Captions; mix?: { system: number; input: number }; id: string; name: string; tracks: Track[]; video: boolean; directory?: string; track: number | null; edit: Edit | null };
 export type Source = { id: string; track: number };
 export type Draft = Source & { edit: Edit };
 export type Format = RecordingFormat;
@@ -20,7 +21,8 @@ export interface EditorApi extends TextApi, RecentApi<Project> {
   resume(): Promise<Project | "missing" | null>;
   pick(relink: boolean): Promise<Project | null>;
   drop(file: File): Promise<Project>;
-  recording(id: string): Promise<Project>;
+  /** `marks` in ms, as the recorder lists them. */
+  recording(id: string, marks?: number[]): Promise<Project>;
   save(request: Draft): Promise<void>;
   /** Of one block of the source. With `denoise`, as it looks after noise reduction. */
   peaks(request: Source & { block: number; role?: "system" | "input"; denoise?: Edit["denoise"] }): Promise<Measured>;

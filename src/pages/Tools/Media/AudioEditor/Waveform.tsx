@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import type { Draft } from "@/audio-editor/contract";
-import { BLOCK, clips, duration, formatTime, length, levelAt, RATE, slice, timeline, type Clip, type Edit, type Span } from "@/audio-editor/timeline";
+import { BLOCK, clips, duration, editedAt, formatTime, length, levelAt, RATE, slice, timeline, type Clip, type Edit, type Span } from "@/audio-editor/timeline";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
@@ -229,7 +229,9 @@ export interface Mark extends Span { on: boolean }
  * The timeline of an edit, for sound (bars) or a picture (`film`): the ruler, the selection and its
  * handles, the playhead, and the clips. A cut closes in front of the user, so what went is never a guess.
  */
-export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks, labels, curve }: {
+export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks, labels, flags, curve }: {
+  /** Moments of the source to jump to, set while it was recorded. */
+  flags?: number[];
   /** Stretches of the source with something of their own to say, such as their speed. */
   labels?: (Span & { text: string })[];
   /** The volume leveling gives each step of the timeline. */
@@ -346,6 +348,11 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
   const shownSeams = seams.filter(p => p.start >= view.start && p.start <= view.start + view.size);
   const packed = !!marks && marks.filter(m => m.end >= view.start && m.start <= view.start + view.size).length * 8 > width;
   const dense = shownSeams.length * 6 > width;
+  const pinned = useMemo(() => (flags ?? []).flatMap((source, i) => {
+    const at = editedAt(edit.parts, source);
+    return at === null ? [] : [{ source, at, number: i + 1 }];
+  }), [flags, edit.parts]);
+  const shownFlags = pinned.filter(flag => flag.at >= view.start && flag.at <= view.start + view.size);
   const spanAt = (a: number, b: number) => {
     const from = Math.max(-0.01, a), to = Math.min(1.01, b);
     return from < to ? { left: from * 100 + "%", width: (to - from) * 100 + "%" } : null;
@@ -411,6 +418,11 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
           {parseFloat(style.width) / 100 * width > 34 && <span className="absolute left-1 top-1 rounded bg-sky-600 px-1 text-[10px] leading-4 tabular-nums text-white">{label.text}</span>}
         </motion.div>;
       })}
+      {shownFlags.map(({ source, at, number }) => <button type="button" key={source} data-testid="editor-flag" tabIndex={-1} title={t("item.mark_at", { number, time: formatTime(at).slice(0, -4) })}
+        aria-label={t("item.mark_at", { number, time: formatTime(at).slice(0, -4) })} className="absolute top-0 z-10 h-5 w-4 -translate-x-px cursor-pointer text-[var(--tool-media)] outline-none before:absolute before:left-0 before:top-0 before:h-36 before:border-l before:border-current before:opacity-45"
+        style={{ left: percent(at) }} onPointerDown={e => e.stopPropagation()} onClick={() => { stop(); change({ ...edit, cursor: at }); }}>
+        <svg aria-hidden viewBox="0 0 12 12" className="absolute left-0 top-0 size-3 transition-transform duration-150 hover:scale-125 origin-top-left"><path d="M0 0L11 5L0 10z" fill="currentColor" /></svg>
+      </button>)}
       {edit.levels.map(level => {
         const style = spanAt((shape.at(level.start) - view.start) / view.size, (shape.at(level.end) - view.start) / view.size);
         return style && <motion.div key={level.start} data-testid="editor-level" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}

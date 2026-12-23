@@ -167,6 +167,7 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
     },
     pause: async () => { service.pause(); return {}; },
     resume: async () => { service.resume(); return {}; },
+    mark: async () => ({ marked: service.mark() }),
     stop: async ({ startingOnly }) => { await (startingOnly ? service.cancelStart() : service.stop()); return {}; },
     discardActive: async () => { await service.discardActive(); return {}; },
     pickOutputDirectory: async () => {

@@ -62,6 +62,7 @@ export const warningLabel = (code: RecorderErrorCode | null) =>
 export const SHORTCUT_LABELS = {
   start: "shortcuts.action.start",
   pause: "shortcuts.action.pause",
+  mark: "shortcuts.action.mark",
   stop: "shortcuts.action.stop",
   discard: "shortcuts.action.discard",
 } as const satisfies Record<ShortcutAction, string>;
@@ -69,7 +70,7 @@ export const SHORTCUT_LABELS = {
 /** The messages the main process shows in system notifications for a shortcut, in the interface language. */
 export function shortcutNotices(t: TFunction<"recorder">): ShortcutNotices {
   return {
-    started: t("notice.started"), paused: t("notice.paused"), resumed: t("notice.resumed"), stopped: t("notice.stopped"),
+    started: t("notice.started"), paused: t("notice.paused"), resumed: t("notice.resumed"), marked: t("notice.marked"), stopped: t("notice.stopped"),
     discardArm: t("notice.discardArm"), discarded: t("notice.discarded"), failed: t("notice.failed"),
   };
 }

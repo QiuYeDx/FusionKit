@@ -55,7 +55,7 @@ export class RecorderShortcuts {
       accelerator: bindings[action],
       status: !enabled || !bindings[action] ? 'inactive' : this.#unavailable.has(action) ? 'unavailable' : this.#held.has(action) ? 'active' : 'inactive',
     });
-    return { enabled, bindings: { start: entry('start'), pause: entry('pause'), stop: entry('stop'), discard: entry('discard') } };
+    return { enabled, bindings: { start: entry('start'), pause: entry('pause'), mark: entry('mark'), stop: entry('stop'), discard: entry('discard') } };
   }
 
   async setEnabled(enabled: boolean): Promise<void> {

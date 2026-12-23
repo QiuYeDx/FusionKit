@@ -94,9 +94,12 @@ export const shortcutSettingsSchema = z.object({
   bindings: z.object({
     start: acceleratorSchema.nullable(),
     pause: acceleratorSchema.nullable(),
+    // Came later: settings from before get the default key, unless another action has it.
+    mark: acceleratorSchema.nullable().optional(),
     stop: acceleratorSchema.nullable(),
     discard: acceleratorSchema.nullable(),
-  }).strict(),
+  }).strict().transform(({ mark, ...others }) => ({ ...others,
+    mark: mark !== undefined ? mark : Object.values(others).includes(DEFAULT_SHORTCUTS.mark) ? null : DEFAULT_SHORTCUTS.mark })),
 }).strict();
 export type ShortcutSettings = z.infer<typeof shortcutSettingsSchema>;
 
@@ -112,7 +115,7 @@ export const createShortcutSettings = (file: string) =>
 export const defaultPreferences = (platform: string = 'win32'): PreferencesRequest => ({
   start: { format: defaultFormatFor(platform), bitrateKbps: DEFAULT_BITRATE_KBPS, excludeOwnAudio: true, preventSleep: true, namePrefix: 'System recording' },
   notices: {
-    started: 'Recording started', paused: 'Recording paused', resumed: 'Recording resumed', stopped: 'Recording stopped, saving…',
+    started: 'Recording started', paused: 'Recording paused', resumed: 'Recording resumed', marked: 'Marker added', stopped: 'Recording stopped, saving…',
     discardArm: 'Press again to discard the recording', discarded: 'Recording discarded', failed: 'Could not start recording',
   },
 });
