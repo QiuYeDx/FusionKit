@@ -1,13 +1,14 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
-import { ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowUpToLine, ZoomIn, ZoomOut } from "lucide-react";
 import type { Draft } from "@/audio-editor/contract";
 import { BLOCK, clips, duration, editedAt, formatTime, length, levelAt, RATE, slice, timeline, type Clip, type Edit, type Span } from "@/audio-editor/timeline";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { FADE, MOVE } from "../_shared/controls";
+import { Docked } from "../_shared/Docked";
 import { share } from "../_shared/morph";
 import { useTimelineView, type TimelineView } from "../_shared/useTimelineView";
 import { curveAt } from "@/audio-editor/loudness";
@@ -221,7 +222,9 @@ const Clips = memo(function Clips({ items, selection, onPick }: { items: Clip[];
   </div> : null}</DialogTransition>;
 });
 
-export interface FilmProps { frame: TimelineView; width: number }
+export interface FilmProps { frame: TimelineView; width: number;
+  /** Drawn in less height. */
+  low?: boolean }
 /** A stretch of the edited timeline a panel points at; `on`: it will be acted on. */
 export interface Mark extends Span { on: boolean }
 
@@ -360,27 +363,28 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
   const ends = Math.floor(duration(edit.parts) / 2);
   const left = place(edit.selection.start), right = place(edit.selection.end, true);
   const zoom = total / goal.size;
-  return <div className="min-w-0 flex-1">
-    <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+  return <Docked>{(docked, back) => <div className="min-w-0 flex-1">
+    <div className={(docked ? "mb-0.5" : "mb-1.5") + " flex flex-wrap items-center gap-x-3 gap-y-2"}>
       {leading}
       <div className="flex min-w-0 items-baseline gap-1 font-mono text-xs tabular-nums">
         <span data-testid="editor-cursor" className="text-sm font-medium">{formatTime(cursor)}</span><span className="text-muted-foreground">/</span>
         <span data-testid="editor-duration" className="text-muted-foreground">{formatTime(total)}</span>
       </div>
       <div className="ml-auto flex items-center gap-1">
-        {actions}
+        {!docked && actions}
         <StudioIconButton label={t("editor.zoomOut")} data-testid="editor-zoom-out" disabled={fitted} onClick={() => zoomTo(goal.size * 2)}><ZoomOut /></StudioIconButton>
         <button type="button" data-testid="editor-zoom" title={t("editor.fit")} aria-label={t("editor.fit")} disabled={fitted}
           className="h-7 min-w-10 rounded-md text-xs tabular-nums text-muted-foreground outline-none transition-colors enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => show(null)}>
           {zoom < 10 ? Number(zoom.toFixed(1)) : Math.round(zoom)}×
         </button>
         <StudioIconButton label={t("editor.zoomIn")} data-testid="editor-zoom-in" disabled={goal.size <= RATE} onClick={() => zoomTo(goal.size / 2)}><ZoomIn /></StudioIconButton>
+        {docked && <StudioIconButton label={t("editor.back_to_timeline")} data-testid="editor-undock" onClick={back}><ArrowUpToLine /></StudioIconButton>}
       </div>
     </div>
     <Ruler view={view} width={width} total={shape.total} />
     <div ref={surface} id="media-timeline" role="slider" tabIndex={0} data-testid="editor-timeline" data-moving={progress < 1 || undefined}
       aria-label={t("editor.seek")} aria-valuemin={0} aria-valuemax={total} aria-valuenow={cursor} aria-valuetext={formatTime(cursor)}
-      className="group/line relative h-36 cursor-crosshair touch-none select-none overflow-hidden rounded-lg border bg-muted/35 outline-none focus-visible:not-data-pointer:ring-2 focus-visible:not-data-pointer:ring-ring focus-visible:not-data-pointer:ring-offset-2 focus-visible:not-data-pointer:ring-offset-card"
+      className={(docked ? "h-20" : "h-36") + " group/line relative cursor-crosshair touch-none select-none overflow-hidden rounded-lg border bg-muted/35 outline-none focus-visible:not-data-pointer:ring-2 focus-visible:not-data-pointer:ring-ring focus-visible:not-data-pointer:ring-offset-2 focus-visible:not-data-pointer:ring-offset-card"}
       onPointerDown={begin} onPointerMove={move} onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
       onKeyDown={e => {
         delete e.currentTarget.dataset.pointer;
@@ -394,7 +398,7 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
         }
       }}>
       {!film && !edit.stems && <div className="absolute inset-x-0 top-1/2 border-t" />}
-      {film ? film({ frame, width }) : edit.stems ? (["system", "input"] as const).map(role => {
+      {film ? film({ frame, width, low: docked }) : edit.stems ? (["system", "input"] as const).map(role => {
         const stem = edit.stems![role];
         return <div key={role} className="relative h-1/2 transition-opacity duration-200 first:border-b" style={{ opacity: stem.muted || !stem.gain ? 0.3 : 1 }}>
           <Bars draft={draft} curve={curve} frame={frame} width={width} paused={paused} role={role} />
@@ -461,6 +465,6 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
       <i className="pointer-events-none absolute inset-y-0 w-px bg-foreground before:absolute before:left-1/2 before:-translate-x-1/2 before:border-x-[5px] before:border-t-[7px] before:border-x-transparent before:border-t-foreground" style={{ left: percent(cursor) }} />
     </div>
     <Scroller frame={frame} label={t("editor.scroll")} />
-    <Clips items={items} selection={edit.selection} onPick={pick} />
-  </div>;
+    {!docked && <Clips items={items} selection={edit.selection} onPick={pick} />}
+  </div>}</Docked>;
 }

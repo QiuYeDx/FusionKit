@@ -203,7 +203,8 @@
     "export_jump": "导出",
     "export_done": "导出完成",
     "export_failed": "导出失败",
-    "export_view": "查看"
+    "export_view": "查看",
+    "back_to_timeline": "回到时间轴"
   },
   "sound": {
     "title": "声音处理",

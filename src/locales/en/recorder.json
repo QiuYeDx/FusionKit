@@ -203,7 +203,8 @@
     "export_jump": "Export",
     "export_done": "Export finished",
     "export_failed": "Export failed",
-    "export_view": "Show"
+    "export_view": "Show",
+    "back_to_timeline": "Back to the timeline"
   },
   "sound": {
     "title": "Sound",

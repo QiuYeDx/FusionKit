@@ -26,7 +26,7 @@ function frameOf(project: VideoProject, tile: number, step: number) {
 }
 
 /** The pictures of the timeline, in one canvas, however many clips there are. `look`: only its picture matters here. */
-export const Film = memo(function Film({ project, parts, look, mode, player, frame: { view, goal, shape, segments, progress }, width }: {
+export const Film = memo(function Film({ project, parts, look, mode, player, frame: { view, goal, shape, segments, progress }, width, low }: {
   project: VideoProject; parts: Span[]; look: Look; mode: PlayerMode; player: () => Player | null;
 } & FilmProps) {
   const { t } = useTranslation("recorder");
@@ -100,7 +100,7 @@ export const Film = memo(function Film({ project, parts, look, mode, player, fra
     if (!moving) return;
     const next = requestAnimationFrame(redraw);
     return () => cancelAnimationFrame(next);
-  }, [project, look, view, shape, segments, progress, step, width, revision, reduce]);
+  }, [project, look, view, shape, segments, progress, step, width, low, revision, reduce]);
 
   // What is under the pointer, without moving the playhead there. Pressed, the picture above shows it.
   const [pointed, setPointed] = useState<{ x: number; top: number; at: number } | null>(null);

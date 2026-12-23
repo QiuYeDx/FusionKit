@@ -203,7 +203,8 @@
     "export_jump": "書き出す",
     "export_done": "書き出しが完了しました",
     "export_failed": "書き出しに失敗しました",
-    "export_view": "表示"
+    "export_view": "表示",
+    "back_to_timeline": "タイムラインに戻る"
   },
   "sound": {
     "title": "音の補正",

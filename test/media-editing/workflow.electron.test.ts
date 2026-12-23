@@ -96,4 +96,60 @@ describe.runIf(enabled)('the way through the editors in Electron', () => {
       expect(media.errors).toEqual([]);
     } catch (error) { await page.screenshot({ path: path.join(run, 'failed.png') }); console.log(page.url(), media.errors, media.mainLog.slice(-5)); throw error; } finally { await media.close(); }
   }, 120000);
+
+  it.each([['trimmer', 'trim-picker', 'trim-play'], ['editor', 'editor-picker', 'editor-play']])('keeps the timeline of the %s in reach while working below it', async (tool, picker, play) => {
+    const run = await createTestRun(path.resolve('test-results/editor-workflow'), 'dock-' + tool + '-');
+    const file = await makeMedia(run, 'talk.mp4', [...lavfi.video({ size: '640x360', seconds: 12 }), '-f', 'lavfi', '-i', "aevalsrc='0.001*sin(600*t)+0.4*sin(2000*t)*(lt(t,4)+gte(t,8))':s=48000:d=12", '-c:v', 'mpeg4', '-q:v', '5', '-c:a', 'aac', '-shortest']);
+    const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
+    const { page } = media;
+    page.setDefaultTimeout(15000);
+    const id = (name: string) => page.getByTestId(name);
+    const shot = async (name: string) => { await settle(page); await page.screenshot({ path: path.join(run, name + '.png'), scale: 'css' }); };
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route: '/tools/media/' + tool });
+      await dropFiles(page, `[data-testid=${picker}]`, [file]);
+      await soon(() => id(play).isEnabled()).toBe(true);
+      const dock = id('docked');
+      expect(await dock.getAttribute('data-docked')).toBeNull();
+      await id('pause-find').click();
+      await id('pause-row').first().waitFor();
+      // The rest of its own panel stays free as long as it can be seen.
+      const bar = id('editor-selection');
+      await bar.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      await page.mouse.move(5, 400);
+      await settle(page);
+      expect(await dock.getAttribute('data-docked')).toBeNull();
+      const down = () => id('pause-row').first().evaluate(element => { for (let box = element.parentElement; box; box = box.parentElement) if (box.scrollHeight > box.clientHeight + 40 && getComputedStyle(box).overflowY !== 'visible') { box.scrollTop = box.scrollHeight; return; } });
+      if (tool === 'trimmer') await setWindowSize(media, { width: 1080, height: 660 });
+      await down();
+      await soon(() => dock.getAttribute('data-docked')).toBe('true');
+      await settle(page);
+      const line = (await id('editor-timeline').boundingBox())!;
+      expect(line.y).toBeGreaterThan(40);
+      expect(line.y + line.height).toBeLessThan(200);
+      const top = () => page.evaluate(() => document.querySelector('[data-testid=pause-row]')!.getBoundingClientRect().top);
+      const before = await top();
+      // It is the same timeline: a click sets the playhead, and it plays.
+      await page.mouse.click(line.x + line.width / 2, line.y + 30);
+      await soon(() => id('editor-cursor').innerText()).toMatch(/^00:0[56]/);
+      await id(play).click();
+      await soon(() => id(play).innerText()).toBe('暂停');
+      await id(play).click();
+      expect(Math.abs(await top() - before)).toBeLessThan(1);
+      await shot('docked');
+      await setAppearance(page, { theme: 'dark', language: 'en', route: '/tools/media/' + tool });
+      await setWindowSize(media, { width: 800, height: 640 });
+      await id('pause-find').click();
+      await id('pause-row').first().waitFor();
+      await down();
+      await soon(() => dock.getAttribute('data-docked')).toBe('true');
+      await soon(async () => { const box = (await dock.boundingBox())!; return box.x >= 0 && box.x + box.width <= 800; }).toBe(true);
+      expect(await hasHorizontalOverflow(page)).toBe(false);
+      await shot('docked-dark');
+      await id('editor-undock').click();
+      await soon(() => dock.getAttribute('data-docked')).toBeNull();
+      await shot('back');
+      expect(media.errors).toEqual([]);
+    } catch (error) { await page.screenshot({ path: path.join(run, 'failed.png') }); throw error; } finally { await media.close(); }
+  }, 90000);
 });
