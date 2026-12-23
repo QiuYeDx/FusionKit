@@ -38,7 +38,7 @@ const HEARD = 8;
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
 function valid(project: VideoProject, { edit, audio, look }: Pick<VideoDraft, 'edit' | 'audio'> & { look?: VideoDraft['look'] }) {
   return (!look || validLook(look, project)) && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
-    edit.gain === 100 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
+    edit.gain === 100 && !edit.levels.length && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
 }
 
 export function registerVideoTrimmer(options: {
@@ -278,7 +278,7 @@ export function registerVideoTrimmer(options: {
     const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
     if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
       (gif && (mode === 'copy' || plans.some(plan => duration(plan.parts) * 100 / look.speed > GIF_SECONDS * RATE))) ||
-      (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || (audio !== null && treated(request.edit)) || size !== null)) ||
+      (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || request.edit.fadeIn || request.edit.fadeOut || (audio !== null && treated(request.edit)) || size !== null)) ||
       JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
       plans.some(plan => !validBoundaries(project, plan.parts))) throw new Error('Invalid plan');
     const names = clips(request.edit);
@@ -293,7 +293,7 @@ export function registerVideoTrimmer(options: {
     const input = { ...session, project: { ...project }, signal: stop.signal };
     const heard = treated(edit) && audio !== null ? session.loudness.prepare(soundInput(input, audio, 2), edit) : Promise.resolve(null);
     const done = heard.then(sound => exportVideos(input, prober,
-      plans.map(({ parts }, i) => ({ gif, treated: sound ? { edit, start: starts[i], curve: sound.curve } : undefined, parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state))
+      plans.map(({ parts }, i) => ({ gif, whole: { edit, start: starts[i], curve: sound?.curve }, parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state))
       .then(async files => {
         outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })));
         state.files = files.map(file => path.basename(file));

@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { LoaderCircle, Play } from "lucide-react";
 import type { VideoDraft, VideoProject } from "@/media-editing/contract";
 import { lowerBound, nearest, snap, sourceAt } from "@/media-editing/timeline";
-import { cut, duration, formatTime, type Span } from "@/audio-editor/timeline";
+import { cut, duration, fadeAt, formatTime, type Span } from "@/audio-editor/timeline";
 import { showToast } from "@/utils/toast";
 import type { Crop } from "@/media-editing/look";
 import { Stage } from "./Stage";
@@ -65,6 +65,8 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   useEffect(() => { player.current?.setVolume(look.volume / 100); }, [look.volume]);
   useEffect(() => { player.current?.show(source); }, [source]);
   const get = useCallback(() => player.current, []);
+  const { fadeIn, fadeOut } = edit;
+  useEffect(() => { player.current?.setFades(fadeIn || fadeOut ? at => fadeAt({ fadeIn, fadeOut }, total, at) : null); }, [fadeIn, fadeOut, total]);
   const stop = useCallback(() => player.current?.stop(), []);
   useEffect(() => { if (recording) stop(); }, [recording, stop]);
   const slow = mode === "pieces" || mode === "stills";
@@ -97,6 +99,8 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
     <Stage picture={project} look={look} cropping={crop.on} ratio={crop.ratio} onCrop={crop.change} onDone={crop.done}>
       <div data-testid={ready ? "trim-frame" : undefined} data-shown={shown} data-mode={mode} role="img" aria-label={t("trim.frame")} className={"absolute inset-0 isolate transition-opacity duration-200 " + (ready ? "" : "opacity-0")}>
         <div ref={hold} className="absolute inset-0 isolate bg-black" />
+        {/* Only while it plays: a black picture under a resting playhead would look like a fault. */}
+        <div data-testid="trim-fade" className={"pointer-events-none absolute inset-0 bg-black" + (playing ? "" : " transition-opacity duration-200")} style={{ opacity: playing && (fadeIn || fadeOut) ? 1 - fadeAt(edit, total, cursor) : 0 }} />
         {covered && <img src={still} alt="" draggable={false} className="absolute inset-0 size-full" />}
       </div>
     </Stage>

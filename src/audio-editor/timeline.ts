@@ -81,6 +81,16 @@ export function slice(parts: Span[], start: number, end: number): Span[] {
 
 /** The edit as it sounds without noise reduction and leveling, to compare. */
 export const untreated = (edit: Edit): Edit => ({ ...edit, denoise: null, leveling: null });
+/** How long the fades of an edit really are: together never longer than all of it. */
+export function fadesOf(edit: Pick<Edit, "fadeIn" | "fadeOut">, total: number) {
+  const half = Math.max(1, Math.floor(total / 2));
+  return { in: Math.min(edit.fadeIn, half), out: Math.min(edit.fadeOut, half) };
+}
+/** How much of the sound and picture there is at a moment of the timeline, 0 to 1. */
+export function fadeAt(edit: Pick<Edit, "fadeIn" | "fadeOut">, total: number, at: number) {
+  const fades = fadesOf(edit, total);
+  return Math.max(0, Math.min(1, fades.in ? at / fades.in : 1, fades.out ? (total - at) / fades.out : 1));
+}
 export const treated = (edit: Edit) => !!(edit.denoise || edit.leveling);
 
 export function silent(edit: Edit) {

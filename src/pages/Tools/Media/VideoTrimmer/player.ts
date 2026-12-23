@@ -76,6 +76,8 @@ export class Player {
   /** The volume leveling gives each step of the timeline. */
   private curve: Float32Array | null = null;
   private original = false;
+  /** The volume of the fades at a moment of the timeline. */
+  private faded: ((at: number) => number) | null = null;
   private fixed = 0;
   /** What to show while nothing plays, and whether the front deck is on its way there. */
   private want = 0;
@@ -289,6 +291,7 @@ export class Player {
   }
   /** Follows at once, also while it plays. */
   setCurve(curve: Float32Array | null) { this.curve = curve; this.route(); }
+  setFades(faded: ((at: number) => number) | null) { this.faded = faded; this.route(); }
   setOriginal(original: boolean) { this.original = original; this.blend(); this.route(); }
   setSpeed(rate: number) {
     this.rate = rate;
@@ -304,7 +307,7 @@ export class Player {
   private route() {
     if (!this.audio) return;
     const { level, master, limit, context } = this.audio;
-    if (!this.curve || this.original) level.gain.setTargetAtTime(1, context.currentTime, 0.015);
+    if (!this.faded && (!this.curve || this.original)) level.gain.setTargetAtTime(1, context.currentTime, 0.015);
     // Up to the volume of the file nothing can be too loud, and the sound stays untouched.
     const limited = this.volume > 1 || (!!this.curve && !this.original);
     if (limited === this.limited) return;
@@ -521,7 +524,8 @@ export class Player {
       this.align(this.front);
       const own = Math.max(run.at, Math.min(run.at + run.end - run.start, run.at + Math.round(this.at(this.front)) - run.start));
       const at = this.gap && own >= this.gap.start ? own + this.gap.end - this.gap.start : own;
-      if (this.curve && !this.original && this.audio) this.audio.level.gain.setTargetAtTime(curveAt(this.curve, at), this.audio.context.currentTime, 0.02);
+      const curve = this.original ? null : this.curve;
+      if ((curve || this.faded) && this.audio) this.audio.level.gain.setTargetAtTime((curve ? curveAt(curve, at) : 1) * (this.faded?.(at) ?? 1), this.audio.context.currentTime, 0.02);
       this.on.position(at);
     }
   }

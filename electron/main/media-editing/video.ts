@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, open, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { pieceSuffix, publishGroup } from './publish';
 import path from 'node:path';
-import { BLOCK, duration, formatTime, initialEdit, length, RATE, timeline, type Edit, type Span } from '../../../src/audio-editor/timeline';
+import { BLOCK, duration, fadesOf, formatTime, initialEdit, length, RATE, timeline, treated, type Edit, type Span } from '../../../src/audio-editor/timeline';
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
 import { lowerBound, mappedFiles, type Index, type Mode } from '../../../src/media-editing/timeline';
 import { CLOSEST, gifSize, outputSize, PLAIN, samePicture, savedFrames, type Gif, type Look, type Size } from '../../../src/media-editing/look';
@@ -146,9 +146,9 @@ export function shownAs({ width, height, rotation, sampleAspectRatio }: VideoStr
   return rotation % 180 ? { width: height, height: width, aspect: 1 / aspect } : { width, height, aspect };
 }
 
-/** The sound as the audio editor treats it: `edit` is the whole of it, this render beginning at `start` of its timeline. */
-export type Treated = { edit: Edit; start: number; curve?: Float32Array };
-export type Render = { gif?: Gif; treated?: Treated; parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
+/** The edit a render is a part of, beginning at `start` of its timeline: fades and leveling belong to all of it. */
+export type Whole = { edit: Edit; start: number; curve?: Float32Array };
+export type Render = { gif?: Gif; whole?: Whole; parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
 /** Clips this close are read by one decoder that skips what is between them; more decoders than this never run at once. */
 const NEAR = 10 * RATE, DECODERS = 24;
 function decoders(parts: Span[]) {
@@ -161,6 +161,18 @@ function decoders(parts: Span[]) {
 function sum(terms: string[]): string {
   const half = terms.length >> 1;
   return half ? `(${sum(terms.slice(0, half))}+${sum(terms.slice(half))})` : terms[0];
+}
+
+/** To and from black, on the clock of the whole timeline: this render may begin in the middle of a fade. */
+function fadeFilters({ whole, parts }: Render) {
+  if (!whole) return [];
+  const total = duration(whole.edit.parts), { start } = whole, end = start + duration(parts);
+  const fades = fadesOf(whole.edit, total);
+  const filters = [
+    ...fades.in > start ? [`fade=t=in:st=0:d=${sec(fades.in)}`] : [],
+    ...fades.out && total - fades.out < end ? [`fade=t=out:st=${sec(total - fades.out)}:d=${sec(fades.out)}`] : [],
+  ];
+  return filters.length ? [`settb=1/${RATE},setpts=PTS+${start}`, ...filters, `setpts=PTS-${start}`] : [];
 }
 
 /** The arguments before and after the filter, which can be too long for a command line. */
@@ -199,7 +211,9 @@ function videoCommand(source: VideoInput, render: Render, preview: boolean, soun
   const whole = outputSize(look, project);
   // The page crops, turns, speeds up and sets the volume of what it plays by itself, so that changing them needs no new preview.
   const speed = preview ? 100 : look.speed;
+  const fades = preview ? [] : fadeFilters(render);
   const changes = preview ? ['scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2'] : [
+    ...fades,
     // Joining clips leaves the times in microseconds.
     ...speed === 100 ? [] : [`settb=1/${RATE},setpts=trunc(PTS*100/${speed})`],
     ...speed > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
@@ -259,11 +273,11 @@ export function soundInput(source: VideoInput, index: number, most = 8): SoundIn
 /** The sound of the parts, cut to the sample and joined, for any number of them. */
 async function renderSound(source: VideoInput, render: Render, file: string, progress: (part: number) => void = () => undefined) {
   if (render.audio === null) return null;
-  const { treated } = render;
+  const { whole } = render;
   // Like the audio editor, which treats at most two.
-  const sound = { ...soundInput(source, render.audio, treated ? 2 : 8), curve: treated?.curve };
-  const edit = treated?.edit ?? { ...initialEdit(sound.track.frames), parts: render.parts, glue: render.glue ?? [] };
-  const from = treated?.start ?? 0;
+  const sound = { ...soundInput(source, render.audio, whole && treated(whole.edit) ? 2 : 8), curve: whole?.curve };
+  const edit = whole?.edit ?? { ...initialEdit(sound.track.frames), parts: render.parts, glue: render.glue ?? [] };
+  const from = whole?.start ?? 0;
   const total = duration(render.parts);
   const out = await open(file, 'wx');
   try {

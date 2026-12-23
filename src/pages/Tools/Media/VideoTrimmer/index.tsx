@@ -255,7 +255,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
         <span className="mr-1 text-xs text-muted-foreground">{project.width} × {project.height} · {project.codec.toUpperCase()} · {project.vfr ? "VFR" : Number(project.fps.toFixed(2)) + " fps"}</span>
         <StudioIconButton data-testid="trim-undo" label={t("editor.undo")} disabled={!undo.length} onClick={() => restore(undo, redo)}><Undo2 /></StudioIconButton>
         <StudioIconButton data-testid="trim-redo" label={t("editor.redo")} disabled={!redo.length} onClick={() => restore(redo, undo)}><Redo2 /></StudioIconButton>
-        <StudioIconButton label={t("trim.reset")} disabled={edit.parts.length === 1 && total === whole && isPlain(look) && !treated(edit)} onClick={() => { commit(initialEdit(whole)); setLook(PLAIN); }}><RotateCcw /></StudioIconButton>
+        <StudioIconButton label={t("trim.reset")} disabled={edit.parts.length === 1 && total === whole && isPlain(look) && !treated(edit) && !edit.fadeIn && !edit.fadeOut} onClick={() => { commit(initialEdit(whole)); setLook(PLAIN); }}><RotateCcw /></StudioIconButton>
       </>}
       footer={<ShortcutHints items={[
         [["Space"], t("editor.key_play")], [["←", "→"], t("trim.key_frame")], [["I", "O"], t("editor.key_mark")], [["S"], t("editor.split")], [["C"], t("look.crop")],
@@ -272,7 +272,8 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
             edit={edit} commit={commit} change={change} frames={frames} speed={look.speed} disabled={busy} stop={preview.stop} />
         </div>
       </div>
-      <LookBar picture={project} look={look} commit={changeLook} cropping={cropping} setCropping={setCropping} shape={shape} setShape={setShape} sound={audio !== null} disabled={busy} shoot={() => void shoot()} />
+      <LookBar picture={project} look={look} commit={changeLook} cropping={cropping} setCropping={setCropping} shape={shape} setShape={setShape} sound={audio !== null} disabled={busy} shoot={() => void shoot()}
+        fades={{ in: edit.fadeIn / RATE, out: edit.fadeOut / RATE }} setFade={(side, seconds) => commit({ ...edit, [side === "in" ? "fadeIn" : "fadeOut"]: Math.round(seconds * RATE) })} />
       <div className="border-t px-4 pt-3 pb-1.5">
         <Waveform draft={waveDraft} marks={pauses.marks} change={change} cursor={cursor} paused={busy} stop={preview.stop} film={film} stepFrame={align}
           leading={<div className="flex items-center gap-1">

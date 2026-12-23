@@ -185,8 +185,8 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
       const { curve } = await new Loudness().prepare(soundInput(source, audio, 2), edit);
       const render = { audio, mode: 'exact' as const, quality: 'standard' as const };
       const state = { files: [], running: true, elapsed: 0, progress: 0, total: 1 };
-      const [whole, later] = await exportVideos(source, prober, [{ ...render, parts: edit.parts, treated: { edit, start: 0, curve } },
-        { ...render, parts: [{ start: 7 * RATE, end: 11 * RATE }], treated: { edit, start: 5 * RATE, curve } }], path.dirname(file), async () => {}, state);
+      const [whole, later] = await exportVideos(source, prober, [{ ...render, parts: edit.parts, whole: { edit, start: 0, curve } },
+        { ...render, parts: [{ start: 7 * RATE, end: 11 * RATE }], whole: { edit, start: 5 * RATE, curve } }], path.dirname(file), async () => {}, state);
       const level = (name: string, from: number) => {
         const pcm = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', name, '-map', '0:a', '-af', `atrim=${from}:${from + 0.5}`, '-ac', '1', '-f', 's16le', 'pipe:1'], { windowsHide: true });
         let sum = 0;
@@ -222,6 +222,40 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
       expect((await readFile(files[0])).includes('NETSCAPE2.0')).toBe(true);
       expect((await readdir(path.dirname(file))).sort()).toEqual(['demo-裁剪-01.gif', 'demo-裁剪-02 第二段.gif', 'demo.mp4']);
       expect(state.progress).toBeGreaterThan(90);
+    } finally { prober.dispose(); }
+  }, 40000);
+
+  it('fades picture and sound on the timeline of the whole, also in a piece that begins inside the fade', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'fade-');
+    const file = await makeMedia(run, 'white.mp4', ['-f', 'lavfi', '-i', 'color=white:s=320x180:r=25:d=10', ...lavfi.tone({ seconds: 10 }), '-c:v', FIXTURE_H264, '-b:v', '500k', '-g', '25', '-c:a', 'aac']);
+    const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
+    const prober = new MediaProber({ runtime });
+    try {
+      const result = await prober.probe(file);
+      if (!result.ok) throw new Error('Probe failed');
+      const { signal } = new AbortController();
+      const data = await indexVideo(runtime, file, result.info, signal);
+      const source: VideoInput = { ...data, runtime, info: result.info, path: file, signal, project: { ...data, ...shownAs(data.video), fps: 25 } as unknown as VideoInput['project'] };
+      // Eight seconds: two in, two out, with a cut in the middle.
+      const edit = { ...initialEdit(10 * RATE), parts: [{ start: 0, end: 4 * RATE }, { start: 6 * RATE, end: 10 * RATE }], fadeIn: 2 * RATE, fadeOut: 2 * RATE };
+      const base = { audio: result.info.audio[0].index, mode: 'exact' as const, quality: 'standard' as const };
+      const state = { files: [], running: true, elapsed: 0, progress: 0, total: 3 };
+      const [whole, middle, end] = await exportVideos(source, prober, [
+        { ...base, parts: edit.parts, whole: { edit, start: 0 } },
+        { ...base, parts: [{ start: RATE, end: 3 * RATE }], whole: { edit, start: RATE } },
+        { ...base, parts: [{ start: 7 * RATE, end: 10 * RATE }], whole: { edit, start: 5 * RATE } }], path.dirname(file), async () => {}, state);
+      const light = (name: string, at: number) => execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', name, '-vf', `select=gte(t\\,${at}),scale=1:1,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true })[0] / 255;
+      const loud = (name: string, at: number) => {
+        const pcm = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', name, '-af', `atrim=${at}:${at + 0.1}`, '-ac', '1', '-f', 's16le', 'pipe:1'], { windowsHide: true });
+        let sum = 0;
+        for (let i = 0; i + 1 < pcm.length; i += 2) sum += pcm.readInt16LE(i) ** 2;
+        return Math.sqrt(sum / (pcm.length / 2));
+      };
+      const full = loud(whole, 4);
+      for (const [name, at, share] of [[whole, 0, 0], [whole, 1, 0.5], [whole, 3, 1], [whole, 5, 1], [whole, 7, 0.5], [middle, 0, 0.5], [middle, 1.5, 1], [end, 0.5, 1], [end, 2, 0.5]] as const) {
+        expect(Math.abs(light(name, at) - share), `${path.basename(name)} ${at}`).toBeLessThan(0.06);
+        expect(Math.abs(loud(name, at) / full - share), `${path.basename(name)} ${at} sound`).toBeLessThan(0.08);
+      }
     } finally { prober.dispose(); }
   }, 40000);
 });

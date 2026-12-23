@@ -10,6 +10,7 @@ import { MediaSlider, Swap } from "../_shared/controls";
 import { settled } from "../_shared/settled";
 
 const SHAPES = { "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1, "4:3": 4 / 3, "3:4": 3 / 4 } as const;
+const FADES = [0, 0.5, 1, 2, 3, 5];
 export type Shape = "free" | "source" | keyof typeof SHAPES;
 /** The held shape in parts of the turned picture, as the crop works with it. */
 export function ratioOf(shape: Shape, picture: Picture, look: Look) {
@@ -17,9 +18,11 @@ export function ratioOf(shape: Shape, picture: Picture, look: Look) {
 }
 
 /** Under the picture: crop, turn, mirror, speed, volume and a still; while cropping, the shapes to choose from. */
-export const LookBar = settled(function LookBar({ picture, look, commit, cropping, setCropping, shape, setShape, sound, disabled, shoot }: {
+export const LookBar = settled(function LookBar({ picture, look, commit, cropping, setCropping, shape, setShape, sound, disabled, shoot, fades, setFade }: {
   picture: Picture; look: Look; commit: (look: Look) => void; cropping: boolean; setCropping: (on: boolean) => void; shape: Shape; setShape: (shape: Shape) => void;
   sound: boolean; disabled: boolean; shoot: () => void;
+  /** In seconds. */
+  fades: { in: number; out: number }; setFade: (side: "in" | "out", seconds: number) => void;
 }) {
   const { t } = useTranslation("recorder");
   const [volume, setVolume] = useState<number | null>(null);
@@ -64,6 +67,12 @@ export const LookBar = settled(function LookBar({ picture, look, commit, croppin
             onBlur={e => { if (volume !== null) finish(+e.target.value); }} onPointerCancel={() => setVolume(null)} />
           <span className="w-9 tabular-nums text-muted-foreground">{volume ?? look.volume}%</span>
         </div>
+        {(["in", "out"] as const).map(side => <label key={side} className="flex items-center gap-2 text-muted-foreground">{side === "in" ? t("editor.fadeIn") : t("editor.fadeOut")}
+          <Select value={String(fades[side])} disabled={disabled} onValueChange={value => setFade(side, +value)}>
+            <SelectTrigger size="sm" data-testid={"trim-fade-" + side} className="text-xs tabular-nums text-foreground"><SelectValue /></SelectTrigger>
+            <SelectContent>{FADES.map(value => <SelectItem key={value} value={String(value)}>{value ? t("settings.seconds", { value }) : t("editor.fade_off")}</SelectItem>)}</SelectContent>
+          </Select>
+        </label>)}
         <Button size="sm" variant="ghost" className="ml-auto" data-testid="trim-shoot" disabled={disabled} onClick={shoot}><Camera />{t("look.shoot")}</Button>
       </>}
     </Swap>

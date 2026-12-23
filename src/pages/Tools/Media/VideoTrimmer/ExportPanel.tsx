@@ -67,7 +67,7 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
   const copy = mode === "copy";
   const signature = JSON.stringify([plans, draft.audio, scope]);
   const { look } = draft;
-  const issue = copy && plans.length ? isPlain(look) && (draft.audio === null || !treated(draft.edit)) ? copyIssue(project, plans, draft.audio) : "look"
+  const issue = copy && plans.length ? isPlain(look) && !draft.edit.fadeIn && !draft.edit.fadeOut && (draft.audio === null || !treated(draft.edit)) ? copyIssue(project, plans, draft.audio) : "look"
     : gif && plans.some(plan => duration(plan.parts) * 100 / look.speed > GIF_SECONDS * RATE) ? "long" : null;
   const { parts, glue, names } = draft.edit;
   const pieces = useMemo(() => clips({ parts, glue, names }), [parts, glue, names]);

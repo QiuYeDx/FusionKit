@@ -412,6 +412,9 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
       {(["fadeIn", "fadeOut"] as const).map(side => {
         const size = Math.min(edit[side], ends);
         const style = size > 0 && spanAt(side === "fadeIn" ? place(0) : place(total - size), side === "fadeIn" ? place(size, true) : place(total, true));
+        // On pictures as the dark they come out of; on bars as the line they grow along.
+        if (style && film) return <motion.div key={side} data-testid={"editor-" + side} aria-hidden initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}
+          className={"pointer-events-none absolute top-0 bottom-5 from-black/80 to-transparent " + (side === "fadeIn" ? "bg-linear-to-r" : "bg-linear-to-l")} style={style} />;
         return style && <motion.svg key={side} aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}
           className="pointer-events-none absolute inset-y-0 h-full text-foreground/45" style={style}>
           <path d={side === "fadeIn" ? "M0 50L100 3M0 50L100 97" : "M100 50L0 3M100 50L0 97"} fill="none" stroke="currentColor" strokeWidth="1" vectorEffect="non-scaling-stroke" />

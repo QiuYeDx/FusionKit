@@ -213,6 +213,19 @@ describe.runIf(enabled)('playing an edit straight from the file', () => {
       expect(await id('editor-cursor').innerText()).toBe(cursor);
       await page.mouse.move(line.x + line.width / 2, line.y - 200);
       await id('trim-hover').waitFor({ state: 'detached' });
+      // Fades: seen while it plays, on the timeline, and undone in one step.
+      await id('trim-fade-in').click();
+      await page.getByRole('option', { name: '2 秒' }).click();
+      await id('editor-fadeIn').waitFor({ state: 'attached' });
+      const dark = () => id('trim-fade').evaluate(node => Number((node as HTMLElement).style.opacity));
+      expect(await dark()).toBe(0);
+      await id('trim-play').click();
+      await expect.poll(dark).toBeGreaterThan(0.5);
+      await expect.poll(dark, { timeout: 5000 }).toBe(0);
+      await id('trim-play').click();
+      await page.screenshot({ path: path.join(run, 'fade.png'), scale: 'css' });
+      await page.keyboard.press('Control+z');
+      await expect.poll(() => id('trim-fade-in').innerText()).toBe('关闭');
       await id('trim-gif').click();
       // 80 seconds are too many.
       expect(await id('trim-plan-issue').innerText()).toContain('60 秒');
