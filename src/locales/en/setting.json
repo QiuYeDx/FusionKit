@@ -16,7 +16,7 @@
   "nav": {
     "general": {
       "label": "General",
-      "hint": "Appearance, language, notifications",
+      "hint": "Appearance, language",
       "about": "Language, theme, pointer and system notifications."
     },
     "proxy": {
@@ -31,12 +31,12 @@
     },
     "agent": {
       "label": "Agent",
-      "hint": "Web lookups, conversation history",
-      "about": "Whether the agent may look names up online, and the conversations kept on this computer."
+      "hint": "Transcription, web, chats",
+      "about": "How the agent transcribes, whether it may look up names online, and the conversations kept on this computer."
     },
     "external": {
       "label": "External agents",
-      "hint": "Let Claude Code and others use FusionKit",
+      "hint": "Connect Claude Code etc.",
       "about": "Let Claude Code, Codex, Cursor and others use FusionKit over MCP."
     }
   },
@@ -241,7 +241,7 @@
         "label": "Default transcription mode",
         "description": "Used when the assistant starts a transcription without naming a mode. Independent of the mode the Subtitle Studio page shows; switching it there does not change this.",
         "standard": "Standard",
-        "japanese_asmr": "Japanese / ASMR (timing first, then each line)"
+        "japanese_asmr": "Japanese / ASMR (timing first)"
       }
     },
     "web": {

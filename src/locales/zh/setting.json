@@ -31,12 +31,12 @@
     },
     "agent": {
       "label": "Agent",
-      "hint": "联网查询、会话记录",
-      "about": "Agent 能否联网查询译名，以及保存在本机的会话。"
+      "hint": "转写、联网查询、会话",
+      "about": "Agent 怎样转写、能否联网查询译名，以及保存在本机的会话。"
     },
     "external": {
       "label": "外部 Agent",
-      "hint": "让 Claude Code 等连接 FusionKit",
+      "hint": "让 Claude Code 等接入",
       "about": "让 Claude Code、Codex、Cursor 等通过 MCP 使用 FusionKit。"
     }
   },

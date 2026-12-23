@@ -109,7 +109,7 @@ function AgentConfig() {
         <PanelRow icon={AudioLines} tone="violet" htmlFor="setting-agent-transcription-mode"
           label={t("setting:agent.transcription.mode.label")} description={t("setting:agent.transcription.mode.description")}
           control={<Select value={agentTranscriptionMode} onValueChange={(value) => setAgentTranscriptionMode(value as StudioTranscriptionMode)}>
-            <SelectTrigger id="setting-agent-transcription-mode" className="h-8 w-52 text-[13px]" data-testid="setting-agent-transcription-mode">
+            <SelectTrigger id="setting-agent-transcription-mode" className="h-8 w-52 text-[13px] sm:w-72" data-testid="setting-agent-transcription-mode">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

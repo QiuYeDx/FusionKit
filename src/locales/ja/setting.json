@@ -31,12 +31,12 @@
     },
     "agent": {
       "label": "Agent",
-      "hint": "Web 検索・会話履歴",
-      "about": "Agent のオンライン検索と、このパソコンに保存される会話。"
+      "hint": "文字起こし・検索・会話",
+      "about": "Agent の文字起こし方法、Web での訳名検索、この PC に保存した会話。"
     },
     "external": {
       "label": "外部エージェント",
-      "hint": "Claude Code などから FusionKit を使う",
+      "hint": "Claude Code などを接続",
       "about": "Claude Code・Codex・Cursor などが MCP で FusionKit を使えるようにします。"
     }
   },
@@ -241,7 +241,7 @@
         "label": "既定の文字起こしモード",
         "description": "アシスタントがモードを指定せずに文字起こしを始めるときに使います。字幕スタジオの画面上のモードとは別で、画面で切り替えてもここは変わりません。",
         "standard": "標準",
-        "japanese_asmr": "日本語 / ASMR（タイミング検出の後に1行ずつ認識）"
+        "japanese_asmr": "日本語 / ASMR（先にタイミング検出）"
       }
     },
     "web": {

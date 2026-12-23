@@ -31,12 +31,12 @@
     },
     "agent": {
       "label": "Agent",
-      "hint": "連網查詢、會話記錄",
-      "about": "Agent 能否連網查詢譯名，以及儲存在本機的對話。"
+      "hint": "轉錄、連網查詢、會話",
+      "about": "Agent 怎樣轉錄、能否連網查詢譯名，以及儲存在本機的會話。"
     },
     "external": {
       "label": "外部 Agent",
-      "hint": "讓 Claude Code 等連線 FusionKit",
+      "hint": "讓 Claude Code 等接入",
       "about": "讓 Claude Code、Codex、Cursor 等透過 MCP 使用 FusionKit。"
     }
   },
