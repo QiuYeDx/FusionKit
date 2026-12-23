@@ -136,7 +136,9 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
   </> : side ? null : open;
   const summary = captions && <span className="text-[11px] text-muted-foreground" data-testid="caption-summary" title={counts.review ? t("trim.reviewHint") : undefined}>{[t("trim.lines", { count: mapped.length }), counts.review && t("trim.review") + " " + counts.review, counts.removed && t("trim.removed") + " " + counts.removed].filter(Boolean).join(" · ")}</span>;
 
-  const empty = <div className={cn("flex flex-wrap items-center gap-2 text-xs text-muted-foreground", side ? "h-full flex-col justify-center gap-3 px-6 py-8 text-center" : "p-3")}>
+  const empty = <div
+    // In a low window the panel is, too: "safe" keeps the beginning in reach when it has to scroll.
+    className={cn("flex items-center gap-2 text-xs text-muted-foreground", side ? "h-full flex-col justify-center-safe gap-2.5 overflow-y-auto px-5 py-3 text-center" : "flex-wrap p-3")}>
     {side && <Icon aria-hidden className="size-6 text-muted-foreground/60" />}
     <span className={side ? "max-w-72 leading-5" : ""}>{t("trim.textHint")}</span>
     <div className={cn("flex min-w-0 max-w-full flex-wrap gap-2", side && "justify-center")}>

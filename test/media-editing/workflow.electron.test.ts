@@ -83,6 +83,15 @@ describe.runIf(enabled)('the way through the editors in Electron', () => {
       await shot('upright');
       await setWindowSize(media, { width: 786, height: 640 });
       expect(await hasHorizontalOverflow(page)).toBe(false);
+      // The way to captions is not cut off where the panel is lowest.
+      for (const language of ['en', 'ja', 'zh'] as const) {
+        await setAppearance(page, { theme: 'dark', language, route: '/tools/media/trimmer' });
+        await settle(page);
+        expect(await page.evaluate(() => {
+          const inside = (name: string) => { const button = document.querySelector(`[data-testid=${name}]`)!, a = button.getBoundingClientRect(), b = button.closest('section')!.getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom && a.left >= b.left && a.right <= b.right; };
+          return inside('caption-open') && inside('caption-transcribe');
+        }), language).toBe(true);
+      }
       await shot('small');
       expect(media.errors).toEqual([]);
     } catch (error) { await page.screenshot({ path: path.join(run, 'failed.png') }); console.log(page.url(), media.errors, media.mainLog.slice(-5)); throw error; } finally { await media.close(); }
