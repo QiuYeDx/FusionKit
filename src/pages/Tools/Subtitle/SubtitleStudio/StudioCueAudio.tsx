@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { StudioListPopoverContent } from './StudioListLayer';
 import { Switch } from '@/components/ui/switch';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { cn } from '@/lib/utils';
 import type { CueAudioPadding, CueAudioTempo, CueMediaStatus } from '@/subtitle-studio/cue-audio';
 import { cueAudioPlayer, onCueMediaProblem, useCueAudio, type CueAudioFailure, type CueAudioRequest, type ReviewAudioRequest } from '@/services/subtitle-studio/cue-audio-player';
@@ -90,25 +90,24 @@ export function CueAudioButton({ playKey, request, label, className, tabbable = 
   const error = playback?.reason ? t(failureKeys[playback.reason]) : undefined;
   // A stop stays possible while disabled, so a stretch that became unplayable mid-play can be ended.
   const click = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); if (!disabled || active) cueAudioPlayer.toggle(playKey, request); };
-  return <Tooltip delayDuration={350} open={phase === 'error' ? true : undefined}>
-    <TooltipTrigger asChild>
-      {/* aria-disabled, not disabled: Chromium sends no mouse events to a disabled button, so a press
-          on it would move focus out of an inline editor (and save or close it) instead of doing nothing. */}
-      <button type="button" {...props} className={cn('studio-cue-audio-button', className)} data-state={phase} tabIndex={tabbable ? undefined : -1}
-        aria-disabled={disabled && !active || undefined}
-        aria-label={active ? t('studio:cue_audio.stop') : label} aria-pressed={active} onClick={click} onPointerDown={event => event.stopPropagation()}
-        // A click plays without taking focus, so focus stays in the list and no tooltip lingers over the row above.
-        onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }}>
-        {phase === 'loading' ? <LoaderCircle className="studio-spin" />
-          : phase === 'playing' ? <>
-            <svg className="studio-cue-audio-ring" viewBox="0 0 20 20" aria-hidden="true"><circle className="studio-cue-audio-track" cx="10" cy="10" r="8.5" /><circle cx="10" cy="10" r="8.5" style={{ strokeDasharray: RING, strokeDashoffset: RING * (1 - (playback?.progress ?? 0)) } as CSSProperties} /></svg>
-            <Square className="studio-cue-audio-stop" />
-          </>
-          : phase === 'error' ? <AlertCircle /> : <Play className="studio-cue-audio-play" />}
-      </button>
-    </TooltipTrigger>
-    <TooltipContent side={tooltipSide} sideOffset={6} className={error ? 'max-w-64' : undefined}>{error ?? (active ? t('studio:cue_audio.stop') : label)}</TooltipContent>
-  </Tooltip>;
+  const [hinted, setHinted] = useState(false);
+  // A failure shows itself: the key that started playback may be far from the pointer.
+  return <MorphTooltip side={tooltipSide} closeOnClick={false} open={phase === 'error' || hinted} onOpenChange={setHinted} content={error ?? (active ? t('studio:cue_audio.stop') : label)}>
+    {/* aria-disabled, not disabled: Chromium sends no mouse events to a disabled button, so a press
+        on it would move focus out of an inline editor (and save or close it) instead of doing nothing. */}
+    <button type="button" {...props} className={cn('studio-cue-audio-button', className)} data-state={phase} tabIndex={tabbable ? undefined : -1}
+      aria-disabled={disabled && !active || undefined}
+      aria-label={active ? t('studio:cue_audio.stop') : label} aria-pressed={active} onClick={click} onPointerDown={event => event.stopPropagation()}
+      // A click plays without taking focus, so focus stays in the list and no tooltip lingers over the row above.
+      onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }}>
+      {phase === 'loading' ? <LoaderCircle className="studio-spin" />
+        : phase === 'playing' ? <>
+          <svg className="studio-cue-audio-ring" viewBox="0 0 20 20" aria-hidden="true"><circle className="studio-cue-audio-track" cx="10" cy="10" r="8.5" /><circle cx="10" cy="10" r="8.5" style={{ strokeDasharray: RING, strokeDashoffset: RING * (1 - (playback?.progress ?? 0)) } as CSSProperties} /></svg>
+          <Square className="studio-cue-audio-stop" />
+        </>
+        : phase === 'error' ? <AlertCircle /> : <Play className="studio-cue-audio-play" />}
+    </button>
+  </MorphTooltip>;
 }
 
 const PADDINGS = [
@@ -146,17 +145,14 @@ export function StudioCueMediaControl({ media, openRequest = 0 }: { media: CueMe
   };
   return <Popover open={open} onOpenChange={next => { setOpen(next); if (next) { setFailed(false); void media.refresh(); } }}>
     {/* The tooltip would cover the panel it names. */}
-    <Tooltip delayDuration={350} open={open ? false : undefined}>
-      <TooltipTrigger asChild><PopoverTrigger asChild>
+    <MorphTooltip open={open ? false : undefined} content={label}><PopoverTrigger asChild>
         <Button variant="ghost" size="icon-sm" aria-label={label} data-testid="studio-cue-media" data-status={status?.status ?? 'loading'} className="studio-cue-media-trigger">
           <AudioLines />{status && status.status !== 'ready' ? <span className="studio-cue-media-dot" aria-hidden="true" />
             // Non-default playback shows on the button, so a slow or looping list is never a surprise.
             : tempo !== 1 ? <span className="studio-cue-media-badge" data-testid="studio-cue-media-tempo-badge" aria-hidden="true">{String(tempo).replace(/^0/, '')}</span>
             : loop ? <span className="studio-cue-media-badge" data-testid="studio-cue-media-loop-badge" aria-hidden="true"><Repeat /></span> : null}
         </Button>
-      </PopoverTrigger></TooltipTrigger>
-      <TooltipContent sideOffset={6}>{label}</TooltipContent>
-    </Tooltip>
+      </PopoverTrigger></MorphTooltip>
     <StudioListPopoverContent align="end" sideOffset={6} collisionPadding={8} className="studio-cue-media-panel" data-testid="studio-cue-media-panel"
       onCloseAutoFocus={event => { event.preventDefault(); document.querySelector<HTMLElement>('[data-testid=studio-cue-list]')?.focus({ preventScroll: true }); }}>
       <div className="studio-cue-media-title"><AudioLines />{t('studio:cue_audio.media')}</div>

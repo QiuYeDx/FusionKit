@@ -134,12 +134,13 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('Subtitle Studio worksp
       await page.locator('.studio-cue-table th').first().hover();
       await filename.hover();
       await uiExpect(page.getByRole('tooltip', { name, exact: true })).toBeVisible();
-      const tooltipLayout = await page.locator('[data-slot=tooltip-content]').evaluate(element => {
+      const tooltipLayout = await page.locator('[data-slot=morph-tooltip][data-state=open]').evaluate(element => {
         const range = document.createRange();
-        range.selectNodeContents(element.firstChild!);
-        const bounds = element.getBoundingClientRect();
+        const content = element.querySelector('.qy-morph-tooltip-content:not([aria-hidden])')!;
+        range.selectNodeContents(content.querySelector('.qy-morph-tooltip-text')!);
+        const bounds = content.getBoundingClientRect();
         const textRight = Math.max(...[...range.getClientRects()].map(rect => rect.right));
-        return { width: bounds.width, unused: bounds.right - parseFloat(getComputedStyle(element).paddingRight) - textRight };
+        return { width: bounds.width, unused: bounds.right - parseFloat(getComputedStyle(content).paddingRight) - textRight };
       });
       expect(tooltipLayout.width).toBeLessThanOrEqual(320);
       expect(tooltipLayout.unused).toBeLessThan(40);
@@ -149,9 +150,11 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('Subtitle Studio worksp
     };
     await assertFilename('.studio-document-heading .studio-file-name', false);
     await assertFilename('.studio-document[aria-current=true] .studio-file-name');
+    // Only a keyboard's focus shows a hint: a key press first, as when tabbing there.
+    await page.keyboard.press('Tab');
     await page.locator('.studio-document-heading .studio-file-name').focus();
     await uiExpect(page.getByRole('tooltip', { name, exact: true })).toBeVisible();
-    await page.locator('[data-slot=tooltip-content]').screenshot({ path: path.join(artifacts, 'filename-tooltip.png') });
+    await page.locator('[data-slot=morph-tooltip][data-state=open]').screenshot({ path: path.join(artifacts, 'filename-tooltip.png') });
     await page.keyboard.press('Escape');
     await page.locator('.studio-document-heading .studio-file-name').blur();
     expect(await page.locator('.studio-reader-footer').evaluate(element => element.parentElement!.getBoundingClientRect().height)).toBeLessThanOrEqual(42);
@@ -194,9 +197,10 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('Subtitle Studio worksp
     await page.getByRole('button', { name: '关闭提示' }).click();
 
     await importFile('timing-review.lrc');
+    await page.keyboard.press('Tab');
     await page.locator('.studio-document-heading .studio-file-name').focus();
     await uiExpect(page.getByRole('tooltip', { name: 'timing-review.lrc', exact: true })).toBeVisible();
-    expect(await page.locator('[data-slot=tooltip-content]').evaluate(element => element.getBoundingClientRect().width)).toBeLessThan(180);
+    expect(await page.locator('[data-slot=morph-tooltip][data-state=open]').evaluate(element => element.getBoundingClientRect().width)).toBeLessThan(180);
     await page.keyboard.press('Escape');
     await page.locator('.studio-document-heading .studio-file-name').blur();
     await page.locator('.studio-document:not([aria-current=true])').hover();

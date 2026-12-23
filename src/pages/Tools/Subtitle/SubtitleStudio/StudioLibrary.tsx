@@ -7,7 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ToolField } from '../../_shared/ui/ToolField';
 import type { DocumentSummary } from '@/subtitle-studio/ipc-contract';
@@ -97,7 +97,7 @@ export function StudioLibrary(props: Props) {
     <div className="studio-library-selection" data-testid="studio-library-selection">
       <label><Checkbox data-testid="studio-library-select-all" aria-label={t(filtered ? 'studio:library.select_matches' : 'studio:library.select_all')} checked={allSelected ? true : selectedInScope ? 'indeterminate' : false} disabled={busy || !total} onCheckedChange={() => allSelected ? props.onClearScope() : props.onSelectAll()} /><span>{t(filtered ? 'studio:library.select_matches' : 'studio:library.select_all')}</span></label>
       <DropdownMenu>
-        <Tooltip delayDuration={350}><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button className="studio-library-selection-menu" variant="ghost" size="icon-xs" aria-label={t('studio:library.selection_options')} disabled={busy}><ChevronDown /></Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t('studio:library.selection_options')}</TooltipContent></Tooltip>
+        <MorphTooltip content={t('studio:library.selection_options')}><DropdownMenuTrigger asChild><Button className="studio-library-selection-menu" variant="ghost" size="icon-xs" aria-label={t('studio:library.selection_options')} disabled={busy}><ChevronDown /></Button></DropdownMenuTrigger></MorphTooltip>
         <DropdownMenuContent align="start" className="w-64" data-testid="studio-library-selection-menu">
           <DropdownMenuItem disabled={busy || !total} onSelect={props.onSelectAll}>{t(filtered ? 'studio:library.select_results' : 'studio:library.select_all')}<span className="ml-auto pl-3 text-muted-foreground tabular-nums">{total}</span></DropdownMenuItem>
           <DropdownMenuItem disabled={busy || !documents.length} onSelect={props.onSelectPage}>{t('studio:library.select_page')}<span className="ml-auto pl-3 text-muted-foreground tabular-nums">{documents.length}</span></DropdownMenuItem>
@@ -133,7 +133,7 @@ export function StudioLibrary(props: Props) {
       onClose={() => setContext(null)} onAction={props.onContextAction} />
     <div className="studio-library-footer" data-has-selection={!!selected.length || undefined}>
       {!!selected.length && <div className="studio-library-batch" data-testid="studio-batch-toolbar">
-        <Tooltip delayDuration={350}><TooltipTrigger asChild><span tabIndex={0} className="studio-library-selected-count" aria-label={t(fullSelection ? 'studio:library.selected_all' : 'studio:library.selected', { count: selected.length })}>{t('studio:library.selected', { count: selected.length })}</span></TooltipTrigger><TooltipContent>{t(fullSelection ? 'studio:library.selected_all' : 'studio:library.selected', { count: selected.length })}</TooltipContent></Tooltip>
+        <MorphTooltip content={t(fullSelection ? 'studio:library.selected_all' : 'studio:library.selected', { count: selected.length })}><span tabIndex={0} className="studio-library-selected-count" aria-label={t(fullSelection ? 'studio:library.selected_all' : 'studio:library.selected', { count: selected.length })}>{t('studio:library.selected', { count: selected.length })}</span></MorphTooltip>
         <div className="studio-library-batch-actions">{props.actions}</div>
       </div>}
       <div className="studio-library-pagination" data-testid="studio-library-pagination"><StudioPagination offset={offset} total={total} pageSize={LIBRARY_PAGE_SIZE} compact={!!selected.length} busy={busy} onChange={props.onPage} /></div>

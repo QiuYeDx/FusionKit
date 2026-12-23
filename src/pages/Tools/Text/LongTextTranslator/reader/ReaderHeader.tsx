@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import type { DocumentDetail } from '@/long-text/contract';
 import { labelKey } from '@/long-text/languages';
 import { errorCodeOf, unwrap } from '@/services/long-text/client';
@@ -63,14 +63,11 @@ export function ReaderActions({ detail }: { detail: DocumentDetail }) {
     <StudioIconButton data-testid="long-text-export" label={t('header.export')} onClick={() => page.openDialog({ kind: 'export' })}><Download /></StudioIconButton>
     <StudioIconButton data-testid="long-text-ledger" label={t('header.ledger')} onClick={() => page.openDialog({ kind: 'ledger' })}><BookA /></StudioIconButton>
     <DropdownMenu modal={false}>
-      <Tooltip delayDuration={350}>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <Button ref={trigger} variant="ghost" size="icon-sm" data-testid="long-text-more" aria-label={t('header.more')}><Ellipsis /></Button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={6}>{t('header.more')}</TooltipContent>
-      </Tooltip>
+      <MorphTooltip content={t('header.more')}>
+        <DropdownMenuTrigger asChild>
+          <Button ref={trigger} variant="ghost" size="icon-sm" data-testid="long-text-more" aria-label={t('header.more')}><Ellipsis /></Button>
+        </DropdownMenuTrigger>
+      </MorphTooltip>
       <DropdownMenuContent align="end" sideOffset={4} collisionPadding={8} className="min-w-48" data-testid="long-text-more-menu"
         onCloseAutoFocus={event => { if (handedOff.current) { handedOff.current = false; event.preventDefault(); } }}>
         <DropdownMenuCheckboxItem data-testid="long-text-target-only" checked={targetOnly}

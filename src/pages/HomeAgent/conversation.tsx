@@ -30,7 +30,8 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useMarkdownRendererLabels } from "@/hooks/use-kit-labels";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import {
   ChatMarkdownRenderer,
@@ -231,15 +232,21 @@ export function StreamingAssistant({ widgetContext }: { widgetContext: MarkdownW
   }
   return (
     <div className="min-w-0 space-y-2 text-sm leading-relaxed animate-in fade-in slide-in-from-bottom-2 duration-300">
-      {streamingText && <ChatMarkdownRenderer
+      {streamingText && <AgentMarkdown
         content={streamingText}
         widgetRegistry={homeAgentWidgetRegistry}
         widgetContext={widgetContext}
-        codeBlock={{ colorTheme: "qiuvision" }}
       />}
       <AgentToolGroup entries={running} running />
     </div>
   );
+}
+
+const CODE_BLOCK = { colorTheme: "qiuvision" } as const;
+
+/** The Markdown of the conversation, with the app's code theme and translated buttons. */
+function AgentMarkdown(props: Omit<React.ComponentProps<typeof ChatMarkdownRenderer>, "codeBlock" | "labels">) {
+  return <ChatMarkdownRenderer {...props} codeBlock={CODE_BLOCK} labels={useMarkdownRendererLabels()} />;
 }
 
 const DECISION_KINDS = new Set<FeedItem["kind"]>(["name-plan", "prepared-action", "pending-execution"]);
@@ -301,8 +308,8 @@ function FeedItemView({ item, contexts, pendingNamePlanId, pendingExecution, bus
       return <NamePlanCard result={item.message.toolResult!} widgetContext={context} />;
     }
     case "prepared-action": return <AgentPreparedActionCard actionId={item.actionId} busy={busy} />;
-    case "pending-execution": return pendingExecution ? <ChatMarkdownRenderer content={pendingExecutionToFence(pendingExecution)} widgetRegistry={homeAgentWidgetRegistry}
-      widgetContext={contexts.pendingWidgetContext} codeBlock={{ colorTheme: "qiuvision" }} /> : null;
+    case "pending-execution": return pendingExecution ? <AgentMarkdown content={pendingExecutionToFence(pendingExecution)} widgetRegistry={homeAgentWidgetRegistry}
+      widgetContext={contexts.pendingWidgetContext} /> : null;
   }
 }
 
@@ -322,11 +329,10 @@ const AssistantText = React.memo(function AssistantText({ message, widgetContext
   const retry = canRetry ? () => retryFailedReply() : undefined;
   return (
     <div className="min-w-0 text-sm leading-relaxed" data-message-role="assistant">
-      <ChatMarkdownRenderer
+      <AgentMarkdown
         content={message.content}
         widgetRegistry={homeAgentWidgetRegistry}
         widgetContext={widgetContext}
-        codeBlock={{ colorTheme: "qiuvision" }}
       />
       {message.failure ? <AgentFailureGuide category={message.failure.category} onRetry={retry} />
         : retry && <Button type="button" variant="outline" size="xs" className="mt-2" data-testid="agent-retry" onClick={retry}><RotateCw />{t("common:model_error.actions.retry")}</Button>}
@@ -346,7 +352,7 @@ const ToolGroup = React.memo(function ToolGroup({ entries }: { entries: ToolEntr
   && prev.entries.every((entry, index) => entry.call === next.entries[index].call && entry.result === next.entries[index].result));
 
 const NamePlanCard = React.memo(function NamePlanCard({ result, widgetContext }: { result: AgentToolResult; widgetContext: MarkdownWidgetContext }) {
-  return <ChatMarkdownRenderer content={namePlanFence(result)} widgetRegistry={homeAgentWidgetRegistry} widgetContext={widgetContext} codeBlock={{ colorTheme: "qiuvision" }} />;
+  return <AgentMarkdown content={namePlanFence(result)} widgetRegistry={homeAgentWidgetRegistry} widgetContext={widgetContext} />;
 });
 
 /** What the user did on a card, as FusionKit reported it to the agent. */
@@ -383,14 +389,11 @@ function CopyMessageButton({ text }: { text: string }) {
     timer.current = setTimeout(() => setCopied(false), 1500);
   };
   const label = t(copied ? "home:message_copied" : "home:copy_message");
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild>
-      <Button type="button" variant="ghost" size="icon" aria-label={label} data-testid="agent-copy-message" onClick={() => void copy()}
-        className={cn("mt-1 size-7 shrink-0 rounded-smooth-lg text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100",
-          "group-hover/message:opacity-100 group-focus-within/message:opacity-100", copied && "opacity-100")}>
-        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      </Button>
-    </TooltipTrigger>
-    <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip content={label} closeOnClick={false}>
+    <Button type="button" variant="ghost" size="icon" aria-label={label} data-testid="agent-copy-message" onClick={() => void copy()}
+      className={cn("mt-1 size-7 shrink-0 rounded-smooth-lg text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100",
+        "group-hover/message:opacity-100 group-focus-within/message:opacity-100", copied && "opacity-100")}>
+      {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+    </Button>
+  </MorphTooltip>;
 }

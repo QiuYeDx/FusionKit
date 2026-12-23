@@ -165,13 +165,13 @@ describe.runIf(enabled)('I6 actual Electron queue presentation', () => {
         const tooltips: Record<string, string> = {};
         for (const [index, description] of [[1, t.auto_translation_pending], [4, t.auto_translation_admitted], [5, t.auto_translation_recovery]] as const) {
           const tag = rows[index].locator('.studio-transcription-auto-label');
-          await tag.scrollIntoViewIfNeeded(); await page.mouse.move(0, 0); await tag.focus();
+          await tag.scrollIntoViewIfNeeded(); await page.mouse.move(0, 0); await page.keyboard.press('Tab'); await tag.focus();
           const tooltip = page.getByRole('tooltip', { name: description, exact: true });
           await uiExpect(tooltip).toHaveText(description); tooltips[String(index)] = description;
           await page.keyboard.press('Escape'); await tag.evaluate(element => (element as HTMLElement).blur());
           await uiExpect(tooltip).toHaveCount(0);
         }
-        const longModel = rows[1].locator('.studio-task-model'); await longModel.scrollIntoViewIfNeeded(); await longModel.focus();
+        const longModel = rows[1].locator('.studio-task-model'); await longModel.scrollIntoViewIfNeeded(); await page.keyboard.press('Tab'); await longModel.focus();
         // The automatic device ended on the CPU although the (controlled) NVIDIA pack is installed: the label says so.
         await uiExpect(page.getByRole('tooltip')).toHaveText(`${modelLabel} · CPU · ${t.cpu_reason_unavailable}`);
         await page.keyboard.press('Escape'); await longModel.evaluate(element => (element as HTMLElement).blur());

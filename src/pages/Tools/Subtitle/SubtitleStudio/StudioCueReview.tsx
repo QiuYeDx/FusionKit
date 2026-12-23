@@ -3,7 +3,7 @@ import { keyText } from '@/lib/key-text';
 import { AudioWaveform, ChevronDown, ChevronUp, Copy, EyeOff, FoldHorizontal, Gauge, Ghost, ListChecks, ListFilter, ListRestart, Music, Play, Repeat2, Timer, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import type { DocumentPage } from '@/subtitle-studio/ipc-contract';
 import { CUE_REVIEW_REASONS, collapseRepetition, cueReviewIgnoreKey, reviewPosition, reviewStep, visibleReview,
   type CueReviewEntry, type CueReviewReason, type CueReviewResult } from '@/subtitle-studio/transcription-review';
@@ -65,7 +65,7 @@ export type CueReview = ReturnType<typeof useCueReview>;
 /** Each reason of a flagged cue with what it means, for the tooltips of the row mark, the bar and a recognized result. */
 export function CueReviewReasons({ entry }: { entry: Pick<CueReviewEntry, 'reasons' | 'confidence'> }) {
   const { t } = useTranslation();
-  return <ul>{entry.reasons.map(reason => <li key={reason}><strong>{t(`studio:cue_review.reasons.${reason}`)}</strong>
+  return <ul className="studio-cue-review-tip">{entry.reasons.map(reason => <li key={reason}><strong>{t(`studio:cue_review.reasons.${reason}`)}</strong>
     <span>{t(`studio:cue_review.details.${reason}`, { confidence: entry.confidence?.toFixed(2) })}</span></li>)}</ul>;
 }
 
@@ -74,10 +74,9 @@ export function CueReviewBadge({ entry, current }: { entry: CueReviewEntry; curr
   const { t } = useTranslation();
   const Icon = CUE_REVIEW_ICONS[entry.reasons[0]];
   const label = t('studio:cue_review.badge', { reasons: entry.reasons.map(reason => t(`studio:cue_review.reasons.${reason}`)).join(t('studio:cue_review.separator')) });
-  return <Tooltip delayDuration={250}>
-    <TooltipTrigger asChild><span className="studio-cue-review-badge" role="img" aria-label={label} data-current={current || undefined} data-testid="studio-cue-review-badge"><Icon /></span></TooltipTrigger>
-    <TooltipContent side="right" sideOffset={6} className="studio-cue-review-tip"><CueReviewReasons entry={entry} /></TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip side="right" maxWidth={320} content={<CueReviewReasons entry={entry} />}>
+    <span className="studio-cue-review-badge" role="img" aria-label={label} data-current={current || undefined} data-testid="studio-cue-review-badge"><Icon /></span>
+  </MorphTooltip>;
 }
 
 /** Whether the reason filter's segments fit the bar at their natural width; measured, so it holds in every language. */
@@ -205,13 +204,12 @@ export function StudioCueReview({ page, review, focusSerial, mediaReady, editBlo
         </Select>}
     </div>}
     {current && <div className="studio-cue-review-current" data-testid="studio-cue-review-current">
-      <Tooltip delayDuration={350}>
-        <TooltipTrigger asChild><span className="studio-cue-review-reasons" tabIndex={0}>
+      <MorphTooltip maxWidth={320} content={<CueReviewReasons entry={current} />}>
+        <span className="studio-cue-review-reasons" tabIndex={0}>
           <span className="studio-cue-review-number">{t('studio:cue_review.current', { number: current.index + 1 })}</span>
           {current.reasons.map(reason => t(`studio:cue_review.reasons.${reason}`)).join(t('studio:cue_review.separator'))}
-        </span></TooltipTrigger>
-        <TooltipContent sideOffset={6} className="studio-cue-review-tip"><CueReviewReasons entry={current} /></TooltipContent>
-      </Tooltip>
+        </span>
+      </MorphTooltip>
       {mediaReady ? <CueAudioButton playKey={audio.key(current.cueId)} request={audio.request(current.cueId)} label={t('studio:cue_review.play')} className="studio-cue-review-play" data-testid="studio-cue-review-play" />
         : <StudioIconButton label={t('studio:cue_review.play')} className="studio-cue-review-needs-media" data-testid="studio-cue-review-play" onClick={onNeedsMedia}><Play /></StudioIconButton>}
       <StudioIconButton label={t('studio:cue_review.recognize')} disabled={!cue || !!editBlocked || !mediaReady} data-testid="studio-cue-review-recognize" onClick={() => onRecognize([current.cueId])}><AudioWaveform /></StudioIconButton>

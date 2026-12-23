@@ -171,9 +171,9 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_I7_RESULT_UI === '1')('I7 consistent
       await result().locator('[data-result-details] [data-slot="accordion-trigger"]').first().focus(); await page!.keyboard.press('Space');
       await uiExpect(result().locator('[data-result-id]')).toHaveCount(4); await uiExpect(result().locator('[data-result-id]').first()).toHaveAttribute('data-state', 'failed');
       const longName = result().locator('[data-result-id]').filter({ hasText: names[1] }).locator('.studio-file-name');
-      await longName.focus(); await uiExpect(page!.getByRole('tooltip')).toContainText(names[1]);
+      await page!.keyboard.press('Tab'); await longName.focus(); await uiExpect(page!.getByRole('tooltip')).toContainText(names[1]);
       await capture('04-partial-import-long-name-details-light'); await page!.keyboard.press('Escape');
-      await uiExpect(page!.locator('[data-slot="tooltip-content"]')).toHaveCount(0);
+      await uiExpect(page!.locator('[data-slot="morph-tooltip"][data-state="open"]')).toHaveCount(0);
       await settled(page!);
       if (await result().count()) { await page!.keyboard.press('Escape'); await uiExpect(page!.getByRole('dialog')).toHaveCount(0); }
       expect(await page!.evaluate(() => !!document.activeElement && document.activeElement.getBoundingClientRect().width > 0)).toBe(true);
@@ -234,6 +234,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_I7_RESULT_UI === '1')('I7 consistent
       expect(measuredUsage).toMatchObject({ inputTokens: 200, outputTokens: 80, totalTokens: 280, unknownInput: 1, unknownOutput: 1, unknownTotal: 1 });
       await overviewButton.click();
       await uiExpect(page!.getByTestId('studio-overview-usage')).toContainText(measuredUsage.totalTokens.toLocaleString());
+      await page!.keyboard.press('Tab');
       await page!.locator('.studio-overview-usage-inline .studio-overview-usage-heading').focus();
       await uiExpect(page!.getByRole('tooltip')).toContainText(measuredUsage.inputTokens.toLocaleString());
       actions.push({ measuredUsage });

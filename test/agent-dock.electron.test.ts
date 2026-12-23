@@ -148,7 +148,7 @@ describe.runIf(process.env.FUSIONKIT_AGENT_DOCK_E2E === '1')('floating agent pan
       await uiExpect(launcher).toHaveAttribute('aria-expanded', 'false');
       await uiExpect(launcher).toBeFocused();
       await uiExpect(page).toHaveURL(/subtitle\/studio/);
-      const tooltip = page.locator('[data-slot="tooltip-content"]');
+      const tooltip = page.locator('[data-slot="morph-tooltip"][data-state="open"]');
       await page.waitForTimeout(600);
       await uiExpect(tooltip).toHaveCount(0);
       await page.mouse.move(640, 300);

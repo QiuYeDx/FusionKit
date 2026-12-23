@@ -147,6 +147,7 @@ describe.runIf(enabled)('Subtitle Studio transcription in the actual Electron wi
       expect((await control(app, { operation: 'snapshot' })).traces.filter(trace => trace.operation === 'inspect-runtime').length)
         .toBe(beforeRoute.traces.filter(trace => trace.operation === 'inspect-runtime').length);
       await capture(page, fixture, '02-light-ready-media');
+      await page.keyboard.press('Tab');
       await media.filter({ hasText: longName }).locator('.studio-file-name').focus();
       await uiExpect(page.getByRole('tooltip', { name: longName, exact: true })).toBeVisible();
       await capture(page, fixture, '02b-light-media-tooltip'); await page.keyboard.press('Escape');

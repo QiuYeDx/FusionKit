@@ -9,7 +9,8 @@ import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Slot } from "radix-ui";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { SessionList, sessionDisplayTitle, useOtherSessionsActivity } from "./components/SessionList";
 import { DOCKED_CONTENT_SHIFT, homeContentShift, readSidebarCollapsed, SIDEBAR_DOCK_MIN_WIDTH, SIDEBAR_LEFT, SIDEBAR_WIDTH, writeSidebarCollapsed } from "./home-layout";
@@ -121,12 +122,11 @@ function QuietTooltip({ label, quiet, children, side = "bottom" }: {
   label: string; quiet: React.MutableRefObject<boolean>; children: React.ReactElement; side?: "bottom" | "right";
 }) {
   const [open, setOpen] = useState(false);
-  return <Tooltip delayDuration={350} open={open} onOpenChange={(next) => setOpen(next && !quiet.current)}>
-    <TooltipTrigger asChild onClick={() => { quiet.current = true; setOpen(false); }} onPointerLeave={() => { quiet.current = false; }}>
+  return <MorphTooltip side={side} open={open} onOpenChange={(next) => setOpen(next && !quiet.current)} content={label}>
+    <Slot.Root onClick={() => { quiet.current = true; setOpen(false); }} onPointerLeave={() => { quiet.current = false; }}>
       {children}
-    </TooltipTrigger>
-    <TooltipContent side={side} sideOffset={6}>{label}</TooltipContent>
-  </Tooltip>;
+    </Slot.Root>
+  </MorphTooltip>;
 }
 
 function ActivityDot({ state }: { state?: "running" | "unread" }) {

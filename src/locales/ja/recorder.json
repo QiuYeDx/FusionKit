@@ -316,7 +316,6 @@
     "reset": "既定のショートカットに戻す",
     "unavailable": "他のアプリがこのキーを使用しています。別の組み合わせを選んでください。",
     "discard_hint": "破棄は誤操作を防ぐため、4 秒以内に 2 回押す必要があります。",
-    "tip": "{{label}}（{{keys}}）",
     "capture_hint_mac": "⌃ Control、⌥ Option、⇧ Shift のいずれかを含めてください。Esc でキャンセル。"
   },
   "record": {

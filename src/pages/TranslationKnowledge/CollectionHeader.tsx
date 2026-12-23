@@ -3,7 +3,7 @@ import { Archive, ArchiveRestore, Ellipsis, Pencil, Trash2, Upload } from "lucid
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import type { Collection } from "@/translation-knowledge/schemas";
 import { languagePairLabel } from "./labels";
 
@@ -22,10 +22,7 @@ export function CollectionHeader({ collection, busy, onEdit, onExport, onArchive
       <p className="text-xs leading-5 text-muted-foreground">
         <span data-testid="knowledge-collection-direction">{languagePairLabel(t, collection.languagePair)}</span>
         {collection.description && <><span aria-hidden className="px-1.5">·</span>
-          <Tooltip delayDuration={400}>
-            <TooltipTrigger asChild><span tabIndex={0} className="rounded outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring line-clamp-1 inline">{collection.description}</span></TooltipTrigger>
-            <TooltipContent className="w-max max-w-[min(24rem,calc(100vw-2rem))] whitespace-pre-wrap text-wrap [overflow-wrap:anywhere]">{collection.description}</TooltipContent>
-          </Tooltip>
+          <MorphTooltip maxWidth={384} className="whitespace-pre-wrap" content={collection.description}><span tabIndex={0} className="rounded outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring line-clamp-1 inline">{collection.description}</span></MorphTooltip>
         </>}
       </p>
     </div>

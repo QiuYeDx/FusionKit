@@ -6,7 +6,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import AgentCard from "./AgentCard";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 
 const statusKeys = {
   pending: "home:plan_pending", in_progress: "home:plan_in_progress",
@@ -47,15 +47,12 @@ export default function AgentPlanPanel({ plan, onCheckProgress, busy, canCheck =
             </span>
             <span className="shrink-0 tabular-nums text-muted-foreground">{completed}/{plan.steps.length}</span>
           </AccordionTrigger>
-          <Tooltip delayDuration={350}>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label={t("home:plan_check_progress")} data-testid="plan-check-progress"
-                className="mr-1.5 size-7 shrink-0 rounded-smooth-lg text-muted-foreground hover:text-foreground" disabled={busy || !canCheck} onClick={onCheckProgress}>
-                <RefreshCw className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>{t("home:plan_check_progress")}</TooltipContent>
-          </Tooltip>
+          <MorphTooltip content={t("home:plan_check_progress")}>
+            <Button variant="ghost" size="icon" aria-label={t("home:plan_check_progress")} data-testid="plan-check-progress"
+              className="mr-1.5 size-7 shrink-0 rounded-smooth-lg text-muted-foreground hover:text-foreground" disabled={busy || !canCheck} onClick={onCheckProgress}>
+              <RefreshCw className="size-3.5" />
+            </Button>
+          </MorphTooltip>
         </div>
         <AccordionContent className="border-t px-3 pt-2.5 pb-3">
           <p className="mb-2 text-xs font-medium leading-5 [overflow-wrap:anywhere]">{plan.goal}</p>

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { SHORTCUT_ACTIONS, type RecorderSnapshot, type ShortcutAction, type ShortcutBinding } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
 import { showToast } from "@/utils/toast";
@@ -30,14 +30,11 @@ export function ShortcutsPanel({ snapshot, controller }: { snapshot: RecorderSna
         icon={Keyboard}
         title={t("shortcuts.title")}
         action={shortcuts ? (
-          <Tooltip delayDuration={350}>
-            <TooltipTrigger asChild>
-              <Button data-testid="recorder-shortcuts-reset" type="button" variant="ghost" size="icon-sm" className="-my-1.5 size-6" aria-label={t("shortcuts.reset")} onClick={() => controller.resetShortcuts().catch(failed)}>
-                <RotateCcw className="size-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={6}>{t("shortcuts.reset")}</TooltipContent>
-          </Tooltip>
+          <MorphTooltip content={t("shortcuts.reset")}>
+            <Button data-testid="recorder-shortcuts-reset" type="button" variant="ghost" size="icon-sm" className="-my-1.5 size-6" aria-label={t("shortcuts.reset")} onClick={() => controller.resetShortcuts().catch(failed)}>
+              <RotateCcw className="size-3" />
+            </Button>
+          </MorphTooltip>
         ) : undefined}
       >
         <ToolSwitchRow
@@ -122,23 +119,20 @@ function ShortcutRow({ action, binding, enabled, controller, onError }: {
           >
             {capturing ? t("shortcuts.capture") : binding?.accelerator ? formatAccelerator(binding.accelerator) : t("shortcuts.none")}
           </button>
-          <Tooltip delayDuration={350}>
-            <TooltipTrigger asChild>
-              <Button
-                data-testid={`recorder-shortcut-${action}-clear`}
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className={cn("size-6", !binding?.accelerator && "invisible")}
-                aria-label={t("shortcuts.clear")}
-                tabIndex={binding?.accelerator ? 0 : -1}
-                onClick={() => controller.setShortcut(action, null).catch(onError)}
-              >
-                <X className="size-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={6}>{t("shortcuts.clear")}</TooltipContent>
-          </Tooltip>
+          <MorphTooltip content={t("shortcuts.clear")}>
+            <Button
+              data-testid={`recorder-shortcut-${action}-clear`}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className={cn("size-6", !binding?.accelerator && "invisible")}
+              aria-label={t("shortcuts.clear")}
+              tabIndex={binding?.accelerator ? 0 : -1}
+              onClick={() => controller.setShortcut(action, null).catch(onError)}
+            >
+              <X className="size-3" />
+            </Button>
+          </MorphTooltip>
         </div>
       </div>
       {capturing ? <p data-testid="recorder-shortcut-capture-hint" className={HINT}>{isMacRecorder() ? t("shortcuts.capture_hint_mac") : t("shortcuts.capture_hint")}</p> : null}

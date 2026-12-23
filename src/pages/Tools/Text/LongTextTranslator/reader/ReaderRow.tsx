@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Ellipsis, Lock, PencilLine, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import type { FlagCode, LongTextFormat, SegmentRow } from '@/long-text/contract';
 import { StudioIconButton } from '../../../Subtitle/SubtitleStudio/StudioControls';
 import { isEditableTarget } from '../hooks/usePageShortcuts';
@@ -87,10 +87,7 @@ const indent = (row: SegmentRow): CSSProperties | undefined =>
 
 /** A 10px state icon of the gutter with its meaning on hover; the row's own label speaks for it. */
 function GutterIcon({ label, children }: { label: string; children: ReactNode }) {
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild><span className="lt-gutter-icon">{children}</span></TooltipTrigger>
-    <TooltipContent sideOffset={4}>{label}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip content={label}><span className="lt-gutter-icon">{children}</span></MorphTooltip>;
 }
 
 /** A verbatim block: monospace, three lines until expanded. */

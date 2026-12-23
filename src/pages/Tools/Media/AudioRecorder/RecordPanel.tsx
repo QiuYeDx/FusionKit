@@ -4,7 +4,7 @@ import { Circle, Flag, LoaderCircle, LockKeyhole, Mic, Pause, Play, Square, Tras
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { CAPTURE_BIT_DEPTH, CAPTURE_SAMPLE_RATE, INPUT_TEST_MS, type CaptureSpec, type RecorderSnapshot, type ShortcutAction } from "@/audio-recorder/contract";
 import { AnimatePresence, motion } from "motion/react";
@@ -266,14 +266,8 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
 
 /** A button's tooltip with its shortcut; without a shortcut only `always` buttons (icon-only ones) keep a tooltip. */
 function ShortcutTip({ label, keys, always, children }: { label: string; keys: string | null; always?: boolean; children: ReactElement }) {
-  const { t } = useTranslation("recorder");
   if (!keys && !always) return children;
-  return (
-    <Tooltip delayDuration={350}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent sideOffset={6}>{keys ? t("shortcuts.tip", { label, keys }) : label}</TooltipContent>
-    </Tooltip>
-  );
+  return <MorphTooltip content={label} shortcut={keys ?? undefined}>{children}</MorphTooltip>;
 }
 
 /** The level as a number for assistive technology; on screen the waveform shows it. */

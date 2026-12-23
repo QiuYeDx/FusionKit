@@ -20,7 +20,7 @@ import { useFileDropInput, useInputHistory } from "../HomeAgent/composer";
 import { InputHistoryHint } from "../HomeAgent/components/InputHistoryHint";
 import { ComposerSendControls, composerSubmitKey, MessageQueue } from "../HomeAgent/components/MessageQueue";
 import { Textarea } from "@/components/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { CapsuleModeSelector, ConversationFeed, useAgentWidgetContexts } from "../HomeAgent/conversation";
 import { dockClipPath, hasUnreadReply, isDockRoute } from "./dock-state";
@@ -71,13 +71,10 @@ const OPEN_OVERSHOOT = 6;
 const CLOSE_OVERSHOOT = 8;
 
 function DockIconButton({ label, onClick, disabled, children, testId, className, pressed }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode; testId?: string; className?: string; pressed?: boolean }) {
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} data-testid={testId} disabled={disabled} onClick={onClick}
-        className={cn("size-7 rounded-smooth-md text-muted-foreground hover:text-foreground", className)}>{children}</Button>
-    </TooltipTrigger>
-    <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip content={label}>
+    <Button type="button" variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} data-testid={testId} disabled={disabled} onClick={onClick}
+      className={cn("size-7 rounded-smooth-md text-muted-foreground hover:text-foreground", className)}>{children}</Button>
+  </MorphTooltip>;
 }
 
 /**
@@ -521,21 +518,19 @@ function DockSurface({ arrival }: { arrival: DockRect | null }) {
       style={reduceMotion ? { left: EDGE, bottom: EDGE } : { left: EDGE, bottom: EDGE, x: launcherX, y: launcherY }}
       initial={{ opacity: 0 }} animate={{ opacity: open ? 0 : 1 }} exit={{ opacity: 0 }}
       transition={open || reduceMotion ? { duration: open ? 0.1 : 0.16 } : { duration: 0.1, delay: 0.2 }}>
-      <Tooltip delayDuration={350} open={launcherTip} onOpenChange={(next) => { if (!next || !quietLauncherFocus.current) setLauncherTip(next); }}>
-        <TooltipTrigger asChild>
-          <button ref={launcherRef} type="button" data-testid="agent-dock-launcher" data-state={orbState}
-            aria-label={t("home:dock.open")} aria-expanded={open} aria-controls="agent-dock-panel"
-            onClick={openPanel}
-            onPointerEnter={() => { quietLauncherFocus.current = false; setLauncherHover(true); }} onPointerLeave={() => setLauncherHover(false)}
-            onBlur={() => { quietLauncherFocus.current = false; }}
-            className="agent-dock-launcher relative block size-9 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
-            {/* The orb's glow reaches past the button; the button keeps the theme switch's 36px footprint. */}
-            <AgentOrb size={60} fill={0.5} state={orbState} paused={open} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" testId="agent-dock-orb" />
-            {unread && !isStreaming && <span className="agent-dock-unread" data-testid="agent-dock-unread" aria-hidden="true" />}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="right" sideOffset={8}>{t("home:dock.open")}{!open && (isStreaming ? ` · ${t("home:dock.working")}` : unread ? ` · ${t("home:dock.unread")}` : "")}</TooltipContent>
-      </Tooltip>
+      <MorphTooltip side="right" open={launcherTip} onOpenChange={(next) => { if (!next || !quietLauncherFocus.current) setLauncherTip(next); }}
+        content={`${t("home:dock.open")}${open ? "" : isStreaming ? ` · ${t("home:dock.working")}` : unread ? ` · ${t("home:dock.unread")}` : ""}`}>
+        <button ref={launcherRef} type="button" data-testid="agent-dock-launcher" data-state={orbState}
+          aria-label={t("home:dock.open")} aria-expanded={open} aria-controls="agent-dock-panel"
+          onClick={openPanel}
+          onPointerEnter={() => { quietLauncherFocus.current = false; setLauncherHover(true); }} onPointerLeave={() => setLauncherHover(false)}
+          onBlur={() => { quietLauncherFocus.current = false; }}
+          className="agent-dock-launcher relative block size-9 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+          {/* The orb's glow reaches past the button; the button keeps the theme switch's 36px footprint. */}
+          <AgentOrb size={60} fill={0.5} state={orbState} paused={open} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" testId="agent-dock-orb" />
+          {unread && !isStreaming && <span className="agent-dock-unread" data-testid="agent-dock-unread" aria-hidden="true" />}
+        </button>
+      </MorphTooltip>
       <span className="sr-only" role="status" aria-live="polite">{!open && unread ? t("home:dock.unread") : ""}</span>
     </motion.div>
   </>;

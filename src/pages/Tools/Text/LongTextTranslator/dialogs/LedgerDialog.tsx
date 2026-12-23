@@ -4,7 +4,7 @@ import { BadgeCheck, BookA, BookmarkPlus, LoaderCircle, Plus, Search, Trash2 } f
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { LONG_TEXT_LIMITS, type LanguageTag, type LedgerEntry, type LongTextRequest } from '@/long-text/contract';
 import { unwrap } from '@/services/long-text/client';
 import { KnowledgeCaptureDialog } from '@/pages/TranslationKnowledge/KnowledgeCaptureDialog';
@@ -69,13 +69,10 @@ const LedgerRow = memo(function LedgerRow({ rowKey, values, origin, edited, busy
     <Input aria-label={t('ledger.target')} placeholder={isNew ? t('ledger.target') : undefined} className="h-7 text-xs" value={values.target}
       maxLength={LONG_TEXT_LIMITS.termChars} onChange={event => actions.change(rowKey, { target: event.target.value })} onKeyDown={keyDown} />
     <Badge variant="secondary" className="lt-ledger-origin">{t(LEDGER_ORIGIN_LABELS[origin])}</Badge>
-    <Tooltip delayDuration={350}>
-      <TooltipTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-xs" className="lt-ledger-confirm" aria-label={t('ledger.confirm')} aria-pressed={values.confirmed}
-          data-testid="long-text-ledger-confirm" disabled={busy} onClick={() => actions.toggle(rowKey)}><BadgeCheck /></Button>
-      </TooltipTrigger>
-      <TooltipContent sideOffset={6}>{t(values.confirmed ? 'ledger.unconfirm' : 'ledger.confirm')}</TooltipContent>
-    </Tooltip>
+    <MorphTooltip content={t(values.confirmed ? 'ledger.unconfirm' : 'ledger.confirm')}>
+      <Button type="button" variant="ghost" size="icon-xs" className="lt-ledger-confirm" aria-label={t('ledger.confirm')} aria-pressed={values.confirmed}
+        data-testid="long-text-ledger-confirm" disabled={busy} onClick={() => actions.toggle(rowKey)}><BadgeCheck /></Button>
+    </MorphTooltip>
     <StudioIconButton label={t('ledger.delete')} size="icon-xs" disabled={busy} onClick={() => actions.remove(rowKey)}><Trash2 /></StudioIconButton>
   </li>;
 });
@@ -275,15 +272,12 @@ export function LedgerDialog() {
         </Button>
       </div>}
       footer={<>
-        <Tooltip delayDuration={350}>
-          <TooltipTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className="mr-auto aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-              data-testid="long-text-ledger-save-materials" aria-disabled={!confirmed.length || undefined} onClick={saveToMaterials}>
-              <BookmarkPlus />{t('ledger.save_to_materials')}
-            </Button>
-          </TooltipTrigger>
-          {!confirmed.length && <TooltipContent sideOffset={6}>{t('ledger.save_needs_confirmed')}</TooltipContent>}
-        </Tooltip>
+        <MorphTooltip content={!confirmed.length ? t('ledger.save_needs_confirmed') : undefined}>
+          <Button type="button" variant="outline" size="sm" className="mr-auto aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            data-testid="long-text-ledger-save-materials" aria-disabled={!confirmed.length || undefined} onClick={saveToMaterials}>
+            <BookmarkPlus />{t('ledger.save_to_materials')}
+          </Button>
+        </MorphTooltip>
         <Button type="button" size="sm" data-testid="long-text-ledger-done" onClick={page.closeDialog}>{t('ledger.done')}</Button>
       </>}>
       {full && <div className="lt-ledger-full"><DialogNote tone="info">{t('ledger.full', { max: groupedCount(LONG_TEXT_LIMITS.ledgerEntries, i18n.language) })}</DialogNote></div>}

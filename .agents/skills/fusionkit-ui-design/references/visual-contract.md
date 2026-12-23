@@ -66,8 +66,10 @@
 ## 文件名与 Tooltip
 
 - 列表、预览标题和窄屏选择器保持一致的识别策略：长名称中间省略，尾部和扩展名可见，完整名称有 Tooltip/等效可访问入口。
-- `src/components/ui/tooltip.tsx` 的通用默认包含 `text-balance`。文件名 Tooltip 应在局部覆盖为自然换行和内容自适应：当前为 `w-max`、最大 `min(20rem, 100vw - 2rem)`、`whitespace-normal`、`text-wrap` 与 `overflow-wrap:anywhere`。
-- 不要全局删除所有 Tooltip 的均衡换行；不把某次 320px 上限推广为其他提示场景的固定宽度。
+- 所有悬停提示都用 `@/components/qiuye-ui/morph-tooltip` 的 `MorphTooltip`（2026-12-23 起，shadcn 的 `ui/tooltip` 已删除，不要再装回来）。`src/main.tsx` 的 `MorphTooltipProvider` 让全应用共用一个气泡，默认等待 350ms；不要在页面里再套 Provider，否则相邻按钮之间不会滑动。
+- 默认值够用时不写 `side`、`delay`、`sideOffset`。说明型“？”用 `delay={200} closeOnClick={false}`；按下后文字会变的按钮（复制、再点一次删除）用 `closeOnClick={false}`，提示会原地变形；有快捷键时传 `shortcut`，不要拼进文字。
+- 长文本用 `maxWidth` 放宽（默认 280，文件名 320–384）。`className` 只给气泡表面，内边距和排版写在 `content` 里的元素上；次要文字用 `opacity-65`，不要用 `text-background/*` 或 `var(--background)`，深色主题下会看不清。
+- 需要强制显示时，`open` 始终传布尔值；从 `true` 变成 `undefined` 会让提示留在屏幕上。
 - 看短/长文件名实际打开后的文字与框，不能只检查最大宽度或存在状态。两个文本行都很短但框很宽，是失败信号；最后一行自然留白可以接受。
 - 无障碍完整文本应只有一份有效名称；不能为 Tooltip 在按钮内新增嵌套 button。核对键盘焦点与鼠标两种入口，而不是因组件有 Tooltip 就假设都可用。
 

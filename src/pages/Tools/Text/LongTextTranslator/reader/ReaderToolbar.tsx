@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp, Languages, Search, X } from 'lucide-react';
 import { ClipPathTabs } from '@/components/qiuye-ui/clip-path-tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { LONG_TEXT_LIMITS, type DocumentDetail } from '@/long-text/contract';
 import { labelKey } from '@/long-text/languages';
 import type { RunModel, RunModelProblem } from '@/services/long-text/model';
@@ -118,15 +118,12 @@ export function ReaderToolbar({ detail, filter, search, onFilter, onSearch, onAt
         </StudioIconButton>}
     </div>
     <div className="lt-toolbar-run">
-      <Tooltip delayDuration={350}>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="sm" className="lt-settings-summary" data-testid="long-text-settings-summary"
-            aria-label={`${t('settings_summary.label')}: ${summary.tooltip}`} onClick={() => page.openDialog({ kind: 'settings', intent: 'edit' })}>
-            <Languages /><span>{summary.text}</span><ChevronDown />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={6} className="max-w-[min(22rem,calc(100vw-2rem))]">{summary.tooltip}</TooltipContent>
-      </Tooltip>
+      <MorphTooltip maxWidth={352} content={summary.tooltip}>
+        <Button variant="ghost" size="sm" className="lt-settings-summary" data-testid="long-text-settings-summary"
+          aria-label={`${t('settings_summary.label')}: ${summary.tooltip}`} onClick={() => page.openDialog({ kind: 'settings', intent: 'edit' })}>
+          <Languages /><span>{summary.text}</span><ChevronDown />
+        </Button>
+      </MorphTooltip>
       <RunControls summary={detail} />
     </div>
   </div>;

@@ -5,7 +5,7 @@ import { ArrowUpRight, CheckCircle2, CircleDashed, Loader2, XCircle } from "luci
 import type { AgentToolCall as ToolCall, AgentToolResult } from "@/agent/types";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { actionErrorMessage } from "./action-error";
 import AgentCard from "./AgentCard";
@@ -88,14 +88,11 @@ function AgentToolRow({ call, result, running }: { call: ToolCall; result?: Agen
             </span>
             {state !== "completed" && <span className={cn("shrink-0 text-[11px] text-muted-foreground", state === "failed" && "text-destructive")}>{t(label[state])}</span>}
           </AccordionTrigger>
-          {path && <Tooltip delayDuration={350}>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label={t("home:open_tool")} className="mr-1.5 size-7 shrink-0 rounded-smooth-lg text-muted-foreground hover:text-foreground" onClick={() => navigate(path)}>
-                <ArrowUpRight className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>{t("home:open_tool")}</TooltipContent>
-          </Tooltip>}
+          {path && <MorphTooltip content={t("home:open_tool")}>
+            <Button variant="ghost" size="icon" aria-label={t("home:open_tool")} className="mr-1.5 size-7 shrink-0 rounded-smooth-lg text-muted-foreground hover:text-foreground" onClick={() => navigate(path)}>
+              <ArrowUpRight className="size-3.5" />
+            </Button>
+          </MorphTooltip>}
         </div>
         {result && !result.success && <p className="px-3 pb-2 pl-8.5 text-xs leading-5 text-destructive [overflow-wrap:anywhere]">{result.error ? actionErrorMessage(result.error, t) : t("home:action_failed")}</p>}
         {result?.success && <div className="empty:hidden px-3 pb-2 pl-8.5"><ToolResultAttention result={result} /></div>}

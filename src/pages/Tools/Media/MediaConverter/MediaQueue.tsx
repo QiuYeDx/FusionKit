@@ -16,7 +16,7 @@ import {
 } from "@/components/qiuye-ui/scrollable-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import type { ConversionSettings, ItemSummary, PlanWarning, StartResult } from "@/media-converter/contract";
 import {
@@ -505,16 +505,13 @@ function StartAllButton({ blocker, checking, batchOnly, onStart }: { blocker: st
     {checking ? t("queue.checking") : label}
   </Button>;
   if (blocker === null) return button;
-  return <Tooltip>
-    <TooltipTrigger asChild>
-      <span data-testid="media-start-all-reason-trigger" tabIndex={0} role="group" aria-label={label} aria-describedby={reasonId}
-        className="inline-flex rounded-smooth-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-        {button}
-        <span id={reasonId} className="sr-only">{blocker}</span>
-      </span>
-    </TooltipTrigger>
-    <TooltipContent side="bottom" align="end" data-testid="media-start-all-reason" className="max-w-[min(18rem,calc(100vw-2rem))] whitespace-normal text-balance">{blocker}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip side="bottom" align="end" content={<span data-testid="media-start-all-reason">{blocker}</span>}>
+    <span data-testid="media-start-all-reason-trigger" tabIndex={0} role="group" aria-label={label} aria-describedby={reasonId}
+      className="inline-flex rounded-smooth-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+      {button}
+      <span id={reasonId} className="sr-only">{blocker}</span>
+    </span>
+  </MorphTooltip>;
 }
 
 /**

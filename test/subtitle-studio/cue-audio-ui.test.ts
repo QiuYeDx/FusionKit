@@ -95,7 +95,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('playing the original a
       // Several moves, as a real pointer makes: a Radix tooltip closes on a move after leaving.
       await page.mouse.move(640, 20, { steps: 4 });
       // Neither a tooltip nor focus stays on the button once the pointer leaves.
-      await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+      await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveCount(0);
       await uiExpect(play(1)).not.toBeFocused();
       await shot('studio-cue-audio--02-playing-1280-light');
       // 1.6 s plus 0.3 s on each side, then the button returns to idle by itself.
@@ -311,7 +311,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('playing the original a
       await shot('studio-cue-audio-revision--02-proposal-playing-1280-light');
       // Escape closes the hover tooltip first, so leave the button (within the modal dialog) before closing it.
       await leaveTo(page, revision.getByRole('heading'));
-      await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+      await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await uiExpect(revision).toBeHidden();
       await uiExpect(active).toHaveCount(0);
@@ -329,7 +329,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('playing the original a
       await revision.getByTestId('studio-cue-structure-item').first().getByTestId('studio-cue-revision-play').click();
       await shot('studio-cue-audio-revision--03-structure-786-dark');
       await leaveTo(page, revision.getByRole('heading'));
-      await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+      await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await uiExpect(revision).toBeHidden();
       await win.evaluate(window => window.setSize(1280, 860));
@@ -353,7 +353,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('playing the original a
       await uiExpect(meetingPlace).toHaveAttribute('data-state', 'playing');
       await shot('studio-cue-audio-consistency--01-place-playing-1280-dark');
       await leaveTo(page, consistency.getByRole('heading'));
-      await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+      await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await uiExpect(consistency).toBeHidden();
       await uiExpect(active).toHaveCount(0);

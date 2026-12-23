@@ -7,7 +7,7 @@ const escapeLayerSelector = [
   '[role="menu"]',
   '[role="listbox"]',
   '[data-slot="popover-content"]',
-  '[data-slot="tooltip-content"]',
+  '[data-slot="morph-tooltip"][data-state="open"]',
 ].join(",");
 
 /**

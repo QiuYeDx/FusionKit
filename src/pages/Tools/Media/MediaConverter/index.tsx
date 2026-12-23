@@ -5,7 +5,7 @@ import { DialogMotionRegion } from "@/components/qiuye-ui/dialog-motion";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { PICK_FILE_FILTERS, QUEUE_LIMITS, type AddFilesResult, type ItemSummary, type PickFileFilter } from "@/media-converter/contract";
 import {
@@ -234,16 +234,13 @@ function FilterMenu({ disabled, onPick }: { disabled: boolean; onPick: (filter: 
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return <span className="contents" onClick={stop}>
     <DropdownMenu>
-      <Tooltip delayDuration={350}>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <Button data-testid="media-upload-filter" type="button" variant="outline" size="icon-sm" aria-label={t("upload.filter_menu")} disabled={disabled}>
-              <ListFilter className="size-3.5" />
-            </Button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={6}>{t("upload.filter_menu")}</TooltipContent>
-      </Tooltip>
+      <MorphTooltip content={t("upload.filter_menu")}>
+        <DropdownMenuTrigger asChild>
+          <Button data-testid="media-upload-filter" type="button" variant="outline" size="icon-sm" aria-label={t("upload.filter_menu")} disabled={disabled}>
+            <ListFilter className="size-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+      </MorphTooltip>
       <DropdownMenuContent align="end" data-testid="media-upload-filter-menu">
         {PICK_FILE_FILTERS.map(filter => {
           const Icon = FILTER_ICONS[filter];

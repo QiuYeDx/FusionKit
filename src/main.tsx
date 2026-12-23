@@ -8,7 +8,7 @@ import "@/store/useCursorStore";
 
 import "@/i18n";
 import { HashRouter } from "react-router-dom";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { MorphTooltipProvider } from "@/components/qiuye-ui/morph-tooltip";
 
 // 在渲染进程中接收进度更新并调用 store 的 updateProgress 方法
 import "@/renderer/subtitle";
@@ -36,9 +36,10 @@ const root = ReactDOM.createRoot(
 root.render(
   <React.StrictMode>
     <HashRouter>
-      <TooltipProvider>
+      {/* One bubble for the whole app: it slides and reshapes between neighbouring buttons. */}
+      <MorphTooltipProvider delay={350}>
         <App />
-      </TooltipProvider>
+      </MorphTooltipProvider>
     </HashRouter>
   </React.StrictMode>
 );

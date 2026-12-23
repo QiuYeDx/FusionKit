@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import type { HardwareEncoderFamily, VideoEncoderId } from "@/media-converter/contract";
 import {
@@ -79,51 +79,41 @@ export function EngineStatusBadge({ state, controller }: { state: MediaConverter
     <div className="flex min-w-0 items-center gap-2" data-testid="media-engine-status" data-state={view.kind} data-warning={warn ? "true" : undefined}>
       {/* Announces the state as it changes (detecting → ready), without the button's own name. */}
       <span className="sr-only" role="status" aria-live="polite">{label}</span>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Badge asChild variant={view.kind === "unavailable" ? "destructive" : "secondary"} className="h-6 max-w-[16rem] gap-1.5 px-2.5 font-normal">
-            <button type="button" data-testid="media-engine-badge">
-              {view.kind === "detecting" ? (
-                <LoaderCircle aria-hidden className="animate-spin text-muted-foreground motion-reduce:animate-none" />
-              ) : (
-                <span
-                  aria-hidden
-                  className={cn(
-                    DOT,
-                    view.kind === "unavailable" ? "bg-destructive" : warn ? "bg-amber-500" : "bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.18)]",
-                  )}
-                />
-              )}
-              <span className="min-w-0 truncate text-[11px]">{label}</span>
-            </button>
-          </Badge>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" align="end" className="max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-left [text-wrap:pretty]" data-testid="media-engine-details">
-          <EngineDetails view={view} />
-        </TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          {/* A disabled button gets no pointer events: the wrapper keeps its tooltip reachable. */}
-          <span className="inline-flex" tabIndex={redetectBlocked ? 0 : undefined} data-testid="media-engine-redetect-wrapper">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 text-muted-foreground hover:text-foreground"
-              data-testid="media-engine-redetect"
-              aria-label={t("engine.redetect")}
-              disabled={redetectBlocked}
-              onClick={redetect}
-            >
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" align="end" data-testid="media-engine-redetect-tooltip" className="max-w-[min(18rem,calc(100vw-2rem))] whitespace-normal">
-          {hardwareBusy ? t("engine.redetect_busy") : detecting || state.redetecting ? t("engine.detecting") : t("engine.redetect")}
-        </TooltipContent>
-      </Tooltip>
+      <MorphTooltip side="bottom" align="end" maxWidth={320} content={<div data-testid="media-engine-details"><EngineDetails view={view} /></div>}>
+        <Badge asChild variant={view.kind === "unavailable" ? "destructive" : "secondary"} className="h-6 max-w-[16rem] gap-1.5 px-2.5 font-normal">
+          <button type="button" data-testid="media-engine-badge">
+            {view.kind === "detecting" ? (
+              <LoaderCircle aria-hidden className="animate-spin text-muted-foreground motion-reduce:animate-none" />
+            ) : (
+              <span
+                aria-hidden
+                className={cn(
+                  DOT,
+                  view.kind === "unavailable" ? "bg-destructive" : warn ? "bg-amber-500" : "bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.18)]",
+                )}
+              />
+            )}
+            <span className="min-w-0 truncate text-[11px]">{label}</span>
+          </button>
+        </Badge>
+      </MorphTooltip>
+      <MorphTooltip side="bottom" align="end" closeOnClick={false} content={<span data-testid="media-engine-redetect-tooltip">{hardwareBusy ? t("engine.redetect_busy") : detecting || state.redetecting ? t("engine.detecting") : t("engine.redetect")}</span>}>
+        {/* A disabled button gets no pointer events: the wrapper keeps its tooltip reachable. */}
+        <span className="inline-flex" tabIndex={redetectBlocked ? 0 : undefined} data-testid="media-engine-redetect-wrapper">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-foreground"
+            data-testid="media-engine-redetect"
+            aria-label={t("engine.redetect")}
+            disabled={redetectBlocked}
+            onClick={redetect}
+          >
+            <RefreshCw className="h-4 w-4" />
+          </Button>
+        </span>
+      </MorphTooltip>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { ScrollableDialog, ScrollableDialogHeader, ScrollableDialogContent, ScrollableDialogFooter, DialogTitle, DialogDescription } from '@/components/qiuye-ui/scrollable-dialog';
 import { LIMITS, type ErrorCode } from '@/subtitle-studio/domain';
 import type { DocumentPage } from '@/subtitle-studio/ipc-contract';
@@ -213,12 +213,10 @@ export function StudioCueRecognize({ page, request, editBlocked, onClose, onAppl
           {item.state === 'running' && <span className="studio-cue-revision-tag"><LoaderCircle className="animate-spin" />{t('studio:cue_recognize.listening')}</span>}
           {item.state === 'done' && !item.text && <span className="studio-cue-revision-tag" data-tone="warning">{t('studio:cue_recognize.empty')}</span>}
           {item.state === 'done' && item.text && !differs && <span className="studio-cue-revision-tag"><Check />{t('studio:cue_recognize.same')}</span>}
-          {reasons.length > 0 && <Tooltip delayDuration={250}>
-            <TooltipTrigger asChild><span className="studio-cue-revision-tag" data-tone="warning" tabIndex={0} data-testid="studio-cue-recognize-flag">
-              <TriangleAlert />{reasons.map(reason => t(`studio:cue_review.reasons.${reason}`)).join(t('studio:cue_review.separator'))}</span></TooltipTrigger>
-            {/* Below the tag, clear of the text it is about. */}
-            <TooltipContent side="bottom" align="start" sideOffset={6} className="studio-cue-review-tip"><CueReviewReasons entry={{ reasons, confidence: item.confidence }} /></TooltipContent>
-          </Tooltip>}
+          {reasons.length > 0 && /* Below the tag, clear of the text it is about. */ <MorphTooltip side="bottom" align="start" maxWidth={320} content={<CueReviewReasons entry={{ reasons, confidence: item.confidence }} />}>
+            <span className="studio-cue-revision-tag" data-tone="warning" tabIndex={0} data-testid="studio-cue-recognize-flag">
+              <TriangleAlert />{reasons.map(reason => t(`studio:cue_review.reasons.${reason}`)).join(t('studio:cue_review.separator'))}</span>
+          </MorphTooltip>}
           {item.state === 'error' && <span className="studio-cue-revision-tag" data-tone="warning" data-testid="studio-cue-recognize-error"><AlertCircle />{t(errorKey(item.error!))}</span>}
         </span>
       </label>

@@ -8,7 +8,7 @@ import {
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
 import { useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
 import { showToast } from "@/utils/toast";
@@ -91,14 +91,11 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
         <ToolField
           label={t("settings.output_label")}
           action={directory && !directory.isDefault ? (
-            <Tooltip delayDuration={350}>
-              <TooltipTrigger asChild>
-                <Button data-testid="recorder-output-reset" type="button" variant="ghost" size="icon-sm" className="-my-2 size-6" aria-label={t("settings.output_reset")} onClick={resetDirectory}>
-                  <RotateCcw className="size-3" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent sideOffset={6}>{t("settings.output_reset")}</TooltipContent>
-            </Tooltip>
+            <MorphTooltip content={t("settings.output_reset")}>
+              <Button data-testid="recorder-output-reset" type="button" variant="ghost" size="icon-sm" className="-my-2 size-6" aria-label={t("settings.output_reset")} onClick={resetDirectory}>
+                <RotateCcw className="size-3" />
+              </Button>
+            </MorphTooltip>
           ) : undefined}
         >
           <ToolOutputPathPicker

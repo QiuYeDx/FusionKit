@@ -8,7 +8,7 @@ import { reportUiEvent } from "@/agent/orchestrator";
 import { cn } from "@/lib/utils";
 import { AGENT_CAPABILITIES } from "@/agent/capability-catalog";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import AgentCard from "./AgentCard";
 import { capabilityLabels } from "./AgentCapabilities";
@@ -103,13 +103,10 @@ function ActionCard({ action, busy, flat = false }: { action: PreparedAction; bu
       <h3 className="min-w-0 flex-1 truncate text-xs font-medium leading-5" title={title}>{title}</h3>
       <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px] leading-4", action.status === "ready" ? "bg-primary text-primary-foreground"
         : action.status === "failed" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>{status}</span>
-      {capability && <Tooltip delayDuration={350}>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={t("home:open_tool")} className="-mr-1.5 size-7 shrink-0 rounded-smooth-lg text-muted-foreground hover:text-foreground"
-            onClick={() => navigate(agentToolPath(action.toolKey, capability.route, action.summaryKey))}><ArrowUpRight className="size-3.5" /></Button>
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={6}>{t("home:open_tool")}</TooltipContent>
-      </Tooltip>}
+      {capability && <MorphTooltip content={t("home:open_tool")}>
+        <Button variant="ghost" size="icon" aria-label={t("home:open_tool")} className="-mr-1.5 size-7 shrink-0 rounded-smooth-lg text-muted-foreground hover:text-foreground"
+          onClick={() => navigate(agentToolPath(action.toolKey, capability.route, action.summaryKey))}><ArrowUpRight className="size-3.5" /></Button>
+      </MorphTooltip>}
     </div>
     <div className="mt-1 space-y-1.5 pl-5.5">
       <p className="text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">{summary}</p>

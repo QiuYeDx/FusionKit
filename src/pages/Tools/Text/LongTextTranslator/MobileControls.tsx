@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { ClipboardPaste, FilePlus2, Library, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { StudioFileName, StudioIconButton } from '../../Subtitle/SubtitleStudio/StudioControls';
 import { useDocumentStatus } from './DocumentLibrary';
 import { useLongTextPage } from './page-context';
@@ -15,15 +15,12 @@ export function MobileControls() {
   const { documents, activeId } = page;
   const active = documents.find(summary => summary.id === activeId);
   return <div className="lt-mobile-controls lg:hidden">
-    <Tooltip delayDuration={350}>
-      <TooltipTrigger asChild>
-        <Button id="long-text-library-trigger" data-testid="long-text-library-trigger" variant="ghost" size="sm" aria-label={t('library.open')}
-          onClick={() => page.openDialog({ kind: 'library' })}>
-          <Library /><span className="font-mono text-[11px] tabular-nums">{documents.length}</span>
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent sideOffset={6}>{t('library.open')}</TooltipContent>
-    </Tooltip>
+    <MorphTooltip content={t('library.open')}>
+      <Button id="long-text-library-trigger" data-testid="long-text-library-trigger" variant="ghost" size="sm" aria-label={t('library.open')}
+        onClick={() => page.openDialog({ kind: 'library' })}>
+        <Library /><span className="font-mono text-[11px] tabular-nums">{documents.length}</span>
+      </Button>
+    </MorphTooltip>
     <div className="lt-mobile-picker">
       {documents.length > 0 && <Select value={active?.id ?? ''} onValueChange={page.selectDocument}>
         <SelectTrigger id="long-text-document-select" size="sm" aria-label={t('library.select')} className="w-full min-w-0 text-xs">

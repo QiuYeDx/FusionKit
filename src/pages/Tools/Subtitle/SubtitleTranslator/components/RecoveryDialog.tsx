@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import {
   FolderOpen,
@@ -497,30 +497,25 @@ function MiddleEllipsisTooltip({
   const { leading, trailing } = splitMiddleText(text);
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          tabIndex={0}
-          className={cn(
-            "flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
-            className
-          )}
-          aria-label={text}
-        >
-          <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-            {leading}
-          </span>
-          {trailing && (
-            <span className="max-w-[50%] shrink-0 overflow-hidden text-ellipsis whitespace-nowrap">
-              {trailing}
-            </span>
-          )}
+    <MorphTooltip maxWidth={640} content={text}>
+      <span
+        tabIndex={0}
+        className={cn(
+          "flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
+          className
+        )}
+        aria-label={text}
+      >
+        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+          {leading}
         </span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-[640px] break-all text-left">
-        {text}
-      </TooltipContent>
-    </Tooltip>
+        {trailing && (
+          <span className="max-w-[50%] shrink-0 overflow-hidden text-ellipsis whitespace-nowrap">
+            {trailing}
+          </span>
+        )}
+      </span>
+    </MorphTooltip>
   );
 }
 

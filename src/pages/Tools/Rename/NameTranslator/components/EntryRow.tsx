@@ -21,7 +21,7 @@ import type { RowState, VisibleRow } from "@/services/name-translation/workspace
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import type { SelectInsideMode } from "@/store/tools/rename/useNameTranslatorStore";
 import { EntryMenuContent } from "./EntryMenu";
@@ -97,22 +97,17 @@ function StatusIcon({ state, checked }: { state: RowState | undefined; checked: 
   if (!config) return null;
   const Icon = config.icon;
   return (
-    <Tooltip delayDuration={250}>
-      <TooltipTrigger asChild>
-        <span
-          role="img"
-          aria-label={config.label}
-          tabIndex={status === "issue" || status === "failed" ? 0 : -1}
-          className="inline-flex size-6 items-center justify-center rounded-smooth-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-          data-status={status}
-        >
-          <Icon className={cn("size-3.5", config.className)} />
-        </span>
-      </TooltipTrigger>
-      <TooltipContent sideOffset={6} className="max-w-[min(18rem,calc(100vw-2rem))] whitespace-normal text-wrap">
-        {config.label}
-      </TooltipContent>
-    </Tooltip>
+    <MorphTooltip content={config.label}>
+      <span
+        role="img"
+        aria-label={config.label}
+        tabIndex={status === "issue" || status === "failed" ? 0 : -1}
+        className="inline-flex size-6 items-center justify-center rounded-smooth-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        data-status={status}
+      >
+        <Icon className={cn("size-3.5", config.className)} />
+      </span>
+    </MorphTooltip>
   );
 }
 

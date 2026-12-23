@@ -316,7 +316,6 @@
     "reset": "恢复默认快捷键",
     "unavailable": "已被其他程序占用，请换一个组合键。",
     "discard_hint": "放弃录音需要在 4 秒内连按两次，避免误删。",
-    "tip": "{{label}}（{{keys}}）",
     "capture_hint_mac": "需要包含 ⌃ Control、⌥ Option 或 ⇧ Shift；按 Esc 取消。"
   },
   "record": {

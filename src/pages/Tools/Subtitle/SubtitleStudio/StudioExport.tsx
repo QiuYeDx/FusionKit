@@ -7,7 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { ScrollableDialog, ScrollableDialogHeader, ScrollableDialogContent, ScrollableDialogFooter, DialogTitle, DialogDescription } from '@/components/qiuye-ui/scrollable-dialog';
 import { DialogTransition } from '@/components/qiuye-ui/dialog-motion';
 import { ToolField } from '../../_shared/ui/ToolField';
@@ -346,7 +346,7 @@ export function StudioExport({ page, documents, triggerContainer, openRequest, o
   const needsAcceptance = batch ? batchConfirmations : confirmations.length > 0 && !hasBlocking;
 
   const triggerControl = <DropdownMenu>
-      <Tooltip delayDuration={350}><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button ref={trigger} variant="ghost" size="icon-sm" aria-label={t(batch ? 'studio:batch.download' : 'studio:batch.download_single')} disabled={busy || pending || (batch ? !documents?.length || documents.length > STUDIO_BATCH_LIMIT : !page)}>{activity === 'source' ? <LoaderCircle className="studio-spin" /> : <ArrowDownToLine />}</Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent sideOffset={6}>{t(batch ? 'studio:batch.download' : 'studio:batch.download_single')}</TooltipContent></Tooltip>
+      <MorphTooltip content={t(batch ? 'studio:batch.download' : 'studio:batch.download_single')}><DropdownMenuTrigger asChild><Button ref={trigger} variant="ghost" size="icon-sm" aria-label={t(batch ? 'studio:batch.download' : 'studio:batch.download_single')} disabled={busy || pending || (batch ? !documents?.length || documents.length > STUDIO_BATCH_LIMIT : !page)}>{activity === 'source' ? <LoaderCircle className="studio-spin" /> : <ArrowDownToLine />}</Button></DropdownMenuTrigger></MorphTooltip>
       <DropdownMenuContent side={batch ? 'top' : 'bottom'} align={batch ? 'start' : 'end'} className={batch ? 'w-48' : undefined} data-testid="studio-download-menu" onCloseAutoFocus={event => { if (dialogOpen.current) event.preventDefault(); }}>
         {(batch ? documents?.every(document => document.capabilities.preserveSource) : page?.summary.capabilities.preserveSource) && <DropdownMenuItem onSelect={openSource}><ArrowDownToLine />{t(batch ? 'studio:batch.download_sources' : 'studio:export_source')}</DropdownMenuItem>}
         <DropdownMenuItem onSelect={() => changeOpen(true)}><ClipboardCheck />{t(batch ? 'studio:batch.export' : 'studio:export.action')}</DropdownMenuItem>
@@ -489,12 +489,11 @@ export function StudioExport({ page, documents, triggerContainer, openRequest, o
                 {needsAcceptance && <span className="studio-export-card-aside">{t('studio:export.review_accept')}</span>}
               </div>
               <ul className="studio-export-change-types">{mergedIssues.map(issue => <li key={issue.code} data-blocking={issue.blocking} data-issue={issue.code}>
-                <Tooltip delayDuration={350}><TooltipTrigger asChild><span tabIndex={0} className="studio-export-change">
+                <MorphTooltip content={t(issueKeys[issue.code], { count: issue.count })}><span tabIndex={0} className="studio-export-change">
                   {issue.blocking ? <AlertCircle aria-hidden="true" /> : <Info aria-hidden="true" />}
                   <span className="studio-export-change-label">{t(changeKeys[issue.code])}</span>
                   <span className="studio-export-change-count">{number(issue.count)}</span>
-                </span></TooltipTrigger>
-                  <TooltipContent className="max-w-72" sideOffset={6}>{t(issueKeys[issue.code], { count: issue.count })}</TooltipContent></Tooltip>
+                </span></MorphTooltip>
                 {issue.blocking && <p className="studio-export-change-detail">{t(issueKeys[issue.code], { count: issue.count })}</p>}
               </li>)}</ul>
             </section> : readyCount > 0 && <p className="studio-export-ready"><CheckCheck className="size-3.5" />{t('studio:export.ready')}</p>}

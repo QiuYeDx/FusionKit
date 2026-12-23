@@ -17,11 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import {
   Select,
   SelectContent,
@@ -579,27 +575,22 @@ export function ModelProfileDialog({ open, onOpenChange, profile, onSaved, draft
                       )}
                     </SelectContent>
                   </Select>
-                  <Tooltip delayDuration={700}>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="shrink-0 size-9"
-                        aria-label={t("setting:fields.model_fetch.refresh_tooltip")}
-                        onClick={fetchOpenAIModels}
-                        disabled={isFetchingModels}
-                      >
-                        {isFetchingModels ? (
-                          <Loader2 className="size-4 animate-spin" />
-                        ) : (
-                          <RefreshCw className="size-4" />
-                        )}
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">
-                      {t("setting:fields.model_fetch.refresh_tooltip")}
-                    </TooltipContent>
-                  </Tooltip>
+                  <MorphTooltip side="bottom" delay={700} content={t("setting:fields.model_fetch.refresh_tooltip")}>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="shrink-0 size-9"
+                      aria-label={t("setting:fields.model_fetch.refresh_tooltip")}
+                      onClick={fetchOpenAIModels}
+                      disabled={isFetchingModels}
+                    >
+                      {isFetchingModels ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <RefreshCw className="size-4" />
+                      )}
+                    </Button>
+                  </MorphTooltip>
                 </div>
               </div>
               <div className="space-y-2">
@@ -765,24 +756,21 @@ export function ModelProfileDialog({ open, onOpenChange, profile, onSaved, draft
 
       <ScrollableDialogFooter className="flex flex-wrap items-center justify-between gap-2">
         {window.modelSetup ? (
-          <Tooltip delayDuration={500}>
-            <TooltipTrigger asChild>
-              {/* A disabled button gets no pointer events; the wrapper keeps the hint. */}
-              <span tabIndex={canTest ? -1 : 0}>
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid="model-profile-test"
-                  disabled={!canTest || test.status === "testing"}
-                  onClick={() => void runTest()}
-                >
-                  {test.status === "testing" ? <Loader2 className="animate-spin" /> : <PlugZap />}
-                  {t("setting:fields.connection_test.button")}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            {!canTest && <TooltipContent side="top">{t("setting:fields.connection_test.need_key")}</TooltipContent>}
-          </Tooltip>
+          <MorphTooltip delay={500} content={!canTest ? t("setting:fields.connection_test.need_key") : undefined}>
+            {/* A disabled button gets no pointer events; the wrapper keeps the hint. */}
+            <span tabIndex={canTest ? -1 : 0}>
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="model-profile-test"
+                disabled={!canTest || test.status === "testing"}
+                onClick={() => void runTest()}
+              >
+                {test.status === "testing" ? <Loader2 className="animate-spin" /> : <PlugZap />}
+                {t("setting:fields.connection_test.button")}
+              </Button>
+            </span>
+          </MorphTooltip>
         ) : <span />}
         <div className="ml-auto flex gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>

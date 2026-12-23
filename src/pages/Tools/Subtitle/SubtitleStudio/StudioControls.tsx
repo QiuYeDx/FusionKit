@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getI18n, useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { SmoothCorners } from '@/components/qiuye-ui/smooth-corners';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { LIMITS } from '@/subtitle-studio/domain';
 
 /** A track's language in the language of the interface; whatever is not a language code stays as it was written. */
@@ -19,23 +19,17 @@ export function formatStudioTrackName(language: string, index: number, unknownLa
 export function StudioFileName({ name, focusable = false }: { name: string; focusable?: boolean }) {
   const characters = Array.from(name);
   const tailLength = Math.min(12, Math.ceil(characters.length / 2));
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild>
-      <span className="studio-file-name" tabIndex={focusable ? 0 : undefined}>
-        <span className="sr-only">{name}</span>
-        <span aria-hidden="true" className="studio-file-name-start">{characters.slice(0, -tailLength).join('')}</span>
-        <span aria-hidden="true" className="studio-file-name-end">{characters.slice(-tailLength).join('')}</span>
-      </span>
-    </TooltipTrigger>
-    <TooltipContent sideOffset={6} className="w-max max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal break-normal text-wrap [overflow-wrap:anywhere]">{name}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip maxWidth={320} content={name}>
+    <span className="studio-file-name" tabIndex={focusable ? 0 : undefined}>
+      <span className="sr-only">{name}</span>
+      <span aria-hidden="true" className="studio-file-name-start">{characters.slice(0, -tailLength).join('')}</span>
+      <span aria-hidden="true" className="studio-file-name-end">{characters.slice(-tailLength).join('')}</span>
+    </span>
+  </MorphTooltip>;
 }
 
 export function StudioIconButton({ label, children, ...props }: ComponentProps<typeof Button> & { label: string; children: ReactNode }) {
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={label} {...props}>{children}</Button></TooltipTrigger>
-    <TooltipContent sideOffset={6}>{label}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip content={label}><Button variant="ghost" size="icon-sm" aria-label={label} {...props}>{children}</Button></MorphTooltip>;
 }
 
 /** A status or error strip above the Studio panels, with the same smooth corners as the panels around it. */

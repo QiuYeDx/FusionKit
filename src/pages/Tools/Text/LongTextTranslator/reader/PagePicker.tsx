@@ -5,7 +5,7 @@ import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import type { PageInfo } from '@/long-text/contract';
 import { StudioScrollFade } from '../../../Subtitle/SubtitleStudio/StudioScrollFade';
 import { searchKey } from './InlineText';
@@ -62,16 +62,13 @@ export function PagePicker({ pages, current, onJump }: {
   };
   const percent = (info: PageInfo) => `${Math.floor((info.translatable ? info.done / info.translatable : 1) * 100)}%`;
   return <Popover open={open} onOpenChange={next => { setOpen(next); if (next) setQuery(''); }}>
-    <Tooltip delayDuration={350}>
-      <TooltipTrigger asChild>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="xs" className="lt-page-trigger" data-testid="long-text-page-picker" aria-label={`${t('reader.page_picker')}: ${label}`}>
-            <span>{label}</span><ChevronDown />
-          </Button>
-        </PopoverTrigger>
-      </TooltipTrigger>
-      <TooltipContent sideOffset={6}>{t('reader.page_picker')}</TooltipContent>
-    </Tooltip>
+    <MorphTooltip content={t('reader.page_picker')}>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="xs" className="lt-page-trigger" data-testid="long-text-page-picker" aria-label={`${t('reader.page_picker')}: ${label}`}>
+          <span>{label}</span><ChevronDown />
+        </Button>
+      </PopoverTrigger>
+    </MorphTooltip>
     <PopoverContent side="top" align="end" collisionPadding={8} className="lt-page-picker" data-testid="long-text-page-picker-content"
       onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}
       onCloseAutoFocus={event => {

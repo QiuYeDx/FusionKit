@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Pencil, Trash2, KeyRound, Bot, Wrench, AlertTriangle, Compass } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -70,14 +70,11 @@ function ModelAssignmentCard() {
           label={<span className="flex flex-wrap items-center gap-2">
             {t("setting:fields.assignment.agent_model")}
             {hasActiveConversation && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Badge variant="outline" className="gap-1 border-amber-500/30 text-[11px] font-normal text-amber-600 dark:text-amber-400">
-                    <AlertTriangle className="h-3 w-3" />{t("setting:fields.assignment.locked")}
-                  </Badge>
-                </TooltipTrigger>
-                <TooltipContent>{t("setting:fields.assignment.locked_tooltip")}</TooltipContent>
-              </Tooltip>
+              <MorphTooltip content={t("setting:fields.assignment.locked_tooltip")}>
+                <Badge variant="outline" className="gap-1 border-amber-500/30 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="h-3 w-3" />{t("setting:fields.assignment.locked")}
+                </Badge>
+              </MorphTooltip>
             )}
           </span>}
           description={<span data-testid="model-assignment-agent-role">{t("setting:fields.assignment.agent_role")}</span>}
@@ -182,15 +179,13 @@ function ModelProfilesCard() {
                     <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" aria-label={t("setting:fields.profile.edit")} onClick={() => handleEdit(profile)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Tooltip open={confirmDeleteId === profile.id || undefined}>
-                      <TooltipTrigger asChild>
-                        <Button variant="ghost" size="icon" aria-label={t("setting:fields.profile.delete")} onClick={() => handleDelete(profile.id)}
-                          className={cn("h-8 w-8", confirmDeleteId === profile.id ? "bg-destructive/10 text-destructive hover:text-destructive" : "text-muted-foreground hover:text-foreground")}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" sideOffset={6}>{confirmDeleteId === profile.id ? t("setting:fields.profile.delete_again") : t("setting:fields.profile.delete")}</TooltipContent>
-                    </Tooltip>
+                    {/* The first press asks for a second one, so the hint stays and changes in place. */}
+                    <MorphTooltip closeOnClick={false} content={confirmDeleteId === profile.id ? t("setting:fields.profile.delete_again") : t("setting:fields.profile.delete")}>
+                      <Button variant="ghost" size="icon" aria-label={t("setting:fields.profile.delete")} onClick={() => handleDelete(profile.id)}
+                        className={cn("h-8 w-8", confirmDeleteId === profile.id ? "bg-destructive/10 text-destructive hover:text-destructive" : "text-muted-foreground hover:text-foreground")}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </MorphTooltip>
                   </div>
                 </div>
               </motion.div>;

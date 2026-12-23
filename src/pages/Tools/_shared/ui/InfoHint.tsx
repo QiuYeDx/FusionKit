@@ -1,10 +1,6 @@
 import * as React from "react";
 import { HelpCircle } from "lucide-react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import {
   Popover,
   PopoverContent,
@@ -85,19 +81,15 @@ export function InfoHint({
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-      <TooltipContent
-        side={side}
-        align={align}
-        className={cn(
-          "max-w-[260px] text-xs leading-relaxed",
-          contentClassName,
-        )}
-      >
-        {children}
-      </TooltipContent>
-    </Tooltip>
+    <MorphTooltip
+      side={side}
+      align={align}
+      delay={200}
+      closeOnClick={false}
+      content={contentClassName ? <div className={contentClassName}>{children}</div> : children}
+    >
+      {trigger}
+    </MorphTooltip>
   );
 }
 

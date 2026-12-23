@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, LoaderCircle, Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import type { DocumentSummary } from '@/long-text/contract';
 import { percentDone } from '../DocumentLibrary';
 import { MODEL_PROBLEM_LABELS } from '../labels';
@@ -40,10 +40,7 @@ export function offersSample(summary: Pick<DocumentSummary, 'run' | 'counts' | '
 /** A tooltip that also shows on a disabled button, which gets no pointer events itself. */
 function Hint({ label, disabled, children }: { label: string | null; disabled?: boolean; children: ReactNode }) {
   if (!label) return <>{children}</>;
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild>{disabled ? <span className="inline-flex" tabIndex={0}>{children}</span> : children}</TooltipTrigger>
-    <TooltipContent sideOffset={6} className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-pre-line">{label}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip maxWidth={352} className="whitespace-pre-line" content={label}>{disabled ? <span className="inline-flex" tabIndex={0}>{children}</span> : children}</MorphTooltip>;
 }
 
 /**

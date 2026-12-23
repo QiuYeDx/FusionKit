@@ -5,7 +5,7 @@ import { ArrowRight, Check, CheckCheck, CircleDashed, CircleHelp, Combine, Ellip
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import type { DocumentPage } from '@/subtitle-studio/ipc-contract';
 import { LIMITS, type SubtitleText } from '@/subtitle-studio/domain';
 import { findRanges, type CueFindOptions } from '@/subtitle-studio/cue-find';
@@ -68,16 +68,14 @@ function Spans({ text, find }: { text: SubtitleText; find?: CueFindOptions & { q
 
 function CueHelp() {
   const { t } = useTranslation();
-  return <Tooltip delayDuration={200}>
-    <TooltipTrigger asChild>
-      <button type="button" className="studio-cue-help" onPointerDown={event => event.preventDefault()} onClick={event => event.preventDefault()} aria-label={t('studio:cue_help.label')} data-testid="studio-cue-help"><CircleHelp /></button>
-    </TooltipTrigger>
-    {/* A press on the question mark keeps the list open; it closes when the pointer or focus leaves. */}
-    <TooltipContent side="bottom" align="end" className="studio-cue-help-content" onPointerDownOutside={event => event.preventDefault()}>
-      <div className="mb-1.5 text-[12px] font-medium">{t('studio:cue_help.label')}</div>
-      <dl>{HELP_ITEMS.map(item => <div key={item}><dt>{keyText(t(`studio:cue_help.${item}.keys`))}</dt><dd>{keyText(t(`studio:cue_help.${item}.desc`))}</dd></div>)}</dl>
-    </TooltipContent>
-  </Tooltip>;
+  const list = <div className="studio-cue-help-content">
+    <div className="mb-1.5 text-[12px] font-medium">{t('studio:cue_help.label')}</div>
+    <dl>{HELP_ITEMS.map(item => <div key={item}><dt>{keyText(t(`studio:cue_help.${item}.keys`))}</dt><dd>{keyText(t(`studio:cue_help.${item}.desc`))}</dd></div>)}</dl>
+  </div>;
+  // A press on the question mark keeps the list open; it closes when the pointer or focus leaves.
+  return <MorphTooltip side="bottom" align="end" maxWidth={380} delay={200} closeOnClick={false} content={list}>
+    <button type="button" className="studio-cue-help" aria-label={t('studio:cue_help.label')} data-testid="studio-cue-help"><CircleHelp /></button>
+  </MorphTooltip>;
 }
 
 export type StudioCueTableProps = {
@@ -475,7 +473,7 @@ export function StudioCueTable({ page, track, flaggedNodes, busy, copied, scroll
       {selected.length > 1 && <StudioIconButton data-testid="studio-cue-toolbar-merge" label={t(mergeable(selected) ? 'studio:cue_structure.merge' : selected.length > MERGE_LIMIT ? 'studio:cue_structure.merge_too_many' : 'studio:cue_structure.merge_not_adjacent', { count: MERGE_LIMIT })} disabled={!!editBlocked || !mergeable(selected)} onClick={() => void merge(selected)}><Combine /></StudioIconButton>}
       <StudioIconButton data-testid="studio-cue-toolbar-delete" label={t(selected.length > 1 ? 'studio:cue_menu.delete_many' : 'studio:cue_menu.delete')} disabled={!!editBlocked || selected.length >= page.summary.cueCount} onClick={() => void remove(selected)}><Trash2 /></StudioIconButton>
       <DropdownMenu>
-        <Tooltip delayDuration={350}><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t('studio:cue_toolbar.more')}><Ellipsis /></Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent sideOffset={6}>{t('studio:cue_toolbar.more')}</TooltipContent></Tooltip>
+        <MorphTooltip content={t('studio:cue_toolbar.more')}><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t('studio:cue_toolbar.more')}><Ellipsis /></Button></DropdownMenuTrigger></MorphTooltip>
         <StudioCueMenuContent align="end" targets={() => selected} actions={actions} data-testid="studio-cue-toolbar-menu" />
       </DropdownMenu>
       <StudioIconButton label={t('studio:cue_toolbar.clear_selection')} onClick={() => { selectionApi.commit(EMPTY_SELECTION); focusList(); }}><X /></StudioIconButton>
@@ -564,24 +562,18 @@ export function StudioCueTable({ page, track, flaggedNodes, busy, copied, scroll
                 {entry ? <>
                   {entry.sourceRevision !== cue.sourceRevision && <span className="block text-xs text-amber-600">{t('studio:translation_stale')}</span>}
                   <Spans text={entry.text} find={highlight && highlight.field !== 'source' ? highlight : undefined} />
-                  {(entry.reviewStatus === 'reviewed' || entry.origin === 'human') && <Tooltip delayDuration={350}>
-                    <TooltipTrigger asChild><span className="studio-cue-mark" role="img" aria-label={t(entry.origin === 'human' ? 'studio:cue_edit.human' : 'studio:cue_edit.reviewed')} {...control}>{entry.origin === 'human' ? <UserPen /> : <Check />}</span></TooltipTrigger>
-                    <TooltipContent sideOffset={6}>{t(entry.origin === 'human' ? 'studio:cue_edit.human' : 'studio:cue_edit.reviewed')}</TooltipContent>
-                  </Tooltip>}
+                  {(entry.reviewStatus === 'reviewed' || entry.origin === 'human') && <MorphTooltip content={t(entry.origin === 'human' ? 'studio:cue_edit.human' : 'studio:cue_edit.reviewed')}><span className="studio-cue-mark" role="img" aria-label={t(entry.origin === 'human' ? 'studio:cue_edit.human' : 'studio:cue_edit.reviewed')} {...control}>{entry.origin === 'human' ? <UserPen /> : <Check />}</span></MorphTooltip>}
                 </> : <span className="text-xs text-muted-foreground">{cue.source.plain.trim() ? t('studio:translation_missing') : ''}</span>}
               </div>}
             </div>
             {editingField === 'timing' && media.ready && <div ref={setWaveformSlot} className="studio-cue-wave-slot" {...control} />}</td>
             <td className="studio-cue-action" {...control}>
               <DropdownMenu>
-                <Tooltip delayDuration={350}>
-                  <TooltipTrigger asChild><DropdownMenuTrigger asChild>
+                <MorphTooltip content={t(copied === cue.id ? 'studio:copied' : 'materials:cue_actions')}><DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon-xs" className={copied === cue.id ? 'studio-copy is-copied text-emerald-600 dark:text-emerald-400' : 'studio-copy text-muted-foreground'} aria-label={t('materials:cue_actions')}>
                       {copied === cue.id ? <Check /> : <Ellipsis />}
                     </Button>
-                  </DropdownMenuTrigger></TooltipTrigger>
-                  <TooltipContent sideOffset={6}>{t(copied === cue.id ? 'studio:copied' : 'materials:cue_actions')}</TooltipContent>
-                </Tooltip>
+                  </DropdownMenuTrigger></MorphTooltip>
                 <StudioCueMenuContent align="end" targets={() => rowTargets(cue.id)} actions={actions} data-testid="studio-copy-menu" timedTestId="studio-copy-timed-menu" />
               </DropdownMenu>
             </td>

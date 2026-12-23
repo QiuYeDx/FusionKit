@@ -16,7 +16,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { ScrollableDialog, ScrollableDialogHeader, ScrollableDialogContent, ScrollableDialogFooter, DialogTitle, DialogDescription } from '@/components/qiuye-ui/scrollable-dialog';
 import { DialogTransition } from '@/components/qiuye-ui/dialog-motion';
 import { ToolDetailLayout } from '../../_shared/ui/ToolDetailLayout';
@@ -150,28 +150,19 @@ const automaticLabelKeys = {
 function AutomaticTranslationLabel({ status }: { status: NonNullable<TranscriptionTaskSummary['automaticTranslation']>['status'] }) {
   const { t } = useTranslation();
   const keys = automaticLabelKeys[status];
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild><span tabIndex={0} className="studio-transcription-auto-label" data-state={status}><Languages aria-hidden="true" />{t(keys.label)}</span></TooltipTrigger>
-    <TooltipContent sideOffset={6} className="max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-wrap">{t(keys.description)}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip maxWidth={320} content={t(keys.description)}><span tabIndex={0} className="studio-transcription-auto-label" data-state={status}><Languages aria-hidden="true" />{t(keys.label)}</span></MorphTooltip>;
 }
 /** A task's non-standard audio type, short; the tooltip names it in full. */
 function AudioTypeLabel({ profile }: { profile: TranscriptionAudioProfile }) {
   const { t } = useTranslation();
   const keys = TRANSCRIPTION_AUDIO_TYPE_KEYS[profile];
   const Icon = profile === 'quiet_whisper_v1' ? Ear : Music;
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild><span tabIndex={0} className="studio-transcription-audio-label" data-testid="studio-transcription-task-audio-type" data-profile={profile}><Icon aria-hidden="true" />{t(keys.short)}</span></TooltipTrigger>
-    <TooltipContent sideOffset={6} className="max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-wrap">{t('studio:transcription.audio_task_label', { name: t(keys.label) })}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip maxWidth={320} content={t('studio:transcription.audio_task_label', { name: t(keys.label) })}><span tabIndex={0} className="studio-transcription-audio-label" data-testid="studio-transcription-task-audio-type" data-profile={profile}><Icon aria-hidden="true" />{t(keys.short)}</span></MorphTooltip>;
 }
 /** The model and the device a task used; `reason` says why an automatic choice ended on the CPU. */
 function TaskModelLabel({ name, backend, reason }: { name: string; backend: string; reason?: string }) {
   const text = reason ? `${name} · ${backend.toUpperCase()} · ${reason}` : `${name} · ${backend.toUpperCase()}`;
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild><span tabIndex={0} className="studio-task-model" data-cpu-reason={reason ? '' : undefined}>{text}</span></TooltipTrigger>
-    <TooltipContent sideOffset={6} className="max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-wrap [overflow-wrap:anywhere]">{text}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip maxWidth={320} content={text}><span tabIndex={0} className="studio-task-model" data-cpu-reason={reason ? '' : undefined}>{text}</span></MorphTooltip>;
 }
 
 export function StudioTranscription({ header, onOpenDocument, openResources, onResourcesOpened }: { header: ReactNode; onOpenDocument: (id: string, focusCue?: { cueId: string; index: number }) => Promise<void>;

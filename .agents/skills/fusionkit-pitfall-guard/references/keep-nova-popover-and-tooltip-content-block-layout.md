@@ -21,15 +21,16 @@ radix-nova changed layout defaults, not only sizes:
 
 ## Do
 
-- Keep `src/components/ui/popover.tsx` and `tooltip.tsx` content as block layout (see the
-  `FusionKit:` comments) when reinstalling them.
+- Keep `src/components/ui/popover.tsx` content as block layout (see the `FusionKit:` comment) when
+  reinstalling it. Tooltips have used qiuye-ui's `MorphTooltip` since 2026-12-23; `ui/tooltip.tsx` is gone.
 - Use `size="default"` where a control should keep the old 32px / 14px proportions.
 - Compare screenshots and box metrics against the previous build after a style migration; the
   layout snapshot harness flagged both gaps as padding/gap increases.
 
 ## Avoid
 
-- Do not reinstall popover or tooltip with `shadcn add -o` without restoring the block layout.
+- Do not reinstall popover with `shadcn add -o` without restoring the block layout, and do not add
+  the shadcn tooltip back.
 
 ## Validation
 
@@ -38,5 +39,5 @@ details and spacing matches the class names.
 
 ## Related files
 
-- `src/components/ui/popover.tsx`, `src/components/ui/tooltip.tsx`
+- `src/components/ui/popover.tsx`, `src/components/qiuye-ui/morph-tooltip.tsx`
 - `src/pages/components/BottomNavigation.tsx`

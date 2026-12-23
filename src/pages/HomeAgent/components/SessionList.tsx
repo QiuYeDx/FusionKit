@@ -18,7 +18,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 
 const ROW_CORNERS = smoothCorners(10, 0.72) as CSSProperties;
@@ -71,13 +71,12 @@ function StateMark({ state, className }: { state: RowState | "loading"; classNam
 function RowTooltip({ title, children }: { title: string; children: React.ReactElement }) {
   const [open, setOpen] = useState(false);
   const holder = useRef<HTMLElement | null>(null);
-  return <Tooltip delayDuration={500} open={open} onOpenChange={(next) => {
+  return <MorphTooltip ref={holder} side="right" align="start" delay={500} content={title} open={open} onOpenChange={(next) => {
     const text = holder.current?.querySelector<HTMLElement>("[data-session-title]");
     setOpen(next && !!text && text.scrollWidth > text.clientWidth);
   }}>
-    <TooltipTrigger asChild ref={holder as never}>{children}</TooltipTrigger>
-    <TooltipContent side="right" align="start" sideOffset={8} className="max-w-72 [overflow-wrap:anywhere]">{title}</TooltipContent>
-  </Tooltip>;
+    {children}
+  </MorphTooltip>;
 }
 
 function RenameField({ initial, label, onDone }: { initial: string; label: string; onDone: (title: string | null) => void }) {

@@ -316,7 +316,6 @@
     "reset": "Restore default shortcuts",
     "unavailable": "Another program already uses these keys. Pick another combination.",
     "discard_hint": "Discarding needs two presses within 4 seconds, so it cannot happen by accident.",
-    "tip": "{{label}} ({{keys}})",
     "capture_hint_mac": "Include ⌃ Control, ⌥ Option or ⇧ Shift. Press Esc to cancel."
   },
   "record": {

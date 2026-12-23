@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Cpu, Settings2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import {
   AUDIO_FORMATS,
@@ -403,17 +403,12 @@ function GpuSwitch({ checked, disabledReason, label, hint, onCheckedChange }: {
   const row = <ToolSwitchRow id="media-use-gpu" testId="media-use-gpu" label={label} hint={hint} checked={checked} disabled={disabledReason !== null} onCheckedChange={onCheckedChange} />;
   if (disabledReason === null) return row;
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <div data-testid="media-use-gpu-reason-trigger" tabIndex={0} role="group" aria-label={label} aria-describedby={reasonId} className="rounded-smooth-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-          {row}
-          <span id={reasonId} className="sr-only">{disabledReason}</span>
-        </div>
-      </TooltipTrigger>
-      <TooltipContent side="right" align="center" data-testid="media-use-gpu-reason" className="max-w-[min(18rem,calc(100vw-2rem))] whitespace-normal text-balance">
-        {disabledReason}
-      </TooltipContent>
-    </Tooltip>
+    <MorphTooltip side="right" content={<span data-testid="media-use-gpu-reason">{disabledReason}</span>}>
+      <div data-testid="media-use-gpu-reason-trigger" tabIndex={0} role="group" aria-label={label} aria-describedby={reasonId} className="rounded-smooth-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+        {row}
+        <span id={reasonId} className="sr-only">{disabledReason}</span>
+      </div>
+    </MorphTooltip>
   );
 }
 

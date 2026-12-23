@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Check, Clock3, Languages, LoaderCircle, RefreshCw, Square, Subtitles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { ScrollableDialog, ScrollableDialogHeader, ScrollableDialogContent, ScrollableDialogFooter, DialogTitle, DialogDescription } from '@/components/qiuye-ui/scrollable-dialog';
 import { DialogTransition } from '@/components/qiuye-ui/dialog-motion';
 import { getStudioTranslationOverviewController, getTranslationRoundProgress } from '@/services/subtitle-studio/translation-overview-controller';
@@ -31,9 +31,7 @@ function UsageSummary({ snapshot }: { snapshot: TranslationTasksSnapshot }) {
     : `${unknown ? '≥ ' : ''}${count.toLocaleString()}`;
   const incomplete = usage.unknownInput + usage.unknownOutput + usage.unknownTotal > 0 || snapshot.unavailableDocuments > 0;
   return <div className="studio-overview-usage studio-overview-usage-inline" data-testid="studio-overview-usage">
-    <Tooltip><TooltipTrigger asChild><span tabIndex={0} className="studio-overview-usage-heading"><span>{t('studio:overview.actual_tokens')}{incomplete ? ' *' : ''}</span><strong>{value(usage.totalTokens, usage.unknownTotal)}</strong></span></TooltipTrigger>
-      <TooltipContent side="bottom"><div>{t('studio:overview.input_tokens')} {value(usage.inputTokens, usage.unknownInput)} · {t('studio:overview.output_tokens')} {value(usage.outputTokens, usage.unknownOutput)}</div><div>{t(incomplete ? 'studio:overview.usage_partial' : 'studio:overview.usage_scope', { count: snapshot.total })}</div></TooltipContent>
-    </Tooltip>
+    <MorphTooltip side="bottom" content={<><div>{t('studio:overview.input_tokens')} {value(usage.inputTokens, usage.unknownInput)} · {t('studio:overview.output_tokens')} {value(usage.outputTokens, usage.unknownOutput)}</div><div>{t(incomplete ? 'studio:overview.usage_partial' : 'studio:overview.usage_scope', { count: snapshot.total })}</div></>}><span tabIndex={0} className="studio-overview-usage-heading"><span>{t('studio:overview.actual_tokens')}{incomplete ? ' *' : ''}</span><strong>{value(usage.totalTokens, usage.unknownTotal)}</strong></span></MorphTooltip>
   </div>;
 }
 
@@ -42,11 +40,9 @@ function TaskUsage({ usage }: { usage: TranslationTaskSummary['usage'] }) {
   const { t, i18n } = useTranslation();
   const format = (value: number | null) => value === null ? t('studio:overview.usage_unknown') : value.toLocaleString(i18n.language);
   const total = usage.totalTokens ?? (usage.inputTokens !== null && usage.outputTokens !== null ? usage.inputTokens + usage.outputTokens : null);
-  return <Tooltip><TooltipTrigger asChild><span tabIndex={0} className="studio-task-usage" data-testid="studio-task-usage">
+  return <MorphTooltip side="bottom" content={`${t('studio:overview.actual_tokens')} · ${t('studio:overview.input_tokens')} ${format(usage.inputTokens)} · ${t('studio:overview.output_tokens')} ${format(usage.outputTokens)}`}><span tabIndex={0} className="studio-task-usage" data-testid="studio-task-usage">
     {total === null ? `${t('studio:overview.actual_tokens')} ${format(null)}` : t('studio:overview.task_tokens', { value: format(total) })}
-  </span></TooltipTrigger>
-    <TooltipContent side="bottom">{t('studio:overview.actual_tokens')} · {t('studio:overview.input_tokens')} {format(usage.inputTokens)} · {t('studio:overview.output_tokens')} {format(usage.outputTokens)}</TooltipContent>
-  </Tooltip>;
+  </span></MorphTooltip>;
 }
 
 /** A header button: idle shows the icon, running work its progress, failures their count; the dialog lists every task. */
@@ -85,11 +81,11 @@ export function StudioTranslationOverview({ onOpenDocument }: { onOpenDocument: 
   const summary = snapshot?.total ? statuses.filter(status => snapshot.counts[status] > 0).map(status => `${t(statusKeys[status])} ${snapshot.counts[status]}`).join(' · ') : t(snapshot ? 'studio:overview.empty' : 'studio:overview.loading');
   const showDetails = () => { setOpenError(false); controller.setDetailsOpen(true); };
   return <>
-    <Tooltip><TooltipTrigger asChild><Button ref={trigger} variant="ghost" size="sm" className="studio-translation-overview-compact" data-testid="studio-translation-overview-details" data-overview-state={activeCount ? 'active' : attentionCount ? 'attention' : 'idle'} aria-label={t('studio:overview.title')} onClick={showDetails}>
+    <MorphTooltip content={<><span>{t('studio:overview.title')} · {summary}</span>{roundActive && percent !== null && <div>{t('studio:overview.round_submitted', { count: state.roundTaskIds.length })} · {percent}%</div>}</>}><Button ref={trigger} variant="ghost" size="sm" className="studio-translation-overview-compact" data-testid="studio-translation-overview-details" data-overview-state={activeCount ? 'active' : attentionCount ? 'attention' : 'idle'} aria-label={t('studio:overview.title')} onClick={showDetails}>
       {activeCount ? <LoaderCircle className="studio-spin" /> : attentionCount ? <AlertCircle /> : <Languages />}
       {activeCount ? <span data-testid="studio-translation-round">{roundActive && percent !== null ? `${percent}%` : activeCount}</span> : attentionCount ? <span>{attentionCount}</span> : null}
       {(state.error || !!snapshot?.unavailableDocuments) && <AlertCircle className="text-destructive" />}
-    </Button></TooltipTrigger><TooltipContent><span>{t('studio:overview.title')} · {summary}</span>{roundActive && percent !== null && <div>{t('studio:overview.round_submitted', { count: state.roundTaskIds.length })} · {percent}%</div>}</TooltipContent></Tooltip>
+    </Button></MorphTooltip>
     <ScrollableDialog animateSize open={state.detailsOpen} onOpenChange={controller.setDetailsOpen} maxWidth="sm:max-w-[720px]" contentClassName="studio-translation-overview-dialog" onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus({ preventScroll: true }); }}>
       <ScrollableDialogHeader><DialogTitle className="flex items-center gap-2 text-sm"><Languages className="size-4" />{t('studio:overview.title')}</DialogTitle><DialogDescription className="text-xs leading-5">{t('studio:overview.description')}</DialogDescription>{snapshot && <UsageSummary snapshot={snapshot} />}</ScrollableDialogHeader>
       <ScrollableDialogContent fadeMaskHeight={16}><div className="studio-translation-overview-content">
@@ -99,7 +95,7 @@ export function StudioTranslationOverview({ onOpenDocument }: { onOpenDocument: 
         {snapshot?.items.length ? <StudioTaskQueue className="studio-translation-overview-list" data-testid="studio-translation-overview-list">{snapshot.items.map(task => <StudioTaskQueueRow key={task.taskId} data-task-id={task.taskId} data-state={task.status} name={task.displayName}
           icon={task.status === 'completed' ? <Check className="text-emerald-600 dark:text-emerald-400" /> : attention(task.status) ? <AlertCircle className="text-destructive" /> : task.status === 'cancelled' ? <Square className="text-muted-foreground" /> : <LoaderCircle className={task.status === 'running' ? 'studio-spin text-muted-foreground' : 'text-muted-foreground'} />}
           actions={<StudioIconButton label={t('studio:overview.open_document')} disabled={opening !== null} onClick={() => void open(task.documentId, task.trackId)}>{opening === task.documentId ? <LoaderCircle className="studio-spin" /> : <Subtitles />}</StudioIconButton>}
-          metadata={<><span className={attention(task.status) ? 'text-destructive' : undefined}>{t(statusKeys[task.status])}</span><Tooltip><TooltipTrigger asChild><span tabIndex={0} className="studio-task-model">{studioLanguageName(task.language)} · {task.modelKey}</span></TooltipTrigger><TooltipContent className="max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-wrap [overflow-wrap:anywhere]">{studioLanguageName(task.language)} · {task.modelKey}</TooltipContent></Tooltip><TaskUsage usage={task.usage} /><span className="studio-task-percentage">{t('studio:translation.batch_progress', { completed: task.completedBatches, total: task.totalBatches })}</span></>}
+          metadata={<><span className={attention(task.status) ? 'text-destructive' : undefined}>{t(statusKeys[task.status])}</span><MorphTooltip maxWidth={320} content={`${studioLanguageName(task.language)} · ${task.modelKey}`}><span tabIndex={0} className="studio-task-model">{studioLanguageName(task.language)} · {task.modelKey}</span></MorphTooltip><TaskUsage usage={task.usage} /><span className="studio-task-percentage">{t('studio:translation.batch_progress', { completed: task.completedBatches, total: task.totalBatches })}</span></>}
           progress={task.status === 'queued' || task.status === 'running' ? { max: Math.max(1, task.totalBatches), value: task.completedBatches, label: `${t('studio:overview.confirmed_progress')} · ${task.displayName}` } : undefined}>
           {task.canResume && <p className="studio-translation-overview-task-note">{t('studio:overview.can_resume')}</p>}
           {(task.status === 'queued' || task.status === 'running' || task.canResume) && (task.notBefore ?? 0) > now && <p className="studio-translation-overview-task-note"><Clock3 className="size-3" />{t('studio:translation.provider_wait', { seconds: Math.max(0, Math.ceil((task.notBefore! - now) / 1000)) })}</p>}

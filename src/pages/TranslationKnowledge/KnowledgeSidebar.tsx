@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { ArrowRight, Download, Folder, FolderArchive, Plus, Subtitles, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { ToolPanel } from "@/pages/Tools/_shared/ui/ToolPanel";
 import type { LibrarySnapshot } from "@/translation-knowledge/ipc-contract";
 import type { Collection } from "@/translation-knowledge/schemas";
@@ -51,19 +51,13 @@ export function KnowledgeSidebar({ snapshot, selectedId, busy, onSelect, onSelec
   const counts = useMemo(() => snapshot ? entryCounts(snapshot) : new Map<string, { terms: number; notes: number }>(), [snapshot]);
   const row = (collection: Collection) => {
     const count = counts.get(collection.id);
-    return <Tooltip key={collection.id} delayDuration={400}>
-      <TooltipTrigger asChild>
-        <NavigationRow data-collection-id={collection.id} active={selectedId === collection.id} icon={collection.archived ? FolderArchive : Folder}
-          count={(count?.terms ?? 0) + (count?.notes ?? 0)} onClick={() => onSelect(collection.id)} className="py-1.5">
-          <span className="block truncate">{collection.name}</span>
-          <span className="block truncate text-[11px] font-normal leading-4 text-muted-foreground">{languagePairLabel(t, collection.languagePair)}</span>
-        </NavigationRow>
-      </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8} className="w-max max-w-[min(20rem,calc(100vw-2rem))] whitespace-normal text-wrap [overflow-wrap:anywhere]">
-        <span className="block">{collection.name}</span>
-        <span className="mt-1 block text-[11px] opacity-80">{languagePairLabel(t, collection.languagePair)}</span>
-      </TooltipContent>
-    </Tooltip>;
+    return <MorphTooltip key={collection.id} side="right" maxWidth={320} content={<><span className="block">{collection.name}</span><span className="mt-1 block text-[11px] opacity-80">{languagePairLabel(t, collection.languagePair)}</span></>}>
+      <NavigationRow data-collection-id={collection.id} active={selectedId === collection.id} icon={collection.archived ? FolderArchive : Folder}
+        count={(count?.terms ?? 0) + (count?.notes ?? 0)} onClick={() => onSelect(collection.id)} className="py-1.5">
+        <span className="block truncate">{collection.name}</span>
+        <span className="block truncate text-[11px] font-normal leading-4 text-muted-foreground">{languagePairLabel(t, collection.languagePair)}</span>
+      </NavigationRow>
+    </MorphTooltip>;
   };
   return <ToolPanel id="knowledge-collection-list" title={t("sidebar.collections")} badge={snapshot ? <span className="text-[11px] tabular-nums text-muted-foreground">{live.length}</span> : undefined} bodyClassName="min-w-0">
     <div className="border-b p-2"><GlobalSearch snapshot={snapshot} onSelect={onSelectEntry} /></div>

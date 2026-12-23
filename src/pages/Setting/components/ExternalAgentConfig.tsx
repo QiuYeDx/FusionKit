@@ -10,7 +10,7 @@ import { openPromptTemplate, TemplateRow } from "@/pages/HomeAgent/components/Pr
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { buildClientConfig, clientTransports, connectionFields, EXTERNAL_CLIENTS, isWritableClient, type ExternalClient, type ExternalTransport } from "@/agent/external/client-configs";
 import type { ExternalAgentSettings, ExternalClientConfigStatus, ExternalClientConfigWrite, ExternalConnectionInfo, ExternalSkillStatus, ExternalSkillTarget, ExternalTrust } from "@/agent/external/contract";
@@ -55,15 +55,12 @@ function CopyButton({ text, label, testId }: { text: string; label: string; test
     return () => clearTimeout(timer);
   }, [copied]);
   return (
-    <Tooltip delayDuration={350}>
-      <TooltipTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={label} data-testid={testId} className="text-muted-foreground hover:text-foreground"
-          onClick={() => void copyText(text).then((done) => { if (done) setCopied(true); else toast.error(t("setting:external_agent.copy_failed")); })}>
-          {copied ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent sideOffset={6}>{copied ? t("setting:external_agent.copied") : label}</TooltipContent>
-    </Tooltip>
+    <MorphTooltip closeOnClick={false} content={copied ? t("setting:external_agent.copied") : label}>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label={label} data-testid={testId} className="text-muted-foreground hover:text-foreground"
+        onClick={() => void copyText(text).then((done) => { if (done) setCopied(true); else toast.error(t("setting:external_agent.copy_failed")); })}>
+        {copied ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
+      </Button>
+    </MorphTooltip>
   );
 }
 

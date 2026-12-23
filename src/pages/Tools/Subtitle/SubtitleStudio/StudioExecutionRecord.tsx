@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, FileClock, FileText, LoaderCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { DialogTransition } from '@/components/qiuye-ui/dialog-motion';
 import {
   ScrollableDialog,
@@ -327,16 +327,11 @@ export function StudioExecutionRecord({
                         total: available.totalBatches,
                       })}
                     </h3>
-                    <Tooltip delayDuration={250}>
-                      <TooltipTrigger asChild>
-                        <span tabIndex={0} className="studio-execution-state" data-state={request ? "saved" : "pending"}>
-                          {t(request ? "studio:execution.request_saved" : "studio:execution.not_sent")}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom" className="max-w-xs">
-                        {t(request ? "studio:execution.request_saved_help" : "studio:execution.not_sent_help")}
-                      </TooltipContent>
-                    </Tooltip>
+                    <MorphTooltip side="bottom" content={t(request ? "studio:execution.request_saved_help" : "studio:execution.not_sent_help")}>
+                      <span tabIndex={0} className="studio-execution-state" data-state={request ? "saved" : "pending"}>
+                        {t(request ? "studio:execution.request_saved" : "studio:execution.not_sent")}
+                      </span>
+                    </MorphTooltip>
                   </header>
                   <div className="studio-execution-input" data-testid="studio-execution-input">
                     {available.batch.before.length > 0 && (

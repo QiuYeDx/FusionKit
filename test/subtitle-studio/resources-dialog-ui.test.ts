@@ -177,6 +177,7 @@ it.runIf(enabled)('keeps local resource information and actions compact through 
     await uiExpect(prepare.getByTestId('studio-resources-prepare-outcome')).toHaveCount(0);
     await uiExpect(prepare).toContainText(t.prepare_ready_hint);
     expect(complete.rows.every(row => row.height <= 64 && row.buttonCount === 1 && Math.abs(row.actionTopDelta) <= 1 && row.actionRightInset <= 9)).toBe(true);
+    await page.keyboard.press('Tab');
     await model.getByRole('button', { name: t.delete_resource, exact: true }).focus();
     await uiExpect(page.getByRole('tooltip', { name: t.delete_resource, exact: true })).toBeVisible();
     await page.keyboard.press('Enter');

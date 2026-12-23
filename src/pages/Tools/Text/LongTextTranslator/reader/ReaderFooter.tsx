@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { CheckCheck, ChevronLeft, ChevronRight, Crosshair, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import type { DocumentDetail, Usage } from '@/long-text/contract';
 import { formatTokens } from '@/utils/tokenEstimate';
 import { StudioIconButton } from '../../../Subtitle/SubtitleStudio/StudioControls';
@@ -144,24 +144,18 @@ export function ReaderFooter({ detail, estimate, model, view, total, follow, onP
       <div className="lt-status">
         {status.icon === 'spinner' && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
         {status.icon === 'done' && <CheckCheck className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />}
-        <Tooltip delayDuration={350}>
-          <TooltipTrigger asChild>
-            <span className="lt-status-text" tabIndex={0} data-testid="long-text-status">
-              <span className="lt-status-full">{status.full}</span>
-              <span className="lt-status-short">{status.short}</span>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent sideOffset={6} className="max-w-[min(26rem,calc(100vw-2rem))] whitespace-pre-line">{status.tooltip.join('\n')}</TooltipContent>
-        </Tooltip>
+        <MorphTooltip maxWidth={416} className="whitespace-pre-line" content={status.tooltip.join('\n')}>
+          <span className="lt-status-text" tabIndex={0} data-testid="long-text-status">
+            <span className="lt-status-full">{status.full}</span>
+            <span className="lt-status-short">{status.short}</span>
+          </span>
+        </MorphTooltip>
         {status.throttled !== null && <span className="lt-throttled">{t('status.throttled', { lanes: status.throttled })}</span>}
-        {follow.shown && <Tooltip delayDuration={350}>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="xs" className="lt-follow" data-testid="long-text-follow" aria-pressed={follow.on} aria-label={t('status.follow')} onClick={follow.toggle}>
-              <Crosshair /><span className="lt-follow-label">{t('status.follow')}</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent sideOffset={6}>{t('status.follow')}</TooltipContent>
-        </Tooltip>}
+        {follow.shown && <MorphTooltip content={t('status.follow')}>
+          <Button variant="ghost" size="xs" className="lt-follow" data-testid="long-text-follow" aria-pressed={follow.on} aria-label={t('status.follow')} onClick={follow.toggle}>
+            <Crosshair /><span className="lt-follow-label">{t('status.follow')}</span>
+          </Button>
+        </MorphTooltip>}
       </div>
       {view.kind === 'page'
         ? <div className="lt-pager">

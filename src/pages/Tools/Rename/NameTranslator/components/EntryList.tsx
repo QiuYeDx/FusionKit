@@ -14,7 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import type { RowFilter, RowState, VisibleRow } from "@/services/name-translation/workspace";
 import { actionTargets, clickSelection, rangeKeys } from "@/services/name-translation/selection";
 import useNameTranslatorStore from "@/store/tools/rename/useNameTranslatorStore";
@@ -74,29 +74,23 @@ const HELP_ITEMS = ["select", "marquee", "space", "range", "menu", "edit", "arro
 function ListHelp() {
   const { t } = useTranslation("rename");
   return (
-    <Tooltip delayDuration={200}>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label={t("list.help.label")}
-          data-testid="name-translator-help"
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <CircleHelp className="size-3.5" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="top" align="start" sideOffset={6} className="max-w-[min(22rem,calc(100vw-2rem))] px-3 py-2.5 text-left [text-wrap:wrap]">
-        <div className="mb-1.5 text-[12px] font-medium">{t("list.help.label")}</div>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-[11.5px] leading-4">
+    <MorphTooltip align="start" maxWidth={352} delay={200} content={<><div className="mb-1.5 text-[12px] font-medium">{t("list.help.label")}</div><dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-[11.5px] leading-4">
           {HELP_ITEMS.map((item) => (
             <div key={item} className="contents">
-              <dt className="whitespace-nowrap text-[11px] text-background/65">{keyText(t(`list.help.${item}.keys`))}</dt>
+              <dt className="whitespace-nowrap text-[11px] opacity-65">{keyText(t(`list.help.${item}.keys`))}</dt>
               <dd>{keyText(t(`list.help.${item}.desc`))}</dd>
             </div>
           ))}
-        </dl>
-      </TooltipContent>
-    </Tooltip>
+        </dl></>}>
+      <button
+        type="button"
+        aria-label={t("list.help.label")}
+        data-testid="name-translator-help"
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <CircleHelp className="size-3.5" />
+      </button>
+    </MorphTooltip>
   );
 }
 
@@ -265,22 +259,19 @@ export function EntryList({ rows, states, summary, modelReady, formatInvalid, on
           <DropdownMenuItem onSelect={() => void store().selectAll("none")}>{t("select_all.none")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Tooltip delayDuration={350}>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-7 text-muted-foreground"
-            disabled={busy || translating || totalEntries === 0}
-            aria-label={t("list.clear")}
-            onClick={() => store().clearWorkspace()}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={6}>{t("list.clear")}</TooltipContent>
-      </Tooltip>
+      <MorphTooltip content={t("list.clear")}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 text-muted-foreground"
+          disabled={busy || translating || totalEntries === 0}
+          aria-label={t("list.clear")}
+          onClick={() => store().clearWorkspace()}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      </MorphTooltip>
     </>
   );
 
@@ -371,23 +362,17 @@ export function EntryList({ rows, states, summary, modelReady, formatInvalid, on
               ) : null}
             </p>
             {summary.failed > 0 && translationWarning ? (
-              <Tooltip delayDuration={200}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t(`errors.${translationWarning.code}`, { defaultValue: t("errors.internal") })}
-                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-destructive/80 outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring/50"
-                  >
-                    <AlertCircle className="size-3.5" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="max-w-[min(22rem,calc(100vw-2rem))] text-left [text-wrap:wrap]">
-                  <div className="font-medium">{t(`errors.${translationWarning.code}`, { defaultValue: t("errors.internal") })}</div>
-                  {translationWarning.message ? (
-                    <div className="mt-0.5 text-[11px] text-background/65 [overflow-wrap:anywhere]">{translationWarning.message}</div>
-                  ) : null}
-                </TooltipContent>
-              </Tooltip>
+              <MorphTooltip maxWidth={352} delay={200} content={<><div className="font-medium">{t(`errors.${translationWarning.code}`, { defaultValue: t("errors.internal") })}</div>{translationWarning.message ? (
+                    <div className="mt-0.5 text-[11px] opacity-65 [overflow-wrap:anywhere]">{translationWarning.message}</div>
+                  ) : null}</>}>
+                <button
+                  type="button"
+                  aria-label={t(`errors.${translationWarning.code}`, { defaultValue: t("errors.internal") })}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-destructive/80 outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  <AlertCircle className="size-3.5" />
+                </button>
+              </MorphTooltip>
             ) : null}
             <ListHelp />
           </div>
@@ -469,27 +454,24 @@ export function EntryList({ rows, states, summary, modelReady, formatInvalid, on
             className="grid grid-cols-[var(--nt-cols)] gap-2 border-b px-5 py-1.5 text-[11px] font-medium text-muted-foreground transition-[grid-template-columns] duration-200 ease-out"
           >
             <span role="columnheader" className="flex min-w-0 items-center">
-              <Tooltip delayDuration={350}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    data-testid="name-translator-toggle-all"
-                    disabled={busy || anyCollecting || !hasFolders}
-                    aria-label={allExpanded ? t("list.collapse_all") : t("list.expand_all")}
-                    onClick={() => (allExpanded ? store().collapseAll() : void store().expandAll())}
-                    className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    {anyCollecting ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : allExpanded ? (
-                      <ChevronsDownUp className="size-3.5" />
-                    ) : (
-                      <ChevronsUpDown className="size-3.5" />
-                    )}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent sideOffset={6}>{allExpanded ? t("list.collapse_all") : t("list.expand_all")}</TooltipContent>
-              </Tooltip>
+              <MorphTooltip content={allExpanded ? t("list.collapse_all") : t("list.expand_all")}>
+                <button
+                  type="button"
+                  data-testid="name-translator-toggle-all"
+                  disabled={busy || anyCollecting || !hasFolders}
+                  aria-label={allExpanded ? t("list.collapse_all") : t("list.expand_all")}
+                  onClick={() => (allExpanded ? store().collapseAll() : void store().expandAll())}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-40"
+                >
+                  {anyCollecting ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : allExpanded ? (
+                    <ChevronsDownUp className="size-3.5" />
+                  ) : (
+                    <ChevronsUpDown className="size-3.5" />
+                  )}
+                </button>
+              </MorphTooltip>
               <span className="ml-[26px] truncate">{t("list.column_name")}</span>
             </span>
             <span role="columnheader" className="pl-2">{t("list.column_new_name")}</span>

@@ -470,7 +470,7 @@ const HEADER = '[data-slot=tool-detail-layout] > .mb-5';
 async function leaveHover(page: Page) {
   await page.mouse.move(4, 4, { steps: 6 });
   await page.mouse.move(2, 120, { steps: 6 });
-  await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+  await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveCount(0);
 }
 const segment = (page: Page, testId: string) => page.getByTestId(testId);
 const engineBadge = (page: Page) => page.getByTestId('media-engine-status');
@@ -1493,14 +1493,15 @@ describeMediaUi('Media converter files, media information and plans in Electron 
       // The long name in full, by pointer and by keyboard.
       const longName = queueRow(page, LONG_NAME).locator('.studio-file-name');
       await longName.hover();
-      await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveText(LONG_NAME);
-      await settle(page, '[data-slot=tooltip-content]');
-      await shoot(page, run, `T-WORKBENCH-03-long-name-tooltip-${label}`, await clipAround(page, [`[data-item-id="${byName.get(LONG_NAME)!.id}"]`, '[data-slot=tooltip-content]']));
+      await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveText(LONG_NAME);
+      await settle(page, '[data-slot=morph-tooltip][data-state=open]');
+      await shoot(page, run, `T-WORKBENCH-03-long-name-tooltip-${label}`, await clipAround(page, [`[data-item-id="${byName.get(LONG_NAME)!.id}"]`, '[data-slot=morph-tooltip][data-state=open]']));
       await leaveHover(page);
+      await page.keyboard.press('Tab');
       await longName.focus();
-      await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveText(LONG_NAME);
+      await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveText(LONG_NAME);
       await page.locator('h1').click();
-      await uiExpect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0);
+      await uiExpect(page.locator('[data-slot=morph-tooltip][data-state=open]')).toHaveCount(0);
     }
 
     // MP4 instead of automatic: the image subtitles and the styling go, one line says so (AC-WORKBENCH-03-6), and the

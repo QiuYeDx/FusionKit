@@ -1,8 +1,8 @@
-import { useState, type CSSProperties, type MouseEvent } from 'react';
+import { useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { PageInfo } from '@/long-text/contract';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { groupedCount } from '../page-context';
 
 /** Every cell is at least this wide (design §4.6, U9). */
@@ -86,6 +86,7 @@ export function PageStrip({ pages, width, current, onJump }: {
 }) {
   const { t, i18n } = useTranslation('text');
   const [hover, setHover] = useState<number | null>(null);
+  const lastHovered = useRef(0);
   const cells = stripCells(pages, width);
   if (!cells.length) return null;
   const cellAt = (event: MouseEvent<HTMLDivElement>) => {
@@ -93,17 +94,17 @@ export function PageStrip({ pages, width, current, onJump }: {
     return Math.min(cells.length - 1, Math.max(0, Math.floor(((event.clientX - rect.left) / rect.width) * cells.length)));
   };
   const hovered = hover === null ? null : cells[hover];
-  return <Tooltip open={!!hovered}>
-    <div className="lt-strip" data-testid="long-text-page-strip" aria-hidden="true" data-gapped={width / cells.length >= GAP_FROM_PX || undefined}
+  // The label leaves from the cell it was last over, so the anchor stays there while it fades.
+  if (hovered) lastHovered.current = hover!;
+  const anchor = Math.min(lastHovered.current, cells.length - 1);
+  return <div className="lt-strip" data-testid="long-text-page-strip" aria-hidden="true" data-gapped={width / cells.length >= GAP_FROM_PX || undefined}
       onPointerMove={event => setHover(cellAt(event))} onPointerLeave={() => setHover(null)}
       onClick={event => onJump(cellTarget(cells[cellAt(event)]))}>
       {cells.map(cell => <span key={cell.from} className="lt-strip-cell" style={{ '--lt-done': `${Math.round(cellRatio(cell) * 85)}%` } as CSSProperties}
         data-attention={cell.attention > 0 || undefined} data-in-flight={cell.inFlight || undefined}
         data-current={current !== null && current >= cell.from && current <= cell.to ? true : undefined} />)}
-      {hovered && <TooltipTrigger asChild>
-        <span key={hovered.from} className="lt-strip-anchor" style={{ left: `${((hover! + 0.5) / cells.length) * 100}%` }} />
-      </TooltipTrigger>}
-    </div>
-    {hovered && <TooltipContent side="top" sideOffset={6}>{cellLabel(t, i18n.language, hovered, pages)}</TooltipContent>}
-  </Tooltip>;
+      <MorphTooltip open={!!hovered} hoverable={false} maxWidth={320} content={cellLabel(t, i18n.language, cells[anchor], pages)}>
+        <span className="lt-strip-anchor" style={{ left: `${((anchor + 0.5) / cells.length) * 100}%` }} />
+      </MorphTooltip>
+    </div>;
 }

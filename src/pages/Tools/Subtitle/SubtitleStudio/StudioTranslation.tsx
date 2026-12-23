@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, Calculator, CheckCheck, CircleHelp, FileText, Files, Languages, LoaderCircle, Play, Settings, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MorphTooltip } from '@/components/qiuye-ui/morph-tooltip';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -394,7 +394,7 @@ export function StudioTranslationStatus({ page, trackId, busy = false, onRecheck
     <span className={failed ? 'text-destructive' : ''}>{running ? <LoaderCircle className="size-3.5 studio-spin" /> : failed ? <AlertCircle className="size-3.5" /> : <CheckCheck className="size-3.5" />}{t(statusKeys[task.status])}</span>
     {/* "1 / 1" adds nothing once every batch is done. */}
     {task.status !== 'completed' && <span>{t('studio:translation.batch_progress', { completed: task.completedBatchIds.length, total: task.translation.totalBatches })}</span>}
-    <Tooltip><TooltipTrigger asChild><span tabIndex={0} className="studio-translation-usage">{t('studio:translation.usage_total', { value: count(usage.inputTokens === null || usage.outputTokens === null ? null : usage.inputTokens + usage.outputTokens) })}</span></TooltipTrigger><TooltipContent className="max-w-xs">{t('studio:translation.actual_usage', { input: count(task.translation.usage.inputTokens), output: count(task.translation.usage.outputTokens) })}</TooltipContent></Tooltip>
+    <MorphTooltip content={t('studio:translation.actual_usage', { input: count(task.translation.usage.inputTokens), output: count(task.translation.usage.outputTokens) })}><span tabIndex={0} className="studio-translation-usage">{t('studio:translation.usage_total', { value: count(usage.inputTokens === null || usage.outputTokens === null ? null : usage.inputTokens + usage.outputTokens) })}</span></MorphTooltip>
     {(task.translation.uncertainAttempts ?? task.uncertainBatchIds.length) > 0 && <span>{t('studio:translation.uncertain_usage', { count: task.translation.uncertainAttempts ?? task.uncertainBatchIds.length })}</span>}
     {/* A known cause has its own card, with the next step (StudioTranslationFailure). */}
     {task.translation.error && (running || !task.translation.errorCategory) && <span className="studio-translation-error text-destructive">{t(errorKeys[task.translation.error])}</span>}

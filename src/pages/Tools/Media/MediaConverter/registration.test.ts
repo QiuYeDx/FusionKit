@@ -2,7 +2,7 @@ import { createElement, type ReactElement } from "react";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { MorphTooltipProvider } from "@/components/qiuye-ui/morph-tooltip";
 import { FileVideoCamera } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -38,7 +38,7 @@ function render(element: ReactElement, api: { supported: boolean } | undefined, 
   vi.stubGlobal("window", fakeWindow(api));
   try {
     // The app's providers: the router and the tooltips' (src/main.tsx).
-    return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [route] }, createElement(TooltipProvider, null, element)));
+    return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [route] }, createElement(MorphTooltipProvider, null, element)));
   } finally {
     vi.unstubAllGlobals();
   }

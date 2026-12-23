@@ -316,7 +316,6 @@
     "reset": "還原預設快速鍵",
     "unavailable": "已被其他程式佔用，請換一個組合鍵。",
     "discard_hint": "放棄錄音需要在 4 秒內連按兩次，避免誤刪。",
-    "tip": "{{label}}（{{keys}}）",
     "capture_hint_mac": "需要包含 ⌃ Control、⌥ Option 或 ⇧ Shift；按 Esc 取消。"
   },
   "record": {

@@ -7,7 +7,7 @@ import { resumeMessageQueue, sendQueuedMessageNow } from "@/agent/orchestrator";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -27,13 +27,10 @@ export function composerSubmitKey(event: React.KeyboardEvent<HTMLTextAreaElement
 }
 
 function QueueIconButton({ label, onClick, children, testId }: { label: string; onClick: () => void; children: React.ReactNode; testId: string }) {
-  return <Tooltip delayDuration={350}>
-    <TooltipTrigger asChild>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={label} data-testid={testId} onClick={onClick}
-        className="size-6 rounded-smooth-md text-muted-foreground hover:text-foreground">{children}</Button>
-    </TooltipTrigger>
-    <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
-  </Tooltip>;
+  return <MorphTooltip content={label}>
+    <Button type="button" variant="ghost" size="icon-sm" aria-label={label} data-testid={testId} onClick={onClick}
+      className="size-6 rounded-smooth-md text-muted-foreground hover:text-foreground">{children}</Button>
+  </MorphTooltip>;
 }
 
 /**
@@ -124,37 +121,29 @@ export function ComposerSendControls({ busy, hasDraft, canSend, onSend, onStop, 
     <AnimatePresence initial={false} mode="popLayout">
       {queueing && <motion.span key="stop" initial={reduceMotion ? false : { opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }}
         exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.6 }} transition={{ type: "spring", duration: 0.3, bounce: 0 }}>
-        <Tooltip delayDuration={350}>
-          <TooltipTrigger asChild>
-            {corner(<Button type="button" variant="ghost" aria-label={t("home:stop_response")} data-testid={`${testId}-stop`} onClick={onStop}
-              className={cn("size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive", shape)}>
-              <Square className="size-3 fill-current" />
-            </Button>)}
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={6}>{t("home:stop_response")}</TooltipContent>
-        </Tooltip>
+        <MorphTooltip content={t("home:stop_response")}>
+          {corner(<Button type="button" variant="ghost" aria-label={t("home:stop_response")} data-testid={`${testId}-stop`} onClick={onStop}
+            className={cn("size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive", shape)}>
+            <Square className="size-3 fill-current" />
+          </Button>)}
+        </MorphTooltip>
       </motion.span>}
     </AnimatePresence>
-    <Tooltip delayDuration={500}>
-      <TooltipTrigger asChild>
-        {corner(<Button type="button" aria-label={primary.label} data-testid={testId} data-mode={primary.stop ? "stop" : busy ? "queue" : "send"}
-          onClick={primary.onClick} disabled={!primary.stop && !primary.active}
-          className={cn("size-8 shrink-0 transition-[background-color,color,opacity] duration-200", shape,
-            primary.stop ? "hover:bg-destructive" : primary.active ? "bg-primary text-primary-foreground hover:opacity-90" : "bg-transparent text-muted-foreground/45")}>
-          <AnimatePresence initial={false} mode="popLayout">
-            <motion.span key={primary.stop ? "stop" : busy ? "queue" : "send"} className="flex items-center justify-center"
-              initial={reduceMotion ? false : { opacity: 0, scale: 0.5, filter: "blur(2px)" }} animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.5, filter: "blur(2px)" }} transition={{ type: "spring", duration: 0.28, bounce: 0 }}>
-              {primary.icon}
-            </motion.span>
-          </AnimatePresence>
-        </Button>)}
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6}>
-        {primary.stop ? primary.label : busy
-          ? <span className="flex flex-col gap-0.5"><span>{t("home:queue_add_hint")}</span><span className="text-background/70">{t("home:queue_now_hint", { shortcut: SEND_NOW_SHORTCUT })}</span></span>
-          : primary.label}
-      </TooltipContent>
-    </Tooltip>
+    <MorphTooltip delay={500} content={primary.stop ? primary.label : busy
+          ? <span className="flex flex-col gap-0.5"><span>{t("home:queue_add_hint")}</span><span className="opacity-70">{t("home:queue_now_hint", { shortcut: SEND_NOW_SHORTCUT })}</span></span>
+          : primary.label}>
+      {corner(<Button type="button" aria-label={primary.label} data-testid={testId} data-mode={primary.stop ? "stop" : busy ? "queue" : "send"}
+        onClick={primary.onClick} disabled={!primary.stop && !primary.active}
+        className={cn("size-8 shrink-0 transition-[background-color,color,opacity] duration-200", shape,
+          primary.stop ? "hover:bg-destructive" : primary.active ? "bg-primary text-primary-foreground hover:opacity-90" : "bg-transparent text-muted-foreground/45")}>
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.span key={primary.stop ? "stop" : busy ? "queue" : "send"} className="flex items-center justify-center"
+            initial={reduceMotion ? false : { opacity: 0, scale: 0.5, filter: "blur(2px)" }} animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.5, filter: "blur(2px)" }} transition={{ type: "spring", duration: 0.28, bounce: 0 }}>
+            {primary.icon}
+          </motion.span>
+        </AnimatePresence>
+      </Button>)}
+    </MorphTooltip>
   </div>;
 }
