@@ -2,7 +2,7 @@
 
 FusionKit 功能提案 · 基于 `v0.6.0` 分支的 `ff8c5bf4` · 阶段 A～D 已实现，双路设备和跨平台实测待完成
 
-[阶段 D 视频裁剪与字幕映射](video-trimmer.md)　[阶段 C 双路录音与混音](dual-recording.md)　[阶段 B 使用说明与验证](audio-editor.md)　[打开交互原型](prototype.html)　[现有录音设计](../audio-recorder/design.md)　[录音稳定性复测](../audio-recorder/stability-a4419249.md)　[媒体转换能力](../media-converter/README.md)
+[Windows 测试清单](windows-checklist.md)　[阶段 D 视频裁剪与字幕映射](video-trimmer.md)　[阶段 C 双路录音与混音](dual-recording.md)　[阶段 B 使用说明与验证](audio-editor.md)　[打开交互原型](prototype.html)　[现有录音设计](../audio-recorder/design.md)　[录音稳定性复测](../audio-recorder/stability-a4419249.md)　[媒体转换能力](../media-converter/README.md)
 
 ## 1. 产品取舍
 

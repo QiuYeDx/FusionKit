@@ -20,13 +20,13 @@ const ROUTE = '/tools/media/converter';
 
 const COPY = {
   zh: {
-    section: '媒体工具', sectionDescription: '处理音视频文件的工具，全程在本机运行。', count: 'FusionKit · 9 个工具', countWithout: 'FusionKit · 8 个工具',
+    section: '媒体工具', sectionDescription: '处理音视频文件的工具，全程在本机运行。', count: 'FusionKit · 12 个工具', countWithout: 'FusionKit · 8 个工具',
     title: '音视频转换', description: '压缩视频、转换音视频格式、提取音频，全程在本机完成，不上传文件', chips: ['压缩 · 转换 · 提取音频', '本机处理 · 不上传'],
     pageDescription: '压缩视频、转换格式、提取音频，全程在本机完成，文件不会上传。', back: '返回',
     unsupported: '暂不支持此平台', unsupportedBody: '音视频转换需要 Windows，或搭载 Apple 芯片的 Mac。',
   },
   en: {
-    section: 'Media tools', sectionDescription: 'Tools for audio and video files that run entirely on this computer.', count: 'FusionKit · 9 tools',
+    section: 'Media tools', sectionDescription: 'Tools for audio and video files that run entirely on this computer.', count: 'FusionKit · 12 tools',
     countWithout: 'FusionKit · 8 tools', title: 'Media Converter',
     description: 'Compress videos, convert audio and video formats or extract audio, all on this computer with nothing uploaded',
     chips: ['Compress · Convert · Extract audio', 'On this computer · No upload'],
@@ -143,7 +143,7 @@ describeMediaUi('Media converter in Electron', () => {
       const section = page.locator('section[aria-labelledby="media-tools-title"]');
       await uiExpect(section).toHaveCount(1);
       await uiExpect(page.getByTestId('tools-media-heading')).toHaveText(copy.section);
-      await uiExpect(section.locator('.tools-count')).toHaveText('01');
+      await uiExpect(section.locator('.tools-count')).toHaveText('04');
       await uiExpect(section.locator('#media-tools-title-description')).toHaveText(copy.sectionDescription);
       await uiExpect(page.locator('.tools-eyebrow')).toHaveText(copy.count);
       const tile = section.locator('[data-tool-card=mediaConverter]');
@@ -758,7 +758,7 @@ describeMediaUi('Media converter settings in Electron (T-WORKBENCH-02)', () => {
 
     // The upload area opens the main-process dialog for every media type and adds what it returns.
     await uploadButton(page).click();
-    await uiExpect(page.getByText(copy.added)).toBeVisible();
+    await uiExpect(page.locator('[data-sonner-toast]').getByText(copy.added)).toBeVisible();
     const [pickCall] = await dialogCalls(media.app);
     expect(pickCall.properties).toEqual(['openFile', 'multiSelections']);
     expect(pickCall.filters.flatMap(filter => filter.extensions)).toEqual(expect.arrayContaining(['mp4', 'mkv', 'mp3', 'flac']));
@@ -810,7 +810,7 @@ describeMediaUi('Media converter settings in Electron (T-WORKBENCH-02)', () => {
     // A folder id the engine no longer lists: back to "beside the source", with a notice.
     const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!).state, PREFERENCES_KEY);
     await openSettings(media, { theme: 'light', language: 'zh' }, { ...saved, output: { mode: 'directory', directory: { id: 'vanished_folder', displayName: 'old exports' } } });
-    await uiExpect(page.getByText(copy.missing)).toBeVisible();
+    await uiExpect(page.locator('[data-sonner-toast]').getByText(copy.missing)).toBeVisible();
     const fallbackGroup = page.getByTestId('media-output-group');
     if (await fallbackGroup.getAttribute('aria-expanded') !== 'true') await fallbackGroup.click();
     await uiExpect(segment(page, 'media-output-source')).toHaveAttribute('aria-checked', 'true');
@@ -2029,8 +2029,11 @@ describeMediaUi('Media converter queue, progress and results in Electron (T-WORK
     await uiExpect(longRow.locator('progress.studio-task-progress')).toHaveCount(1, { timeout: 20_000 });
     await uiExpect.poll(() => partialsIn(folder)).toHaveLength(1);
     const [longPartial] = await partialsIn(folder);
+    // The encoder reports nothing while it starts.
+    await uiExpect.poll(() => rowFraction(longRow), { timeout: 20_000 }).toBeGreaterThan(0);
     const shares: number[] = [];
     for (let sample = 0; sample < 4; sample++) {
+      if (sample) await uiExpect.poll(() => rowFraction(longRow), { timeout: 10_000 }).toBeGreaterThan(shares[sample - 1]);
       shares.push((await rowFraction(longRow))!);
       await page.waitForTimeout(450);
     }
