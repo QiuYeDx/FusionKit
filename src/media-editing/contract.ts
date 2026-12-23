@@ -10,6 +10,14 @@ export type TextApi = {
   captions(request: CaptionRequest): Promise<Captions | null>;
   saveText(request: { id: string; parts: Span[]; tempo?: Tempo }): Promise<string[]>;
 };
+/** An edit kept from before. `key` names its source by content, `folder` is only the name of the folder it was in. */
+export type Recent = { key: string; name: string; folder: string; at: number; frames: number; current: boolean; missing: boolean; picture?: string };
+export type RecentApi<Project> = {
+  recent(): Promise<Recent[]>;
+  /** With `relink`, the user shows where the file is now. Null if they did not. */
+  reopen(request: { key: string; relink: boolean }): Promise<Project | null>;
+  forget(key: string): Promise<void>;
+};
 export type VideoState = { edit: Edit; audio: number | null; look: Look };
 /** `width` and `height` are those of the picture as a player shows it. */
 export type VideoProject = Index & VideoState & Picture & {
@@ -28,7 +36,7 @@ export type ExportRequest = VideoDraft & { mode: Mode; scope: Scope; confirmed: 
   /** Moving pictures instead of videos. */
   gif?: Gif };
 export type VideoJob = { progress: number; total: number; files: string[]; running: boolean; cancelled?: boolean; failure?: boolean; elapsed: number };
-export interface TrimmerApi extends TextApi {
+export interface TrimmerApi extends TextApi, RecentApi<VideoProject> {
   supported: boolean;
   resume(): Promise<VideoProject | "missing" | null>;
   pick(relink: boolean): Promise<VideoProject | null>;

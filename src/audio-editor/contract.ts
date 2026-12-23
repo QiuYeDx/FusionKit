@@ -1,5 +1,5 @@
 import type { RecordingFormat } from "../audio-recorder/contract";
-import type { TextApi } from "../media-editing/contract";
+import type { RecentApi, TextApi } from "../media-editing/contract";
 import type { Captions } from "../media-editing/timeline";
 import type { Edit, Span } from "./timeline";
 
@@ -15,7 +15,7 @@ export type Job = { progress: number; files?: string[]; failure?: boolean; cance
 export type OutputAction = "play" | "reveal" | "transcribe" | "convert";
 /** The highest sample of every 10 ms, 0 to 1, and the weighted power of every 100 ms (see `loudness.ts`). */
 export interface Measured { peaks: number[]; power: number[] }
-export interface EditorApi extends TextApi {
+export interface EditorApi extends TextApi, RecentApi<Project> {
   supported: boolean;
   resume(): Promise<Project | "missing" | null>;
   pick(relink: boolean): Promise<Project | null>;

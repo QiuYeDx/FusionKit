@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BetweenVerticalStart, ChevronLeft, ChevronRight, Eye, Film as FilmIcon, FolderOpen, LoaderCircle, Redo2, RotateCcw, Scissors, Trash2, Undo2 } from "lucide-react";
 import { cut, duration, formatTime, initialEdit, length, MAX_PARTS, point, RATE, treated, type Cut, type Edit, type Span } from "@/audio-editor/timeline";
-import type { VideoProject } from "@/media-editing/contract";
+import type { Recent, VideoProject } from "@/media-editing/contract";
 import { activeCue, snap, sourceAt } from "@/media-editing/timeline";
 import { Button } from "@/components/ui/button";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
@@ -20,6 +20,7 @@ import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { isMacRecorder } from "../AudioRecorder/labels";
 import { Arrive, ShortcutHints } from "../_shared/controls";
 import { PlayIcon, SelectionBar } from "../_shared/SelectionBar";
+import { RecentButton, RecentPanel, useRecentEdits } from "../_shared/RecentEdits";
 import { UnsupportedTool } from "../_shared/UnsupportedTool";
 import { PausePanel } from "../AudioEditor/PausePanel";
 import type { Reader } from "../AudioEditor/peaks";
@@ -63,6 +64,18 @@ export default function VideoTrimmer() {
     } catch { showToast(relink ? t("editor.wrong") : t("trim.openError"), "error"); }
     finally { setLoading(false); }
   }
+  const edits = useRecentEdits(api, project?.id);
+  async function reopen({ key, missing: relink }: Recent) {
+    if (!api || busy || loading) return;
+    setLoading(true);
+    try {
+      const value = await api.reopen({ key, relink });
+      if (value) { setProject(value); setMissing(false); }
+    } catch {
+      showToast(t(relink ? "editor.wrong" : "editor.reopen_error"), "error");
+      edits.lost(key);
+    } finally { setLoading(false); }
+  }
   const { dropProps, dragging } = useToolFileDropTarget({
     pageWide: true, label: t("trim.drop"), disabled: !api?.supported || busy || loading,
     onDrop: e => {
@@ -71,9 +84,12 @@ export default function VideoTrimmer() {
     },
   });
   const header = <ToolPageHeader meta={TOOL_META.videoTrimmer} title={t("trim.title")} description={t("trim.description")}
-    right={project ? <Button size="sm" variant="outline" data-testid="trim-open" disabled={busy || loading} onClick={() => void open()}>
-      {loading ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{t("editor.open")}
-    </Button> : null} />;
+    right={project ? <>
+      <RecentButton edits={edits} icon={<FilmIcon />} disabled={busy || loading} open={item => void reopen(item)} />
+      <Button size="sm" variant="outline" data-testid="trim-open" disabled={busy || loading} onClick={() => void open()}>
+        {loading ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{t("editor.open")}
+      </Button>
+    </> : null} />;
   return <div data-testid="video-trimmer" {...dropProps}>
     <ToolDetailLayout header={header} aside={null} asideClassName="hidden" className="lg:[&>div.grid]:grid-cols-1">
       {!api?.supported ? <UnsupportedTool /> : !project ? <>
@@ -83,6 +99,7 @@ export default function VideoTrimmer() {
         <ToolFilePickerSurface layout="stacked" className="py-14" data-testid="trim-picker" title={t("trim.drop")}
           description={t("trim.types")} icon={<FilmIcon />} actionLabel={loading ? t("trim.indexing") : t("editor.open")}
           disabled={loading} dragging={dragging} onSelect={() => void open()} />
+        <RecentPanel edits={edits} icon={<FilmIcon />} disabled={loading} open={item => void reopen(item)} />
       </> : <Arrive key={project.id}><Workspace project={project} busy={busy} setBusy={setBusy} /></Arrive>}
     </ToolDetailLayout>
   </div>;

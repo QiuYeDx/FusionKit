@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { DraftStore, captionFields } from './drafts';
+import { DraftStore, captionFields, digest } from './drafts';
+import { recentEdits } from './recent';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
@@ -165,14 +166,15 @@ export function registerVideoTrimmer(options: {
     const pointer = { path: session.path, key: session.key };
     return drafts.write(session.key, { ...pointer, version: 1, edit, audio, look }, pointer, captions);
   }
-  async function load(file: string, restore = false) {
+  /** `restore`: only as the source of the last edit, or of the one with this key. */
+  async function load(file: string, restore: boolean | string = false) {
     if (opening || exporting || closed) throw new Error('Busy');
     const stop = opening = new AbortController();
     try {
       const before = await stamp(file);
       const key = await fingerprint(file);
       await drafts.pending;
-      if (restore && JSON.parse(await readFile(last, 'utf8')).key !== key) throw new Error('Wrong source');
+      if (restore && (restore === true ? JSON.parse(await readFile(last, 'utf8')).key : restore) !== key) throw new Error('Wrong source');
       const result = await prober.probe(file);
       if (!result.ok || result.info.kind !== 'video') throw new Error('No video');
       const info = result.info;
@@ -211,6 +213,10 @@ export function registerVideoTrimmer(options: {
       replaced?.stop.abort();
       if (replaced) void Promise.allSettled(replaced.pieces.values()).then(() => discard(replaced.project.id));
       current = next;
+      // For the list of recent edits; the very first frame is often black.
+      void drafts.picture(key).then(async known => {
+        if (!known) await drafts.keepPicture(key, await picture(next, frames[Math.floor((frames.length - 1) / 10)], true));
+      }).catch(() => undefined);
       job = null;
       outputs = [];
       return project;
@@ -227,6 +233,16 @@ export function registerVideoTrimmer(options: {
   handle('resume', z.undefined(), () => restoring ??= resume().finally(() => { restoring = undefined; }));
   handle('pick', z.boolean(), async restore => { const file = await choose(); return file ? load(file, restore) : null; });
   handle('drop', filePath, file => load(file));
+  handle('recent', z.undefined(), () => recentEdits(drafts, current?.key));
+  handle('reopen', z.object({ key: digest, relink: z.boolean() }).strict(), async ({ key, relink }) => {
+    await drafts.pending;
+    const file = relink ? await choose() : filePath.parse(JSON.parse(await readFile(drafts.draft(key), 'utf8')).path);
+    return file ? load(file, key) : null;
+  });
+  handle('forget', digest, key => {
+    if (key === current?.key) throw new Error('In use');
+    return drafts.forget(key);
+  });
   handle('save', draft, request => {
     const session = checked(request);
     Object.assign(session.project, { edit: request.edit, audio: request.audio, look: request.look });

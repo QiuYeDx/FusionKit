@@ -177,7 +177,16 @@
     "pieces": "クリップごとに保存",
     "export_pieces": "{{count}} 個のファイルを書き出す",
     "piece_name": "クリップ {{number}} の名前（任意）",
-    "saved_pieces": "{{count}} 個のファイルを保存しました"
+    "saved_pieces": "{{count}} 個のファイルを保存しました",
+    "recent": "最近の編集",
+    "recent_current": "編集中",
+    "recent_missing": "元のファイルが見つかりません。クリックして指定",
+    "just_now": "たった今",
+    "forget": "編集履歴から削除",
+    "forget_confirm": "削除",
+    "forget_hint": "編集内容だけを削除し、元のファイルは残ります。",
+    "forget_error": "編集履歴を削除できませんでした。もう一度お試しください。",
+    "reopen_error": "元のファイルが移動または変更されています。もう一度クリックすると場所を指定できます。"
   },
   "sound": {
     "title": "音の補正",

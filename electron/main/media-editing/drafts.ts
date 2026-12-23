@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { captionsSchema, type Captions } from '../../../src/media-editing/timeline';
@@ -31,6 +31,27 @@ export class DraftStore {
     this.#versions.set(captions, version);
     this.#saved.set(key, version);
     return captions;
+  }
+
+  #picture(key: string) { return path.join(this.root, digest.parse(key) + '.picture'); }
+  /** What a list shows of a video, as a data URL. */
+  async picture(key: string) { return readFile(this.#picture(key), 'utf8').catch(() => undefined); }
+  async keepPicture(key: string, data: string) {
+    await mkdir(this.root, { recursive: true });
+    await saveJson(this.#picture(key), data);
+  }
+
+  /** Drops an edit and all that was kept with it. The media file is not touched. */
+  forget(key: string) {
+    const own = digest.parse(key) + '.';
+    const pending = this.#writes.then(async () => {
+      const last = await readFile(this.last, 'utf8').then(text => JSON.parse(text), () => null).catch(() => null);
+      if (last && (last.key === key || last.fingerprint === key)) { await rm(this.last, { force: true }); this.#pointer = undefined; }
+      for (const name of await readdir(this.root)) if (name.startsWith(own)) await rm(path.join(this.root, name), { force: true });
+      this.#saved.delete(key);
+    });
+    this.#writes = pending.catch(() => undefined);
+    return pending;
   }
 
   write(key: string, state: object, pointer: object, captions?: Captions) {

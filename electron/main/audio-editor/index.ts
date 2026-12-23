@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { editorTiming } from '../media-editing/timing';
 import { DraftStore, captionFields, digest } from '../media-editing/drafts';
+import { recentEdits } from '../media-editing/recent';
 import { captionRequest, textRequest, exportText, readCaptions } from '../media-editing/captions';
 import { stamp, fingerprint } from '../media-editing/files';
 import { lstat, open, readFile } from 'node:fs/promises';
@@ -115,13 +116,14 @@ export function registerAudioEditor(options: {
     return drafts.write(fingerprint, { version: 1, rate: RATE, path: session.path, fingerprint, mix: session.linked?.mix,
       track: request.track, edit: request.edit }, { fingerprint }, project.captions);
   }
-  async function load(file: string, restore = false, mix?: Mix) {
+  /** `restore`: only as the source of the last edit, or of the one with this key. */
+  async function load(file: string, restore: boolean | string = false, mix?: Mix) {
     if (opening || exporting) throw new Error('Busy');
     opening = true;
     try {
       const before = await stamp(file);
       const base = await fingerprint(file);
-      const recent = restore ? await readDraft() : null;
+      const recent = restore ? await readDraft(restore === true ? undefined : drafts.draft(restore)) : null;
       const config = mix ?? recent?.mix;
       const linked = config?.keepTracks ? await linkedTracks(file, config, base).catch(() => undefined) : undefined;
       const key = linked?.key ?? base;
@@ -190,6 +192,15 @@ export function registerAudioEditor(options: {
   });
   handle('drop', filePath, file => load(file));
   handle('recording', z.string().min(1).max(128), id => load(filePath.parse(options.recording(id)), false, options.recordingMix(id)));
+  handle('recent', z.undefined(), () => recentEdits(drafts, current?.fingerprint));
+  handle('reopen', z.object({ key: digest, relink: z.boolean() }).strict(), async ({ key, relink }) => {
+    const file = relink ? await choose(false) : (await readDraft(drafts.draft(key)))?.path;
+    return file ? load(file, key) : null;
+  });
+  handle('forget', digest, key => {
+    if (key === current?.fingerprint) throw new Error('In use');
+    return drafts.forget(key);
+  });
   handle('save', draft, request => {
     const { session } = resolve(request);
     session.project = { ...session.project, track: request.track, edit: request.edit };

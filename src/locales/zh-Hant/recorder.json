@@ -177,7 +177,16 @@
     "pieces": "依片段分別儲存",
     "export_pieces": "匯出 {{count}} 個檔案",
     "piece_name": "片段 {{number}} 名稱（選填）",
-    "saved_pieces": "已儲存 {{count}} 個檔案"
+    "saved_pieces": "已儲存 {{count}} 個檔案",
+    "recent": "最近剪輯",
+    "recent_current": "正在剪輯",
+    "recent_missing": "找不到原始檔案，點擊重新定位",
+    "just_now": "剛剛",
+    "forget": "移除剪輯記錄",
+    "forget_confirm": "移除",
+    "forget_hint": "只移除剪輯進度，原始檔案不受影響。",
+    "forget_error": "未能移除剪輯記錄，請重試。",
+    "reopen_error": "原始檔案已移動或更改。再次點擊這筆記錄，可以重新定位。"
   },
   "sound": {
     "title": "聲音處理",

@@ -177,7 +177,16 @@
     "pieces": "One file per clip",
     "export_pieces": "Export files ({{count}})",
     "piece_name": "Clip {{number}} name (optional)",
-    "saved_pieces": "Files saved: {{count}}"
+    "saved_pieces": "Files saved: {{count}}",
+    "recent": "Recent edits",
+    "recent_current": "Open now",
+    "recent_missing": "File not found. Click to locate it",
+    "just_now": "Just now",
+    "forget": "Remove this edit",
+    "forget_confirm": "Remove",
+    "forget_hint": "Removes only the edit. The original file stays.",
+    "forget_error": "Could not remove the edit. Try again.",
+    "reopen_error": "The original file was moved or changed. Click the entry again to locate it."
   },
   "sound": {
     "title": "Sound",

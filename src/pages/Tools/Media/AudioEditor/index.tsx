@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines, FolderOpen, LoaderCircle } from "lucide-react";
 import type { Project } from "@/audio-editor/contract";
+import type { Recent } from "@/media-editing/contract";
 import { formatTime, initialEdit } from "@/audio-editor/timeline";
 import { Button } from "@/components/ui/button";
 import { showToast } from "@/utils/toast";
@@ -12,6 +13,7 @@ import { useToolFileDropTarget } from "../../_shared/ui/ToolFileDropScope";
 import { ToolFilePickerSurface } from "../../_shared/ui/ToolFilePickerSurface";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { Arrive } from "../_shared/controls";
+import { RecentButton, RecentPanel, useRecentEdits } from "../_shared/RecentEdits";
 import { UnsupportedTool } from "../_shared/UnsupportedTool";
 import { Workspace } from "./Workspace";
 
@@ -48,6 +50,18 @@ export default function AudioEditor() {
     } catch { showToast(relink ? t("editor.wrong") : t("editor.openError"), "error"); }
     finally { setLoading(false); }
   }
+  const edits = useRecentEdits(api, project?.id);
+  async function reopen({ key, missing: relink }: Recent) {
+    if (!api || busy || loading) return;
+    setLoading(true);
+    try {
+      const value = await api.reopen({ key, relink });
+      if (value) { setProject(value); setChoose(false); setMissing(false); }
+    } catch {
+      showToast(t(relink ? "editor.wrong" : "editor.reopen_error"), "error");
+      edits.lost(key);
+    } finally { setLoading(false); }
+  }
   const { dropProps, dragging } = useToolFileDropTarget({
     pageWide: true, label: t("editor.drop"), disabled: !api?.supported || busy || loading,
     onDrop: e => {
@@ -57,9 +71,12 @@ export default function AudioEditor() {
   });
   const track = project?.tracks.find(item => item.index === project.track);
   const header = <ToolPageHeader meta={TOOL_META.audioEditor} title={t("editor.title")} description={t("editor.description")}
-    right={project ? <Button size="sm" variant="outline" data-testid="editor-open" disabled={busy || loading} onClick={() => void open()}>
-      {loading ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{t("editor.open")}
-    </Button> : null} />;
+    right={project ? <>
+      <RecentButton edits={edits} icon={<AudioLines />} disabled={busy || loading} open={item => void reopen(item)} />
+      <Button size="sm" variant="outline" data-testid="editor-open" disabled={busy || loading} onClick={() => void open()}>
+        {loading ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{t("editor.open")}
+      </Button>
+    </> : null} />;
   return <div data-testid="audio-editor" {...dropProps}>
     <ToolDetailLayout header={header} aside={null} asideClassName="hidden" className="lg:[&>div.grid]:grid-cols-1">
       {!api?.supported ? <UnsupportedTool /> : !project ? <>
@@ -69,6 +86,7 @@ export default function AudioEditor() {
         <ToolFilePickerSurface layout="stacked" className="py-14" data-testid="editor-picker" title={t("editor.drop")}
           description={t("editor.types")} icon={<AudioLines />} actionLabel={loading ? t("editor.loading") : t("editor.open")}
           disabled={loading} dragging={dragging} onSelect={() => void open()} />
+        <RecentPanel edits={edits} icon={<AudioLines />} disabled={loading} open={item => void reopen(item)} />
       </> : choose || !project.edit || !track ?
         <Arrive key="tracks"><ToolPanel title={project.name} icon={AudioLines} bodyClassName="flex flex-col gap-2 p-4">
           <p className="text-sm text-muted-foreground">{t("editor.pickTrack")}</p>
