@@ -1,6 +1,7 @@
 import { RATE, slice, type Span } from "@/audio-editor/timeline";
 import { curveAt } from "@/audio-editor/loudness";
 import type { VideoProject } from "@/media-editing/contract";
+import { speedAt, steadyTempo, type Tempo } from "@/media-editing/pace";
 import { segmentAt } from "@/media-editing/segments";
 import { lowerBound } from "@/media-editing/timeline";
 
@@ -66,7 +67,7 @@ export class Player {
   private frame = 0;
   /** How long a deck takes from being told to play until it does. */
   private delay = 0.05;
-  private rate = 1;
+  private tempo: Tempo = steadyTempo(100);
   private volume = 1;
   private track: number | null;
   /** What to hear instead of the sound in the file, below the address of its track. */
@@ -293,10 +294,10 @@ export class Player {
   setCurve(curve: Float32Array | null) { this.curve = curve; this.route(); }
   setFades(faded: ((at: number) => number) | null) { this.faded = faded; this.route(); }
   setOriginal(original: boolean) { this.original = original; this.blend(); this.route(); }
-  setSpeed(rate: number) {
-    this.rate = rate;
-    for (const { video, sound } of this.decks) video.playbackRate = sound.playbackRate = rate;
-  }
+  /** Also while it plays. */
+  setTempo(tempo: Tempo) { this.tempo = tempo; }
+  private rateAt(frame: number) { return speedAt(this.tempo, frame) / 100; }
+  private pace({ video, sound }: Deck, rate: number) { if (video.playbackRate !== rate) video.playbackRate = sound.playbackRate = rate; }
   /** 1 is the volume of the file. */
   setVolume(volume: number) {
     this.volume = volume;
@@ -425,12 +426,12 @@ export class Player {
   /** Sends the hidden decks to the starts of the next runs. The one after next matters only if the next is short. */
   private prepare() {
     const next = this.runs[this.index + 1], after = this.runs[this.index + 2];
-    const wanted = [next, after && next.end - next.start < 1.5 * RATE * this.rate ? after : undefined];
+    const wanted = [next, after && next.end - next.start < 1.5 * RATE * this.rateAt(next.start) ? after : undefined];
     const free = this.decks.slice(1).filter(deck => !deck.run || !wanted.includes(deck.run));
     for (const run of wanted) {
       if (!run || this.decks.some(deck => deck.run === run)) continue;
       const deck = free.pop();
-      if (deck) { this.rest(deck); this.load(deck, run, LEAD * this.rate); }
+      if (deck) { this.rest(deck); this.load(deck, run, LEAD * this.rateAt(run.start)); }
     }
   }
   private start(deck: Deck) {
@@ -439,7 +440,9 @@ export class Player {
     this.run(deck);
   }
   private run(deck: Deck) {
-    deck.video.playbackRate = deck.sound.playbackRate = this.rate;
+    // A new source starts at its default speed again.
+    const rate = this.rateAt(Math.max(deck.run?.start ?? 0, this.at(deck)));
+    deck.video.playbackRate = deck.sound.playbackRate = rate;
     void deck.video.play().catch(() => undefined);
     if (this.listen) void deck.sound.play().catch(() => undefined);
   }
@@ -478,11 +481,13 @@ export class Player {
     if (!this.playing || this.closed) return;
     const { front } = this, run = front.run!;
     if (this.stalled && front.ready && front.video.paused && this.at(front) < run.end) this.start(front);
-    const left = (run.end - this.at(front)) / RATE / this.rate;
+    const rate = this.rateAt(Math.max(run.start, this.at(front)));
+    this.pace(front, rate);
+    const left = (run.end - this.at(front)) / RATE / rate;
     const next = this.runs[this.index + 1];
     const deck = next && this.decks.find(deck => deck.run === next);
     if (deck?.ready && deck.video.paused && !front.video.paused) {
-      const ahead = (next.start - this.at(deck)) / RATE / this.rate;
+      const ahead = (next.start - this.at(deck)) / RATE / this.rateAt(next.start);
       // Rather a moment too soon: that skips a few milliseconds, but a late one would leave a hole.
       if (left <= ahead + this.delay + EARLY + SPARE) {
         this.fade(deck, 0);
@@ -503,7 +508,7 @@ export class Player {
         // Stopping takes a frame or two, so the one behind is stopped only when it is out of sight.
         if (late > 0) this.rest(front);
         this.fade(front, 0);
-        if (deck?.ready && !deck.video.paused) this.delay = Math.max(0, Math.min(0.25, this.delay + (late / this.rate + SPARE / 2) * 0.4));
+        if (deck?.ready && !deck.video.paused) this.delay = Math.max(0, Math.min(0.25, this.delay + (late / this.rateAt(next.start) + SPARE / 2) * 0.4));
       }
       if (deck?.ready) {
         if (deck.video.paused) this.run(deck);

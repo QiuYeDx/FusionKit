@@ -1,5 +1,6 @@
 import type { Measured } from "../audio-editor/contract";
 import type { Edit, Span } from "../audio-editor/timeline";
+import type { Tempo } from "./pace";
 import type { Gif, Look, Picture, Size } from "./look";
 import type { Captions, Index, Mode, Scope } from "./timeline";
 
@@ -7,7 +8,7 @@ export type Choice = { copy?: boolean; coverage?: Span; index: number; label: st
 export type CaptionRequest = { id: string; stream?: number; clear?: boolean };
 export type TextApi = {
   captions(request: CaptionRequest): Promise<Captions | null>;
-  saveText(request: { id: string; parts: Span[]; speed?: number }): Promise<string[]>;
+  saveText(request: { id: string; parts: Span[]; tempo?: Tempo }): Promise<string[]>;
 };
 export type VideoState = { edit: Edit; audio: number | null; look: Look };
 /** `width` and `height` are those of the picture as a player shows it. */

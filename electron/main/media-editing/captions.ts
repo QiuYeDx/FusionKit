@@ -7,11 +7,12 @@ import { importSubtitleText } from '../../../src/subtitle-studio/formats/import'
 import { RATE, MAX_PARTS, spanSchema, type Span } from '../../../src/audio-editor/timeline';
 import { captionsSchema, mappedFiles, type Captions } from '../../../src/media-editing/timeline';
 import { lookSchema } from '../../../src/media-editing/look';
+import type { Tempo } from '../../../src/media-editing/pace';
 import { publishGroup } from './publish';
 import { numberedName } from '../media-converter/engine/output';
 
 export const captionRequest = z.object({ id: z.string().uuid(), stream: z.number().int().nonnegative().optional(), clear: z.boolean().optional() }).strict();
-export const textRequest = z.object({ id: z.string().uuid(), parts: z.array(spanSchema).min(1).max(MAX_PARTS), speed: lookSchema.shape.speed.optional() }).strict();
+export const textRequest = z.object({ id: z.string().uuid(), parts: z.array(spanSchema).min(1).max(MAX_PARTS), tempo: lookSchema.pick({ speed: true, paces: true }).optional() }).strict();
 
 export function parseCaptions(bytes: Buffer, name: string, total: number): Captions {
   const format = z.enum(SUBTITLE_TEXT_FORMATS).parse(path.extname(name).slice(1).toLowerCase());
@@ -44,8 +45,8 @@ export async function readCaptions(file: string, total: number) {
   return parseCaptions(await readFile(file), path.basename(file), total);
 }
 
-export async function exportText(directory: string, name: string, captions: Captions, parts: Span[], speed?: number) {
-  const data = mappedFiles(captions, parts, speed);
+export async function exportText(directory: string, name: string, captions: Captions, parts: Span[], tempo?: Tempo) {
+  const data = mappedFiles(captions, parts, tempo);
   const base = numberedName(path.parse(name).name + '-字幕', '', 0);
   const staged: { file: string; suffix: string }[] = [];
   try {

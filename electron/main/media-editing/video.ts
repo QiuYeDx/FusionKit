@@ -6,6 +6,7 @@ import { BLOCK, duration, fadesOf, formatTime, initialEdit, length, RATE, timeli
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
 import { lowerBound, mappedFiles, type Index, type Mode } from '../../../src/media-editing/timeline';
 import { CLOSEST, gifSize, outputSize, PLAIN, samePicture, savedFrames, type Gif, type Look, type Size } from '../../../src/media-editing/look';
+import { savedLength, steadyTempo, stretches } from '../../../src/media-editing/pace';
 import type { VideoProject, VideoJob } from '../../../src/media-editing/contract';
 import { LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY } from '../subtitle-studio/transcription/native/media-process';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
@@ -210,13 +211,15 @@ function videoCommand(source: VideoInput, render: Render, preview: boolean, soun
   const size = outputSize(look, project, render.size);
   const whole = outputSize(look, project);
   // The page crops, turns, speeds up and sets the volume of what it plays by itself, so that changing them needs no new preview.
-  const speed = preview ? 100 : look.speed;
+  const tempo = preview ? steadyTempo(100) : look;
+  const paces = stretches(parts, tempo), fastest = Math.max(...paces.map(pace => pace.speed));
+  const even = paces.length === 1 && paces[0].speed === 100;
   const fades = preview ? [] : fadeFilters(render);
   const changes = preview ? ['scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2'] : [
     ...fades,
     // Joining clips leaves the times in microseconds.
-    ...speed === 100 ? [] : [`settb=1/${RATE},setpts=trunc(PTS*100/${speed})`],
-    ...speed > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
+    ...even ? [] : [`settb=1/${RATE},setpts=${sum(paces.map(({ start, end, speed, at }, i) => `gte(PTS\\,${start})${i < paces.length - 1 ? `*lt(PTS\\,${end})` : ''}*(${at}+trunc((PTS-${start})*100/${speed}))`))}`],
+    ...fastest > 100 ? [`select=isnan(prev_selected_pts)+gte(pts-prev_selected_pts\\,${CLOSEST})`] : [],
     ...pictureFilters(look), ...size.width === whole.width && size.height === whole.height ? [] : [`scale=${size.width}:${size.height}:flags=lanczos`],
   ];
   if (gif) {
@@ -233,17 +236,21 @@ function videoCommand(source: VideoInput, render: Render, preview: boolean, soun
   const mac = process.platform === 'darwin';
   const pixels = mac ? 'nv12' : 'yuv420p';
   filters.push(videos.join('') + join + changes.join(',') + ',format=' + pixels + '[v]');
-  const saved = savedFrames(frames, parts, speed);
+  const saved = savedFrames(frames, parts, tempo);
   const after = ['-map', '[v]'];
   if (sound) {
     before.push('-f', 's16le', '-ar', String(RATE), '-ac', String(sound.channels), '-protocol_whitelist', 'file', '-i', 'file:' + sound.file);
-    filters.push(`[${videos.length}:a]` + [
+    // Each stretch gets its exact length, whatever the change of tempo leaves over.
+    if (!even) filters.push(...paces.length > 1 ? [`[${videos.length}:a]asplit=${paces.length}${paces.map((_, i) => `[s${i}]`).join('')}`] : [],
+      ...paces.map(({ start, end, speed, saved }, i) => (paces.length > 1 ? `[s${i}]atrim=start_sample=${start}:end_sample=${end},asetpts=PTS-STARTPTS,` : `[${videos.length}:a]`)
+        + (speed === 100 ? '' : `atempo=${speed / 100},`) + `apad,atrim=end_sample=${saved}[t${i}]`),
+      ...paces.length > 1 ? [paces.map((_, i) => `[t${i}]`).join('') + `concat=n=${paces.length}:v=0:a=1[t]`] : []);
+    filters.push((even ? `[${videos.length}:a]` : paces.length > 1 ? '[t]' : '[t0]') + [
       ...preview || look.volume === 100 ? ['anull'] : ['volume=' + look.volume / 100, ...look.volume > 100 ? ['alimiter=limit=0.97:level=0:latency=1'] : []],
-      ...speed === 100 ? [] : ['atempo=' + speed / 100, 'apad', 'atrim=end_sample=' + saved.total],
     ].join(',') + '[a]');
     after.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');
   }
-  const bitrate = Math.round(Math.max(500000, Math.min(80000000, size.width * size.height * Math.min(look.speed > 100 ? 60 : Infinity, project.fps * speed / 100) * (render.quality === 'high' ? 0.20 : 0.10))));
+  const bitrate = Math.round(Math.max(500000, Math.min(80000000, size.width * size.height * Math.min(fastest > 100 ? 60 : Infinity, project.fps * fastest / 100) * (render.quality === 'high' ? 0.20 : 0.10))));
   after.push('-bsf:v', 'setts=duration=' + (saved.total - saved.times[saved.times.length - 1]), '-c:v', mac ? 'h264_videotoolbox' : 'libopenh264', ...mac ? ['-bf', '0'] : [],
     // The page jumps around in a preview, which costs as many frames as there are since the last whole one.
     '-b:v', preview ? '3000000' : String(bitrate), '-g', String(Math.max(1, Math.round(project.fps * (preview ? 0.5 : 2)))),
@@ -323,7 +330,7 @@ function watch(file: string, total: number, report: (part: number) => void) {
 async function verifyGif({ runtime, signal, project }: VideoInput, { gif, look = PLAIN, parts }: Render, file: string) {
   const report = JSON.parse((await run(runtime, 'ffprobe', ['-v', 'error', '-count_packets', '-show_entries', 'stream=codec_name,width,height,nb_read_packets:format=duration', '-of', 'json', ...input(file, 'gif')], signal)).toString('utf8'));
   const [stream] = report.streams;
-  const size = gifSize(look, project, gif!.width), seconds = duration(parts) / RATE * 100 / look.speed;
+  const size = gifSize(look, project, gif!.width), seconds = savedLength(parts, look) / RATE;
   if (stream.codec_name !== 'gif' || stream.width !== size.width || stream.height !== size.height) throw new Error('Unexpected picture size');
   // Pictures that look the same become one that stands longer, so only the length says that all is there.
   if (!Number(stream.nb_read_packets) || Math.abs(Number(report.format.duration) - seconds) > 0.25) throw new Error('Unexpected length');
@@ -333,7 +340,7 @@ export async function verifyOutput(source: VideoInput, render: Render, file: str
   const result = await prober.probe(file);
   if (!result.ok || result.info.video.length !== 1 || result.info.audio.length !== (render.audio === null ? 0 : 1)) throw new Error('Missing stream');
   const actual = await indexVideo(source.runtime, file, result.info, source.signal);
-  const { times, total } = savedFrames(source.project.frames, render.parts, render.look?.speed ?? 100);
+  const { times, total } = savedFrames(source.project.frames, render.parts, render.look ?? PLAIN);
   if (times.some((time, i) => i >= actual.frames.length - 1 || Math.abs(actual.frames[i] - time) > RATE * 0.002)) throw new Error('Unexpected frame timing');
   if (render.mode === 'exact') {
     const size = outputSize(render.look ?? PLAIN, source.project, render.size);
@@ -362,7 +369,7 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
       scratch.push(file, pcm, script, log);
       const own = duration(render.parts);
       const report = (part: number) => { job.progress = Math.max(job.progress, Math.floor((done + own * part) / whole * 97)); };
-      const saved = own * 100 / (render.look?.speed ?? 100);
+      const saved = savedLength(render.parts, render.look ?? PLAIN);
       const spanned = render.parts[render.parts.length - 1].end - render.parts[0].start;
       const timeout = Math.min(LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY.maxTimeoutMs, Math.max(120000, Math.ceil(Math.max(saved, own, spanned) / RATE * 20000)));
       if (render.gif) {
@@ -395,7 +402,7 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
       report(0);
       staged.push({ file, suffix: suffix + '.mp4' });
       if (project.captions) {
-        const text = mappedFiles(project.captions, render.parts, render.look?.speed);
+        const text = mappedFiles(project.captions, render.parts, render.look);
         for (const [ext, content] of [['.srt', text.srt], ['.map.json', text.mapping]]) {
           if (!content) continue;
           const side = path.join(temp, i + ext);

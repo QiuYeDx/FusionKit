@@ -58,7 +58,7 @@ describe('speed', () => {
   });
   it('scales captions and says so in the map', () => {
     const captions = { name: 'a.srt', cues: [{ start: 2 * RATE, end: 4 * RATE, text: '一' }] };
-    const files = mappedFiles(captions, [{ start: 0, end: 8 * RATE }], 200);
+    const files = mappedFiles(captions, [{ start: 0, end: 8 * RATE }], { speed: 200, paces: [] });
     expect(files.srt).toContain('00:00:01,000 --> 00:00:02,000');
     const map = JSON.parse(files.mapping);
     expect([map.speed, map.clips[0].end, map.cues[0].output.end]).toEqual([2, 4 * RATE, 2 * RATE]);

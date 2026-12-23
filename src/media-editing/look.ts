@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { duration, RATE, timeline, type Span } from "../audio-editor/timeline";
+import { RATE, timeline, type Span } from "../audio-editor/timeline";
+import { MAX_PACES, paceSchema, savedLength, speedSchema, steadyTempo, stretches, validPaces, type Tempo } from "./pace";
 
 /**
  * What is done to the whole picture and sound after the cuts: crop, turn, mirror, speed, volume. The
@@ -15,28 +16,31 @@ export const lookSchema = z.object({
   /** Left and right exchanged, last. */
   flip: z.boolean(),
   /** In percent, like the volume. */
-  speed: z.number().int().min(25).max(400),
+  speed: speedSchema,
+  /** Stretches with a speed of their own instead. */
+  paces: z.array(paceSchema).max(MAX_PACES).default([]),
   volume: z.number().int().min(0).max(200),
 }).strict();
 export type Look = z.infer<typeof lookSchema>;
 export type Crop = z.infer<typeof cropSchema>;
-export const PLAIN: Look = { crop: null, rotate: 0, flip: false, speed: 100, volume: 100 };
+export const PLAIN: Look = { crop: null, rotate: 0, flip: false, speed: 100, paces: [], volume: 100 };
 export const SPEEDS = [50, 75, 100, 125, 150, 200, 300, 400] as const;
 /** The most the shorter side of the saved picture may have; null keeps the size. */
 export const SIZES = [null, 2160, 1440, 1080, 720, 480] as const;
 export type Size = typeof SIZES[number];
 export const samePicture = (a: Look, b: Look) => a.rotate === b.rotate && a.flip === b.flip && JSON.stringify(a.crop) === JSON.stringify(b.crop);
-export const isPlain = (look: Look) => samePicture(look, PLAIN) && look.speed === 100 && look.volume === 100;
+export const isPlain = (look: Look) => samePicture(look, PLAIN) && look.speed === 100 && !look.paces.length && look.volume === 100;
 
 /** A picture as it is shown: turned as its file says, `aspect` being the width of one pixel over its height. */
 export interface Picture { width: number; height: number; aspect: number }
 const SMALLEST = 64;
 const sideways = ({ rotate }: Look) => rotate === 90 || rotate === 270;
 
-export function validLook(look: Look, picture: Picture) {
+/** `total`: the length of the source, if its stretches are to be checked. */
+export function validLook(look: Look, picture: Picture, total = Infinity) {
   const { crop } = look;
-  return !crop || (crop.width >= SMALLEST && crop.height >= SMALLEST && [crop.x, crop.y, crop.width, crop.height].every(n => n % 2 === 0)
-    && crop.x + crop.width <= picture.width && crop.y + crop.height <= picture.height);
+  return validPaces(look.paces, total) && (!crop || (crop.width >= SMALLEST && crop.height >= SMALLEST && [crop.x, crop.y, crop.width, crop.height].every(n => n % 2 === 0)
+    && crop.x + crop.width <= picture.width && crop.y + crop.height <= picture.height));
 }
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
@@ -135,18 +139,22 @@ export function shaped(rect: Rect, ratio: number): Rect {
 
 /** At more than this many frames a second, every other one is left out. */
 export const CLOSEST = RATE / 75;
-export const atSpeed = (time: number, speed: number) => Math.trunc(time * 100 / speed);
 /** When each frame of the saved video is shown, exactly as the filters of the export work it out. */
-export function savedFrames(frames: ArrayLike<number>, parts: Span[], speed: number) {
+export function savedFrames(frames: ArrayLike<number>, parts: Span[], speed: number | Tempo) {
+  const tempo = typeof speed === "number" ? steadyTempo(speed) : speed;
+  const list = stretches(parts, tempo), thin = list.some(stretch => stretch.speed > 100);
   const times: number[] = [];
+  let k = 0;
   let i = 0;
   for (const { source, start } of timeline(parts)) {
     if (i && frames[i - 1] >= source.start) i = 0;
     while (i < frames.length && frames[i] < source.start) i++;
     for (; i < frames.length && frames[i] < source.end; i++) {
-      const time = atSpeed(start + frames[i] - source.start, speed);
-      if (speed <= 100 || !times.length || time - times[times.length - 1] >= CLOSEST) times.push(time);
+      const at = start + frames[i] - source.start;
+      while (list[k].end <= at) k++;
+      const time = list[k].at + Math.trunc((at - list[k].start) * 100 / list[k].speed);
+      if (!thin || !times.length || time - times[times.length - 1] >= CLOSEST) times.push(time);
     }
   }
-  return { times, total: Math.round(duration(parts) * 100 / speed) };
+  return { times, total: savedLength(parts, tempo) };
 }

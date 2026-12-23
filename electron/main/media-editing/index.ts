@@ -4,10 +4,11 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
-import { BLOCK, MAX_PARTS, RATE, clips, duration, editSchema, initialEdit, spanSchema, treated, validEdit, validSample, type Edit } from '../../../src/audio-editor/timeline';
+import { BLOCK, MAX_PARTS, RATE, clips, editSchema, initialEdit, spanSchema, treated, validEdit, validSample, type Edit } from '../../../src/audio-editor/timeline';
 import { audioCoverage } from './timing';
 import { copyIssue, lowerBound, MAX_FILES, planCuts } from '../../../src/media-editing/timeline';
 import { segment } from '../../../src/media-editing/segments';
+import { savedLength } from '../../../src/media-editing/pace';
 import type { VideoDraft, VideoJob, VideoProject } from '../../../src/media-editing/contract';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
@@ -37,7 +38,7 @@ type Session = VideoInput & { key: string; stamp: string; stop: AbortController;
 const HEARD = 8;
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
 function valid(project: VideoProject, { edit, audio, look }: Pick<VideoDraft, 'edit' | 'audio'> & { look?: VideoDraft['look'] }) {
-  return (!look || validLook(look, project)) && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
+  return (!look || validLook(look, project, total(project))) && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
     edit.gain === 100 && !edit.levels.length && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
 }
 
@@ -261,7 +262,7 @@ export function registerVideoTrimmer(options: {
     const { project } = session;
     if (!project.captions || !valid(project, { audio: null, edit: { ...initialEdit(1), parts: request.parts } })) throw new Error('Invalid captions');
     await unchanged(session);
-    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts, request.speed);
+    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts, request.tempo);
   });
   handle('directory', z.undefined(), async () => {
     const folder = await choose(true);
@@ -277,7 +278,7 @@ export function registerVideoTrimmer(options: {
     const audio = gif ? null : request.audio;
     const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
     if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
-      (gif && (mode === 'copy' || plans.some(plan => duration(plan.parts) * 100 / look.speed > GIF_SECONDS * RATE))) ||
+      (gif && (mode === 'copy' || plans.some(plan => savedLength(plan.parts, look) > GIF_SECONDS * RATE))) ||
       (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || request.edit.fadeIn || request.edit.fadeOut || (audio !== null && treated(request.edit)) || size !== null)) ||
       JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
       plans.some(plan => !validBoundaries(project, plan.parts))) throw new Error('Invalid plan');

@@ -226,6 +226,24 @@ describe.runIf(enabled)('playing an edit straight from the file', () => {
       await page.screenshot({ path: path.join(run, 'fade.png'), scale: 'css' });
       await page.keyboard.press('Control+z');
       await expect.poll(() => id('trim-fade-in').innerText()).toBe('关闭');
+      // The third to the fifth second at 4×: the player changes over by itself.
+      await id('editor-start').fill('3'); await id('editor-start').press('Enter');
+      await id('editor-end').fill('5'); await id('editor-end').press('Enter');
+      await id('trim-pace').click();
+      await page.getByRole('option', { name: '4×' }).click();
+      expect(await id('editor-label').count()).toBe(1);
+      expect(await id('trim-result').innerText()).toContain('1 段单独变速');
+      await id('editor-start').fill('2'); await id('editor-start').press('Enter');
+      expect(await id('trim-pace').innerText()).toBe('—');
+      await id('editor-clear').click();
+      await id('trim-play').click();
+      const rate = () => page.evaluate(() => document.querySelector<HTMLVideoElement>('[data-testid=trim-video]')?.playbackRate);
+      await expect.poll(rate).toBe(1);
+      await expect.poll(rate, { timeout: 5000 }).toBe(4);
+      await expect.poll(rate, { timeout: 5000 }).toBe(1);
+      expect(await id('editor-cursor').innerText()).toMatch(/^00:05/);
+      await id('trim-play').click();
+      await page.screenshot({ path: path.join(run, 'pace.png'), scale: 'css' });
       await id('trim-gif').click();
       // 80 seconds are too many.
       expect(await id('trim-plan-issue').innerText()).toContain('60 秒');
@@ -235,6 +253,7 @@ describe.runIf(enabled)('playing an edit straight from the file', () => {
       await id('trim-scope').click();
       await page.getByRole('option').nth(1).click();
       expect(await id('trim-result').innerText()).toContain('480 × 270');
+      expect(await id('trim-export').innerText()).toContain('00:03.000');
       await id('trim-result').scrollIntoViewIfNeeded();
       await page.waitForTimeout(500);
       await page.screenshot({ path: path.join(run, 'gif.png'), scale: 'css' });

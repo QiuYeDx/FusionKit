@@ -27,7 +27,9 @@ import { SoundPanel } from "../AudioEditor/SoundPanel";
 import { useSound } from "../AudioEditor/useSound";
 import { usePauses, type Pause } from "../AudioEditor/usePauses";
 import { Waveform, type FilmProps } from "../AudioEditor/Waveform";
-import { isPlain, PLAIN, samePicture, type Crop, type Look } from "@/media-editing/look";
+import { paceOf, setPace } from "@/media-editing/pace";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isPlain, PLAIN, samePicture, SPEEDS, type Crop, type Look } from "@/media-editing/look";
 import { LookBar, ratioOf, type Shape } from "./LookBar";
 import { CaptionPanel } from "./CaptionPanel";
 import { ExportPanel } from "./ExportPanel";
@@ -146,6 +148,10 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
     remember(look);
     setLook(next);
   }
+  function changePace(value: string) {
+    const next = setPace(look, edit.parts, edit.selection, value === "whole" ? null : +value);
+    if (next) changeLook(next); else showToast(t("look.too_many_speeds"), "error");
+  }
   function crop(next: Crop | null, done: boolean) {
     held.current ??= look;
     if (done) {
@@ -243,6 +249,8 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
   const source = sourceAt(edit.parts, cursor);
   const currentCue = captions && cursor < total ? activeCue(captions.cues, source) : undefined;
   const mod = isMacRecorder() ? "⌘" : "Ctrl";
+  const pace = useMemo(() => paceOf(look, edit.parts, edit.selection), [look, edit.parts, edit.selection]);
+  const labels = useMemo(() => look.paces.map(({ start, end, speed }) => ({ start, end, text: speed / 100 + "×" })), [look.paces]);
   const blocked = !preview.playable || recording || busy;
   // The pictures of the timeline follow once the crop is let go.
   const [filmLook, setFilmLook] = useState(look);
@@ -269,13 +277,13 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
         </div>
         <div inert={cropping} className={cn("relative min-w-0 overflow-hidden transition-opacity md:min-h-[300px]", cropping ? "opacity-0 duration-100 max-md:hidden" : "duration-300")}>
           <CaptionPanel side id={id} api={api} captions={captions} setCaptions={setCaptions} streams={project.subtitles} cue={currentCue} playing={preview.playing}
-            edit={edit} commit={commit} change={change} frames={frames} speed={look.speed} disabled={busy} stop={preview.stop} />
+            edit={edit} commit={commit} change={change} frames={frames} tempo={look} disabled={busy} stop={preview.stop} />
         </div>
       </div>
       <LookBar picture={project} look={look} commit={changeLook} cropping={cropping} setCropping={setCropping} shape={shape} setShape={setShape} sound={audio !== null} disabled={busy} shoot={() => void shoot()}
         fades={{ in: edit.fadeIn / RATE, out: edit.fadeOut / RATE }} setFade={(side, seconds) => commit({ ...edit, [side === "in" ? "fadeIn" : "fadeOut"]: Math.round(seconds * RATE) })} />
       <div className="border-t px-4 pt-3 pb-1.5">
-        <Waveform draft={waveDraft} marks={pauses.marks} change={change} cursor={cursor} paused={busy} stop={preview.stop} film={film} stepFrame={align}
+        <Waveform draft={waveDraft} marks={pauses.marks} labels={labels} change={change} cursor={cursor} paused={busy} stop={preview.stop} film={film} stepFrame={align}
           leading={<div className="flex items-center gap-1">
             <Button size="sm" className="min-w-[76px]" data-testid="trim-play" disabled={blocked} onClick={toggle}>
               <PlayIcon playing={preview.playing} />{preview.playing ? t("editor.pause") : t("editor.play")}
@@ -286,6 +294,12 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
           actions={<span className="mr-2 flex items-center gap-1.5 text-[11px] text-muted-foreground"><i aria-hidden className="size-1.5 rotate-45 bg-[var(--tool-media)]" />{t("trim.keys")} {project.keys.length}</span>} />
       </div>
       <SelectionBar selection={edit.selection} mark={mark} clear={() => setEdit({ ...edit, selection: point(cursor) })}>
+        <label className={cn("mr-1 flex items-center gap-1.5 text-xs text-muted-foreground transition-opacity duration-200", !length(edit.selection) && "opacity-45")}>{t("look.selection_speed")}
+          <Select value={pace === undefined ? "" : String(pace ?? "whole")} disabled={busy || !length(edit.selection)} onValueChange={changePace}>
+            <SelectTrigger size="sm" data-testid="trim-pace" className="text-xs tabular-nums text-foreground"><SelectValue placeholder="—" /></SelectTrigger>
+            <SelectContent><SelectItem value="whole">{t("look.as_whole")}</SelectItem>{SPEEDS.map(value => <SelectItem key={value} value={String(value)}>{value / 100}×</SelectItem>)}</SelectContent>
+          </Select>
+        </label>
         <Button size="sm" variant="ghost" data-testid="trim-preview" disabled={blocked || !length(edit.selection)} onClick={() => preview.play(edit.selection)}><Eye />{t("trim.playRange")}</Button>
         <Button size="sm" variant="outline" data-testid="trim-split" disabled={!cut({ ...edit, cursor }, "split")} onClick={() => apply("split")}><BetweenVerticalStart />{t("editor.split")}</Button>
         <Button size="sm" variant="outline" data-testid="trim-keep" disabled={!cut(edit, "keep")} onClick={() => apply("keep")}><Scissors />{t("editor.keep")}</Button>

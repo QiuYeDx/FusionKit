@@ -4,8 +4,9 @@ import { motion } from "motion/react";
 import { Download, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { clips, duration, formatTime, length, RATE, setName, treated, type Edit, type Span } from "@/audio-editor/timeline";
+import { clips, duration, formatTime, length, RATE, setName, slice, treated, type Edit, type Span } from "@/audio-editor/timeline";
 import { copyIssue, lowerBound, reviewCount, planCuts, type Captions, type Mode, type Scope } from "@/media-editing/timeline";
+import { savedLength } from "@/media-editing/pace";
 import type { VideoDraft, VideoJob, VideoProject } from "@/media-editing/contract";
 import { GIF_RATES, GIF_SECONDS, GIF_WIDTHS, gifSize, isPlain, outputSize, SIZES, type Gif, type Size } from "@/media-editing/look";
 import { PieceNames } from "../_shared/PieceNames";
@@ -68,11 +69,11 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
   const signature = JSON.stringify([plans, draft.audio, scope]);
   const { look } = draft;
   const issue = copy && plans.length ? isPlain(look) && !draft.edit.fadeIn && !draft.edit.fadeOut && (draft.audio === null || !treated(draft.edit)) ? copyIssue(project, plans, draft.audio) : "look"
-    : gif && plans.some(plan => duration(plan.parts) * 100 / look.speed > GIF_SECONDS * RATE) ? "long" : null;
+    : gif && plans.some(plan => savedLength(plan.parts, look) > GIF_SECONDS * RATE) ? "long" : null;
   const { parts, glue, names } = draft.edit;
   const pieces = useMemo(() => clips({ parts, glue, names }), [parts, glue, names]);
   const whole = outputSize(look, project), saved = gif ? gifSize(look, project, gifWidth) : outputSize(look, project, size);
-  const seconds = Math.round(plans.reduce((sum, p) => sum + duration(p.parts), 0) * 100 / (copy ? 100 : look.speed));
+  const seconds = plans.reduce((sum, p) => sum + (copy ? duration(p.parts) : savedLength(p.parts, look)), 0);
   useEffect(() => {
     let live = true;
     let timer: number;
@@ -148,14 +149,14 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
       </Button>
     </div>
     <div className="space-y-1 pt-3 leading-5 text-muted-foreground">
-      {!copy && <p data-testid="trim-result" className="tabular-nums text-foreground">{t("look.result")} {saved.width} × {saved.height}{look.speed !== 100 && ` · ${look.speed / 100}×`}{!gif && draft.audio !== null && look.volume !== 100 && ` · ${t("editor.volume")} ${look.volume}%`}</p>}
+      {!copy && <p data-testid="trim-result" className="tabular-nums text-foreground">{t("look.result")} {saved.width} × {saved.height}{look.speed !== 100 && ` · ${look.speed / 100}×`}{look.paces.length > 0 && ` · ${t("look.own_speeds", { amount: look.paces.length })}`}{!gif && draft.audio !== null && look.volume !== 100 && ` · ${t("editor.volume")} ${look.volume}%`}</p>}
       <p>{gif ? t("trim.gifHint", { seconds: GIF_SECONDS }) : copy ? t("trim.copyHint") : t("trim.exactHint")}</p>
       {!gif && <p>{t("trim.streams", { audio: project.audioTracks.length, subs: project.embedded, chapters: project.chapters })}
         {" · HDR "}{project.hdr === "none" ? "—" : project.hdr + " · " + t("trim.hdrHint")}</p>}
       {captions && !gif && <p>{t("trim.sidecars")} · {t("trim.review")} {reviews}</p>}
     </div>
     <DialogTransition transitionKey={scope === "split" && pieces.length > 1 ? "pieces" : ""} stageClassName="pt-3">
-      {scope === "split" && pieces.length > 1 && <PieceNames pieces={pieces} stem={project.name.replace(/\.[^.]+$/, "") + "-裁剪"} extension={gif ? "gif" : "mp4"} speed={copy ? 100 : look.speed} disabled={busy} onChange={(clip, text) => commit(setName(draft.edit, clip, text))} />}
+      {scope === "split" && pieces.length > 1 && <PieceNames pieces={pieces} stem={project.name.replace(/\.[^.]+$/, "") + "-裁剪"} extension={gif ? "gif" : "mp4"} lengthOf={copy ? undefined : clip => savedLength(slice(parts, clip.start, clip.end), look)} disabled={busy} onChange={(clip, text) => commit(setName(draft.edit, clip, text))} />}
     </DialogTransition>
     <DialogTransition transitionKey={!plans.length || issue ? issue ?? "none" : copy ? "bounds" : ""} stageClassName="space-y-3 pt-3">
       {!plans.length || issue ? <div role="alert" data-testid="trim-plan-issue" className="flex flex-wrap items-center gap-2 text-amber-700 dark:text-amber-400">

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Captions as Icon, Download, FilePlus2, Scissors, Search, X } from "lucide-react";
 import { formatTime, MAX_PARTS, withParts, type Edit } from "@/audio-editor/timeline";
 import { cueSelection, fromText, mapCaptions, type Captions, type Cue, type Mapped } from "@/media-editing/timeline";
+import type { Tempo } from "@/media-editing/pace";
 import type { Choice, TextApi } from "@/media-editing/contract";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -36,9 +37,9 @@ const CueRow = memo(function CueRow({ cue: { source, output, index, review }, cu
 });
 
 /** The lines of a caption file, to pick parts of the edit by what is said. Beside the picture (`side`) or as a panel of its own. */
-export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, cue, playing, side = false, speed }: {
-  /** In percent, for the times in the files that are saved. */
-  speed?: number;
+export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, cue, playing, side = false, tempo }: {
+  /** For the times in the files that are saved. */
+  tempo?: Tempo;
   id: string; api: TextApi; captions?: Captions; setCaptions: (value?: Captions) => void;
   edit: Edit; commit: (edit: Edit) => void; change: (edit: Edit) => void; frames?: Float64Array;
   streams?: Choice[]; disabled: boolean; stop: () => void;
@@ -115,7 +116,7 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
   async function save() {
     setWorking(true);
     try {
-      const names = await api.saveText({ id, parts: edit.parts, speed });
+      const names = await api.saveText({ id, parts: edit.parts, tempo: tempo && { speed: tempo.speed, paces: tempo.paces } });
       showToast(names.join(" · "), "success");
     } catch { showToast(t("editor.exportError"), "error"); }
     finally { setWorking(false); }

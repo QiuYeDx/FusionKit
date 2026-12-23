@@ -229,7 +229,9 @@ export interface Mark extends Span { on: boolean }
  * The timeline of an edit, for sound (bars) or a picture (`film`): the ruler, the selection and its
  * handles, the playhead, and the clips. A cut closes in front of the user, so what went is never a guess.
  */
-export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks, curve }: {
+export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks, labels, curve }: {
+  /** Stretches of the source with something of their own to say, such as their speed. */
+  labels?: (Span & { text: string })[];
   /** The volume leveling gives each step of the timeline. */
   curve?: Float32Array;
   marks?: Mark[];
@@ -401,6 +403,13 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
       {marks?.map(mark => {
         const style = spanAt(place(mark.start), place(mark.end, true));
         return style && <div key={mark.start} data-testid="editor-mark" className={"pointer-events-none absolute bottom-0 transition-colors duration-200 " + (packed ? "h-2 " : "h-full ") + (film ? mark.on ? "bg-black/60" : "bg-black/20" : mark.on ? "bg-amber-500/25" : "bg-foreground/5")} style={style} />;
+      })}
+      {labels?.map(label => {
+        const style = spanAt((shape.at(label.start) - view.start) / view.size, (shape.at(label.end) - view.start) / view.size);
+        return style && <motion.div key={label.start} data-testid="editor-label" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}
+          className="pointer-events-none absolute inset-y-0 border-x border-t-4 border-sky-500/90 bg-sky-500/10" style={style}>
+          {parseFloat(style.width) / 100 * width > 34 && <span className="absolute left-1 top-1 rounded bg-sky-600 px-1 text-[10px] leading-4 tabular-nums text-white">{label.text}</span>}
+        </motion.div>;
       })}
       {edit.levels.map(level => {
         const style = spanAt((shape.at(level.start) - view.start) / view.size, (shape.at(level.end) - view.start) / view.size);

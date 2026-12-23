@@ -19,11 +19,12 @@ function PieceName({ clip, index, digits, stem, extension, seconds, disabled, on
 }
 
 /** The files an edit is saved as in pieces, each with a name of its own if wanted. `stem`: what they all begin with. */
-export function PieceNames({ pieces, stem, extension, speed = 100, disabled, onChange }: {
-  pieces: Clip[]; stem: string; extension: string; speed?: number; disabled: boolean; onChange: (clip: Clip, text: string) => void;
+export function PieceNames({ pieces, stem, extension, lengthOf, disabled, onChange }: {
+  pieces: Clip[]; stem: string; extension: string; /** How long a piece is once saved, unless as long as on the timeline. */
+  lengthOf?: (clip: Clip) => number; disabled: boolean; onChange: (clip: Clip, text: string) => void;
 }) {
   return <div className="max-h-60 space-y-1.5 overflow-auto rounded-md border p-2">
     {pieces.map((clip, i) => <PieceName key={clip.source.start} clip={clip} index={i} digits={Math.max(2, String(pieces.length).length)} stem={stem} extension={extension}
-      seconds={Math.round((clip.end - clip.start) * 100 / speed)} disabled={disabled} onChange={text => onChange(clip, text)} />)}
+      seconds={lengthOf?.(clip) ?? clip.end - clip.start} disabled={disabled} onChange={text => onChange(clip, text)} />)}
   </div>;
 }

@@ -52,7 +52,7 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
       waiting: setWaiting, shown: setShown,
       failed: () => showToast(message.current("trim.previewError"), "error"),
     }, latest.current.audio);
-    made.setSpeed(latest.current.look.speed / 100);
+    made.setTempo(latest.current.look);
     made.setVolume(latest.current.look.volume / 100);
     made.setTreatment(latest.current.treatment);
     void made.open(latest.current.source);
@@ -61,7 +61,7 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   useEffect(() => { player.current?.setTrack(audio); }, [audio]);
   useEffect(() => { player.current?.setTreatment(treatment); }, [treatment]);
   useEffect(() => { player.current?.setOriginal(original); }, [original]);
-  useEffect(() => { player.current?.setSpeed(look.speed / 100); }, [look.speed]);
+  useEffect(() => { player.current?.setTempo(look); }, [look]);
   useEffect(() => { player.current?.setVolume(look.volume / 100); }, [look.volume]);
   useEffect(() => { player.current?.show(source); }, [source]);
   const get = useCallback(() => player.current, []);

@@ -258,4 +258,43 @@ describe.runIf(MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1')('time
       }
     } finally { prober.dispose(); }
   }, 40000);
+
+  it('changes the speed of parts with picture and sound still together', async () => {
+    const run = await createTestRun(path.resolve('test-results/video-trimmer'), 'pace-');
+    // White with a tone from second 2 to 3 and from 6 to 7, dark and silent otherwise.
+    const on = 'between(mod(t\\,4)\\,2\\,2.999)';
+    const file = await makeMedia(run, 'flash.mp4', ['-f', 'lavfi', '-i', 'color=white:s=320x180:r=25:d=10', '-f', 'lavfi', '-i', `aevalsrc=0.4*sin(2*PI*500*t)*${on}:s=48000:d=10`,
+      '-vf', `lutyuv=y=16,drawbox=c=white:t=fill:enable='between(mod(t\\,4)\\,2\\,2.999)'`, '-c:v', FIXTURE_H264, '-b:v', '500k', '-g', '25', '-c:a', 'pcm_s16le', '-f', 'mov']);
+    const runtime = new MediaRuntime({ environment: { mode: 'development', appRoot: process.cwd() }, workingDirectory: path.join(run, 'work') });
+    const prober = new MediaProber({ runtime });
+    try {
+      const result = await prober.probe(file);
+      if (!result.ok) throw new Error('Probe failed');
+      const { signal } = new AbortController();
+      const data = await indexVideo(runtime, file, result.info, signal);
+      const source: VideoInput = { ...data, runtime, info: result.info, path: file, signal, project: { ...data, ...shownAs(data.video), fps: 25 } as unknown as VideoInput['project'] };
+      const base = { audio: result.info.audio[0].index, mode: 'exact' as const, quality: 'standard' as const, parts: [{ start: 0, end: 10 * RATE }] };
+      const state = { files: [], running: true, elapsed: 0, progress: 0, total: 2 };
+      const many = Array.from({ length: 64 }, (_, i) => ({ start: i * 7200, end: i * 7200 + 3840, speed: i % 2 ? 200 : 50 }));
+      const [mixed, busy] = await exportVideos(source, prober, [
+        { ...base, look: { ...PLAIN, paces: [{ start: 0, end: 2 * RATE, speed: 400 }, { start: 2 * RATE, end: 3 * RATE, speed: 50 }, { start: 6 * RATE, end: 7 * RATE, speed: 200 }] } },
+        { ...base, look: { ...PLAIN, speed: 125, paces: many } }], path.dirname(file), async () => {}, state);
+      // 0.5 s, then the first flash for 2 s, 3 s dark, the second for 0.5 s, 3 s dark.
+      const probe = JSON.parse(execFileSync(BUNDLED_FFPROBE, ['-v', 'error', '-show_streams', '-of', 'json', mixed], { windowsHide: true, encoding: 'utf8' })).streams;
+      for (const stream of probe) expect(Number(stream.duration)).toBeCloseTo(9, 1);
+      const grey = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', mixed, '-vf', 'fps=50,scale=1:1,format=rgb24', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
+      const pcm = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', mixed, '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'], { windowsHide: true });
+      const edges = (on: (i: number) => boolean, count: number, step: number) => { const found: number[] = []; for (let i = 1; i < count; i++) if (on(i) !== on(i - 1)) found.push(i * step); return found; };
+      const seen = edges(i => grey[i * 3] > 128, grey.length / 3, 0.02);
+      const heard = edges(i => { let peak = 0; for (let k = 0; k < 480; k++) peak = Math.max(peak, Math.abs(pcm.readInt16LE((i * 480 + k) * 2))); return peak > 2500; }, Math.floor(pcm.length / 960), 0.01);
+      expect(seen).toHaveLength(4);
+      expect(heard).toHaveLength(4);
+      for (const [i, at] of [0.5, 2.5, 5.5, 6].entries()) {
+        expect(Math.abs(seen[i] - at), 'picture ' + at).toBeLessThan(0.05);
+        expect(Math.abs(heard[i] - at), 'sound ' + at).toBeLessThan(0.06);
+      }
+      // As many as there may be, all short; the export checks every frame by itself.
+      expect(busy).toContain('.mp4');
+    } finally { prober.dispose(); }
+  }, 60000);
 });
