@@ -35,7 +35,7 @@ import { StudioTaskQueue } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
 import { engineView } from "./EngineStatusBadge";
 import { formatBytes } from "./format";
 import { ENGINE_ADVICE_LABELS, ENGINE_UNAVAILABLE_LABELS, isMacConverter, requestErrorLabel } from "./labels";
-import { ENDED_STATUSES, MediaQueueRow, STRETCHED_NAME, endAnnouncement, failureLabels, type RowVisibility, needsRecordingPlan } from "./MediaQueueRow";
+import { ENDED_STATUSES, MediaQueueRow, STRETCHED_NAME, endAnnouncement, failureLabels, type RowVisibility, needsRecordingPlan, taskApplies } from "./MediaQueueRow";
 import { lossWarnings, planWarningText } from "./PlanSummaryView";
 
 /** Settings changes wait this long before the rows ask for their plans again (design 处理计划). */
@@ -554,7 +554,7 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
     });
     return () => cancelAnimationFrame(frame);
   }, [focusId, hasTarget, location.key]);
-  const idle = items.filter(item => item.state.status === "idle" && item.media !== null && !needsRecordingPlan(item, settings));
+  const idle = items.filter(item => item.state.status === "idle" && taskApplies(item, settings) && !needsRecordingPlan(item, settings));
   const separate = items.some(item => needsRecordingPlan(item, settings));
   const active = items.filter(item => item.state.status === "queued" || item.state.status === "running");
   const done = items.filter(item => item.state.status === "succeeded");

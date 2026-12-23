@@ -171,6 +171,8 @@ export interface MediaConverterHandlerDependencies {
   getWindow: () => BrowserWindow | null;
   /** `mediaConverterRevealer`. */
   reveal: (filePath: string) => void;
+  /** Opens a file with the system's application for it; answers what went wrong, or nothing. */
+  open?: (filePath: string) => Promise<string>;
   /** The drop wrapper's resolver and %TEMP%; tests substitute them. */
   drop?: DropResolveOptions;
   log?: (message: string, error?: unknown) => void;
@@ -256,12 +258,13 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
     remove: request => queue.remove(request),
     retry: request => queue.retry(request),
     clear: request => queue.clear(request),
-    revealOutput: async ({ itemId, outputIndex }) => {
+    revealOutput: async ({ itemId, outputIndex, open }) => {
       const filePath = queue.outputPath(itemId, outputIndex ?? 0);
       if (!filePath) throw new MediaConverterRequestError('invalid_request', 'Only an output this tool published can be shown.');
       const stats = await lstat(filePath).catch(() => null);
       if (!stats?.isFile()) throw new MediaConverterRequestError('file_unavailable', 'The output is no longer there.');
-      reveal(filePath);
+      if (!open) reveal(filePath);
+      else if (await dependencies.open?.(filePath)) throw new MediaConverterRequestError('file_unavailable', 'No application opens the output.');
       return {};
     },
     setOptions: patch => queue.setOptions(patch),

@@ -798,7 +798,9 @@ export const startRequestSchema = z.strictObject({
 export type StartRequest = z.infer<typeof startRequestSchema>;
 
 /** "Convert anyway": run a plan that was skipped as `already_target`, or publish whatever size the compression reaches. */
-export const retryRequestSchema = z.strictObject({ itemIds: itemIdsSchema, override: planSkipCodeSchema.optional() });
+export const retryRequestSchema = z.strictObject({ itemIds: itemIdsSchema, override: planSkipCodeSchema.optional(),
+  /** Files that are done wait again, to be started with the settings of then. What was saved stays. */
+  again: z.literal(true).optional() });
 export type RetryRequest = z.infer<typeof retryRequestSchema>;
 export const itemIdsRequestSchema = z.strictObject({ itemIds: itemIdsSchema });
 /** `finished`: every item that ended; `all_idle`: every item that is not queued, running or being analyzed. */
@@ -965,7 +967,9 @@ export const mediaConverterRequestSchemas = {
   retry: retryRequestSchema,
   clear: clearRequestSchema,
   /** "Show in folder": an output this tool published, by its item and its position in the plan (0 by default). */
-  revealOutput: z.strictObject({ itemId: itemIdSchema, outputIndex: z.number().int().min(0).max(MAX_STREAMS).optional() }),
+  revealOutput: z.strictObject({ itemId: itemIdSchema, outputIndex: z.number().int().min(0).max(MAX_STREAMS).optional(),
+    /** Opens it in the player of the system instead. */
+    open: z.boolean().optional() }),
   setOptions: queueOptionsPatchSchema,
   redetectCapabilities: z.strictObject({}),
   agentInspect: agentInspectRequestSchema,

@@ -921,6 +921,21 @@ describe('confirmations and retry', () => {
     await vi.waitFor(() => expect(h.executor.runs).toHaveLength(2));
   });
 
+  it('lets a file that is done wait again, without what it was done with', async () => {
+    const h = await harness('again', ['a.mp4', 'b.mp4']);
+    const { added: [a, b] } = await h.queue.add([h.file('a.mp4'), h.file('b.mp4')]);
+    await h.queue.drain();
+    await h.queue.start(startRequest([a]));
+    await vi.waitFor(() => expect(h.executor.runs).toHaveLength(1));
+    expect(await h.queue.retry({ itemIds: [a, b], again: true })).toEqual({ affected: 0 });
+    h.executor.runs[0].settle(published(h.executor.runs[0].job));
+    await vi.waitFor(() => expect(stateOf(h, a).status).toBe('succeeded'));
+    expect(await h.queue.retry({ itemIds: [a] })).toEqual({ affected: 0 });
+    expect(await h.queue.retry({ itemIds: [a], again: true })).toEqual({ affected: 1 });
+    expect(h.queue.snapshot().items.find(item => item.id === a)).toMatchObject({ state: { status: 'idle' }, job: null, result: null });
+    expect(h.executor.runs).toHaveLength(1);
+  });
+
   it('turns the not-larger guard off when a compression is retried with the not_smaller override', async () => {
     const seen: ConversionSettings[] = [];
     // The remux plan stands in for a compression plan: the queue only hands settings and plan on.

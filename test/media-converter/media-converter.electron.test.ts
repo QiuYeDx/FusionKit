@@ -1126,7 +1126,7 @@ const FILES_COPY = {
     tempCopy: (name: string) => `「${name}」是临时副本，找不到原文件：请先解压，或用选择文件添加。`,
     unreadable: (name: string) => `「${name}」无法读取：找不到它在磁盘上的位置，请用选择文件添加。`,
     added100: '已加入 100 个文件。', truncated: '一次最多加入 100 个文件，另有 1 个没有加入。', queueFull: '列表已满（最多 500 个），另有 3 个文件没有加入。', dropLabel: '松开以加入音视频转换', remove: '移除',
-    separator: '、', filters: ['只选视频文件', '只选音频文件', '所有音视频文件'],
+    separator: '、', filters: ['只选视频文件', '只选音频文件', '所有音视频文件', '选择文件夹'],
   },
   en: {
     analyzing: 'Analyzing…', vfr: /~\d+(\.\d)? fps \(variable\)/, notApplicable: 'Not for this task', audioCompress: 'This is an audio file; Compress handles videos', toMp3: 'Convert to MP3 instead',
@@ -1136,7 +1136,7 @@ const FILES_COPY = {
     tempCopy: (name: string) => `“${name}” is a temporary copy whose original cannot be found. Extract it first, or add it with Choose files.`,
     unreadable: (name: string) => `“${name}” cannot be read: its place on disk is unknown. Add it with Choose files.`,
     added100: '100 files added.', truncated: 'Up to 100 files can be added at a time; 1 more was not added.', queueFull: 'The list is full (500 files at most); 3 more were not added.', dropLabel: 'Release to add to the Media Converter', remove: 'Remove',
-    separator: ', ', filters: ['Video files only', 'Audio files only', 'All audio and video files'],
+    separator: ', ', filters: ['Video files only', 'Audio files only', 'All audio and video files', 'Choose a folder'],
   },
 } as const;
 

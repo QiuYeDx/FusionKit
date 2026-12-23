@@ -340,7 +340,9 @@
       "files_one": "{{count}} 個檔案",
       "done": "完成 {{count}}",
       "saved": "節省 {{size}}"
-    }
+    },
+    "open": "播放成品",
+    "again": "用目前設定再轉一次"
   },
   "errors": {
     "no_media_streams": "不是影音檔案",

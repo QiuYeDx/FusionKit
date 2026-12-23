@@ -139,7 +139,7 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   });
   const handlers = createMediaConverterHandlers({
     queue: mediaQueue, agent, capabilities, dialog: options.dialog ?? dialog, getWindow, log,
-    reveal: mediaConverterRevealer(hooks.reveal, electronShell),
+    reveal: mediaConverterRevealer(hooks.reveal, electronShell), open: filePath => shell.openPath(filePath),
     drop: options.drop,
   });
   const registration = registerMediaConverterIpc({ ipc, handlers, ready, trust, log });

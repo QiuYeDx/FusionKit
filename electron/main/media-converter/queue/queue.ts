@@ -728,12 +728,14 @@ export class MediaQueue {
   async retry(request: unknown): Promise<{ affected: number }> {
     await this.#whenRestored();
     this.#assertOpen();
-    const { itemIds, override } = this.#parse(retryRequestSchema, request);
+    const { itemIds, override, again } = this.#parse(retryRequestSchema, request);
     // The run order is the order of the request, whichever probe answers first.
     const accepted: { item: Item; order: number }[] = [];
     for (const id of itemIds) {
       const item = this.#items.get(id);
-      if (!item || !RETRYABLE.has(item.state.status)) continue;
+      if (!item || !(again ? item.state.status === 'succeeded' : RETRYABLE.has(item.state.status))) continue;
+      // Without the job it had, it becomes a new file of the list (`#retryOne`).
+      if (again) item.job = null;
       item.generation++;
       item.state = { status: 'analyzing' };
       item.progress = null;

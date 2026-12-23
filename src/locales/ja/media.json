@@ -340,7 +340,9 @@
       "files_one": "{{count}} 件",
       "done": "完了 {{count}}",
       "saved": "{{size}} 削減"
-    }
+    },
+    "open": "出力を再生",
+    "again": "現在の設定でもう一度変換"
   },
   "errors": {
     "no_media_streams": "音声・動画ファイルではありません",

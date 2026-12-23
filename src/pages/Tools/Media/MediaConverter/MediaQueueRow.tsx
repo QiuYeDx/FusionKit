@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import { useTranslation } from "react-i18next";
 import { useIsPresent } from "motion/react";
 import type { TFunction } from "i18next";
-import { Check, CircleAlert, CircleMinus, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Square, SquareSplitHorizontal, TriangleAlert, X } from "lucide-react";
+import { Check, CircleAlert, CircleMinus, CirclePlay, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Square, SquareSplitHorizontal, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -217,6 +217,14 @@ export interface TaskSwitch {
 export function audioTarget(source: string, preferred: string): AudioFormat {
   if (isAudioFormat(preferred) && preferred !== source) return preferred;
   return source === "mp3" ? "m4a" : "mp3";
+}
+
+/** Whether the task can do anything with a file, by what is in it: starting everything leaves the others alone. */
+export function taskApplies({ media }: ItemSummary, settings: ConversionSettings): boolean {
+  if (!media) return false;
+  if (settings.task === "compress") return media.kind === "video";
+  if (settings.task === "extract-audio") return media.kind === "video" && media.audio.length > 0;
+  return isAudioFormat(settings.target) ? media.audio.length > 0 : media.kind === "video";
 }
 
 /** The batch plan cannot handle this recording or would just skip it. */
@@ -436,7 +444,7 @@ export interface MediaQueueRowProps {
   still?: boolean;
 }
 
-type PendingAction = "cancel" | "retry" | "remove";
+type PendingAction = "cancel" | "retry" | "again" | "remove";
 
 export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails, onCompare, still }: MediaQueueRowProps) {
   const present = useIsPresent();
@@ -594,6 +602,10 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
     actions.push(<StudioIconButton key="compare" data-testid="media-row-compare" label={`${t("compare.open")} · ${name}`} onClick={() => onCompare(item.id)}><SquareSplitHorizontal /></StudioIconButton>);
   }
   if (status === "succeeded" && outputs.length) {
+    actions.push(<StudioIconButton key="open" data-testid="media-row-open" label={`${t("queue.open")} · ${outputs[0].fileName}`}
+      onClick={() => void controller.open(item.id).catch(error => showToast(t(requestErrorLabel(mediaErrorCodeOf(error))), "error"))}><CirclePlay /></StudioIconButton>);
+    actions.push(<StudioIconButton key="again" data-testid="media-row-again" label={`${t("queue.again")} · ${name}`} disabled={busy !== null}
+      onClick={() => void act("again", () => controller.again(item.id))}>{busy === "again" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <RotateCcw />}</StudioIconButton>);
     actions.push(<StudioIconButton key="reveal" data-testid="media-row-reveal" label={`${t("queue.reveal")} · ${outputs[0].fileName}`} onClick={() => reveal(outputs[0])}><FolderOpen /></StudioIconButton>);
   }
   if (!active) {

@@ -394,6 +394,9 @@ export class MediaConverterController {
   remove = (itemIds: string[]): Promise<{ affected: number }> => this.#invoke(api => api.remove({ itemIds }));
   retry = (itemIds: string[], override?: RetryRequest['override']): Promise<{ affected: number }> =>
     this.#invoke(api => api.retry(override ? { itemIds, override } : { itemIds }));
+  /** Lets a file that is done wait again, for the settings of then. */
+  again = (itemId: string): Promise<{ affected: number }> => this.#invoke(api => api.retry({ itemIds: [itemId], again: true }));
+  open = (itemId: string): Promise<Record<string, never>> => this.#invoke(api => api.revealOutput({ itemId, open: true }));
   clear = (scope: 'finished' | 'all_idle'): Promise<{ removed: number }> => this.#invoke(api => api.clear({ scope }));
   reveal = (itemId: string, outputIndex?: number): Promise<Record<string, never>> =>
     this.#invoke(api => api.revealOutput(outputIndex === undefined ? { itemId } : { itemId, outputIndex }));

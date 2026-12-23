@@ -340,7 +340,9 @@
       "files_one": "1 file",
       "done": "{{count}} done",
       "saved": "{{size}} saved"
-    }
+    },
+    "open": "Play the result",
+    "again": "Convert again with the current settings"
   },
   "errors": {
     "no_media_streams": "Not an audio or video file",

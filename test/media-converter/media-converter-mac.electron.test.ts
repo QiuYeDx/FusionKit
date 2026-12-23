@@ -69,6 +69,21 @@ describeMacMediaUi('Media converter in Electron on a Mac', () => {
       await id('media-row-reveal').first().click();
       await uiExpect.poll(() => revealedFiles(media)).toEqual(['录屏 1-compressed.mp4']);
 
+      // Nothing is left to start; the result plays, and the file can go again with other settings.
+      await uiExpect(id('media-start-all')).toBeDisabled();
+      await id('media-row-open').first().click();
+      await uiExpect.poll(async () => (await shellCalls(app)).filter(call => call.kind === 'openPath').map(call => path.basename(call.target))).toEqual(['录屏 1-compressed.mp4']);
+      await id('media-row-again').first().click();
+      await uiExpect(id('media-row-again')).toHaveCount(0);
+      await page.getByRole('radio', { name: '提取音频' }).click();
+      await uiExpect(id('media-start-all')).toBeEnabled();
+      await start();
+      expect((await readdir(folder)).sort()).toEqual(['录屏 1-compressed.mp4', '录屏 1.m4a', '录屏 1.mov'].sort());
+      await id('media-row-again').first().click();
+      await page.getByRole('radio', { name: '压缩视频' }).click();
+      await uiExpect(id('media-queue-row')).toContainText('Apple VideoToolbox HEVC');
+      await start();
+
       // The same moment of both files, one over the other.
       await id('media-row-compare').click();
       await uiExpect(id('media-compare-stage')).toHaveAttribute('data-at', /\d+/, { timeout: 15_000 });
