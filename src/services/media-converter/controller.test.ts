@@ -81,6 +81,7 @@ function harness(options: { snapshot?: MediaConverterSnapshot; focused?: boolean
     retry: vi.fn(async () => ({ ok: true, value: { affected: 1 } })),
     clear: vi.fn(async () => ({ ok: true, value: { removed: 1 } })),
     revealOutput: vi.fn(async () => ({ ok: true, value: {} })),
+    outputSource: vi.fn(async () => ({ ok: true, value: { path: '/a-converted.mp4' } })),
     setOptions: vi.fn(async (patch: { lowUsage?: boolean }) => ({ ok: true, value: { concurrency: 1, lowUsage: patch.lowUsage ?? false } })),
     redetectCapabilities: vi.fn(async () => ({ ok: true, value: {} })),
     onChanged: vi.fn((listener: (event: QueueEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); }),

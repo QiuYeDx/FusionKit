@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { expect as uiExpect } from '@playwright/test';
 import { mediaToolsDirectory } from '../../electron/main/media-converter/engine/media-tools';
 import { MEDIA_CONVERTER_ROUTE } from '../../src/constants/router';
-import { createMediaRun, describeMacMediaUi, launchMediaApp, revealedFiles, setAppearance, shellCalls, shoot, stubDialogs } from './helpers/media-ui';
+import { createMediaRun, describeMacMediaUi, launchMediaApp, openRoute, revealedFiles, setAppearance, shellCalls, shoot, stubDialogs } from './helpers/media-ui';
 
 const run = promisify(execFile);
 
@@ -73,16 +73,31 @@ describeMacMediaUi('Media converter in Electron on a Mac', () => {
       await uiExpect(id('media-start-all')).toBeDisabled();
       await id('media-row-open').first().click();
       await uiExpect.poll(async () => (await shellCalls(app)).filter(call => call.kind === 'openPath').map(call => path.basename(call.target))).toEqual(['录屏 1-compressed.mp4']);
-      await id('media-row-again').first().click();
-      await uiExpect(id('media-row-again')).toHaveCount(0);
+      const more = async (action: string) => { await id('media-row-more').first().click(); await id('media-row-' + action).click(); };
+      await more('again');
+      await uiExpect(id('media-row-more')).toHaveCount(0);
       await page.getByRole('radio', { name: '提取音频' }).click();
       await uiExpect(id('media-start-all')).toBeEnabled();
       await start();
       expect((await readdir(folder)).sort()).toEqual(['录屏 1-compressed.mp4', '录屏 1.m4a', '录屏 1.mov'].sort());
-      await id('media-row-again').first().click();
+      // The sound goes on to the audio editor.
+      await more('edit');
+      await uiExpect.poll(() => page.url()).toContain('/tools/media/editor');
+      await uiExpect(page.getByText('录屏 1.m4a', { exact: true }).first()).toBeVisible();
+      await openRoute(page, MEDIA_CONVERTER_ROUTE);
+      await more('again');
       await page.getByRole('radio', { name: '压缩视频' }).click();
       await uiExpect(id('media-queue-row')).toContainText('Apple VideoToolbox HEVC');
       await start();
+
+      await more('edit');
+      await uiExpect.poll(() => page.url()).toContain('/tools/media/trimmer');
+      await uiExpect(page.getByText('录屏 1-compressed (1).mp4', { exact: true }).first()).toBeVisible();
+      await openRoute(page, MEDIA_CONVERTER_ROUTE);
+      await more('transcribe');
+      await uiExpect.poll(() => page.url()).toContain('view=transcription');
+      await uiExpect(page.getByText('录屏 1-compressed (1).mp4').first()).toBeVisible();
+      await openRoute(page, MEDIA_CONVERTER_ROUTE);
 
       // The same moment of both files, one over the other.
       await id('media-row-compare').click();

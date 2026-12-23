@@ -342,7 +342,11 @@
       "saved": "{{size}} 削減"
     },
     "open": "出力を再生",
-    "again": "現在の設定でもう一度変換"
+    "again": "現在の設定でもう一度変換",
+    "more": "その他の操作",
+    "edit_video": "出力をトリミング",
+    "edit_audio": "出力を編集",
+    "transcribe": "字幕に文字起こし"
   },
   "errors": {
     "no_media_streams": "音声・動画ファイルではありません",

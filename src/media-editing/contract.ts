@@ -15,6 +15,8 @@ export type TextApi = {
 /** An edit kept from before. `key` names its source by content, `folder` is only the name of the folder it was in. */
 export type Recent = { key: string; name: string; folder: string; at: number; frames: number; current: boolean; missing: boolean; picture?: string };
 export type RecentApi<Project> = {
+  /** Opens a file another tool of the application saved. */
+  open(path: string): Promise<Project>;
   recent(): Promise<Recent[]>;
   /** With `relink`, the user shows where the file is now. Null if they did not. */
   reopen(request: { key: string; relink: boolean }): Promise<Project | null>;

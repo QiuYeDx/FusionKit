@@ -80,7 +80,8 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       const map = JSON.parse(await readFile(captionBase + ' (1).map.json', 'utf8'));
       expect(map.cues[1].review).toBe(true);
       expect(map.cues[2].output).toBeNull();
-      const [out, subtitle, json] = await save();
+      const [out, subtitle, ...others] = await save();
+      expect(others).toEqual([]);
       expect(probe(out).streams[0].nb_frames).toBe('525');
       const data = pcm(out);
       let crossings = 0;
@@ -89,7 +90,6 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       const text = await readFile(subtitle, 'utf8');
       expect(text).toContain('00:00:09,000 --> 00:00:11,000');
       expect(text).not.toContain('删除 中间');
-      expect(JSON.parse(await readFile(json, 'utf8')).cues[1].review).toBe(true);
       await id('trim-undo').click();
       await time('start', '5.2');
       await time('end', '6.8');

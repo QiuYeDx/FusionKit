@@ -55,7 +55,7 @@ const VALID_REQUESTS: Record<string, unknown> = {
   [C.start]: { itemIds: ['item'], settings: { task: 'convert', target: 'mkv', preferRemux: true, tier: 'balanced' }, output: { mode: 'source', conflict: 'number' },
     confirmed: { lossyToLossless: [], replaceExisting: false } },
   [C.cancel]: { itemIds: ['item'] }, [C.remove]: { itemIds: ['item'] }, [C.retry]: { itemIds: ['item'] }, [C.clear]: { scope: 'finished' },
-  [C.revealOutput]: { itemId: 'item' }, [C.setOptions]: { lowUsage: true }, [C.redetectCapabilities]: {},
+  [C.revealOutput]: { itemId: 'item' }, [C.outputSource]: { itemId: 'item' }, [C.setOptions]: { lowUsage: true }, [C.redetectCapabilities]: {},
   [C.agentInspect]: { paths: ['C:\\Media\\clip.mp4'], recursive: false }, [C.agentStart]: { planId: 'plan', accepted: { replaceExisting: false, losses: false } },
   [C.agentPlan]: { paths: ['C:\\Media\\clip.mp4'], recursive: false, settings: { task: 'convert', target: 'mkv', preferRemux: true, tier: 'balanced' }, output: { mode: 'source' }, conflict: 'number' },
   [C.agentTasks]: { status: 'all', offset: 0, limit: 1 }, [C.agentCancel]: { taskId: 'item' },

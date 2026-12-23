@@ -73,6 +73,7 @@ export function createMediaConverterApi(ipc: MediaConverterIpcRenderer, files: M
     retry: request => ipc.invoke(C.retry, request),
     clear: request => ipc.invoke(C.clear, request),
     revealOutput: request => ipc.invoke(C.revealOutput, request),
+    outputSource: request => ipc.invoke(C.outputSource, request),
     setOptions: request => ipc.invoke(C.setOptions, request),
     redetectCapabilities: () => ipc.invoke(C.redetectCapabilities, {}),
     agentInspect: request => ipc.invoke(C.agentInspect, request),

@@ -47,7 +47,7 @@
     "copyHint": "Copies streams to MP4. Ranges expand to surrounding keyframes or the end. Separate clips may overlap.",
     "exactHint": "Encodes a new MP4 (H.264 / AAC), exact to the frame. Time depends on length and resolution.",
     "hdrHint": "Video is copied. Container HDR metadata may be lost",
-    "sidecars": "Also saves the retimed subtitles (SRT) and a table of times (JSON).",
+    "sidecars": "Also saves the retimed subtitles (SRT).",
     "confirm": "Use the actual ranges shown above",
     "noPlan": "Select a valid range, or up to 200 separate clips. Stream copy cannot join clips that are apart: save them separately or use Frame accurate.",
     "copyFrames": "Frames near the cut decode out of display order. Fast trimming could drop frames.",

@@ -342,7 +342,11 @@
       "saved": "{{size}} saved"
     },
     "open": "Play the result",
-    "again": "Convert again with the current settings"
+    "again": "Convert again with the current settings",
+    "more": "More actions",
+    "edit_video": "Trim the result",
+    "edit_audio": "Edit the result",
+    "transcribe": "Transcribe to subtitles"
   },
   "errors": {
     "no_media_streams": "Not an audio or video file",

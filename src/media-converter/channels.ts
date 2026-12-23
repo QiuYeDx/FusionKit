@@ -18,6 +18,7 @@ export const MEDIA_CONVERTER_CHANNELS = {
   retry: 'media-converter:retry',
   clear: 'media-converter:clear',
   revealOutput: 'media-converter:reveal-output',
+  outputSource: 'media-converter:output-source',
   setOptions: 'media-converter:set-options',
   redetectCapabilities: 'media-converter:redetect-capabilities',
   /** For the assistant and external agents only: the channels that take paths and answer the paths of their own tasks (AC-AGENT-03-8). */

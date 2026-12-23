@@ -970,6 +970,8 @@ export const mediaConverterRequestSchemas = {
   revealOutput: z.strictObject({ itemId: itemIdSchema, outputIndex: z.number().int().min(0).max(MAX_STREAMS).optional(),
     /** Opens it in the player of the system instead. */
     open: z.boolean().optional() }),
+  /** Where an output this tool published is, to go on with it in an editor or in Subtitle Studio, which take paths. */
+  outputSource: z.strictObject({ itemId: itemIdSchema }),
   setOptions: queueOptionsPatchSchema,
   redetectCapabilities: z.strictObject({}),
   agentInspect: agentInspectRequestSchema,
@@ -1034,6 +1036,7 @@ export interface MediaConverterValues {
   retry: { affected: number };
   clear: { removed: number };
   revealOutput: Record<string, never>;
+  outputSource: { path: string };
   setOptions: QueueOptions;
   redetectCapabilities: Record<string, never>;
   agentInspect: AgentInspection | AgentRefused;

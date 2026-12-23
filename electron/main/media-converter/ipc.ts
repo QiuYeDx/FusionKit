@@ -191,6 +191,13 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
     return window && !window.isDestroyed() ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options);
   };
 
+  const published = async (itemId: string, outputIndex = 0) => {
+    const filePath = queue.outputPath(itemId, outputIndex);
+    if (!filePath) throw new MediaConverterRequestError('invalid_request', 'Only an output this tool published can be shown.');
+    const stats = await lstat(filePath).catch(() => null);
+    if (!stats?.isFile()) throw new MediaConverterRequestError('file_unavailable', 'The output is no longer there.');
+    return filePath;
+  };
   /** Adds the media files of folders, on top of what an add already did, until the queue is full. */
   const addFolders = async (result: AddFilesResult, folders: readonly string[]): Promise<AddFilesResult> => {
     if (!folders.length) return result;
@@ -258,11 +265,9 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
     remove: request => queue.remove(request),
     retry: request => queue.retry(request),
     clear: request => queue.clear(request),
+    outputSource: async ({ itemId }) => ({ path: await published(itemId) }),
     revealOutput: async ({ itemId, outputIndex, open }) => {
-      const filePath = queue.outputPath(itemId, outputIndex ?? 0);
-      if (!filePath) throw new MediaConverterRequestError('invalid_request', 'Only an output this tool published can be shown.');
-      const stats = await lstat(filePath).catch(() => null);
-      if (!stats?.isFile()) throw new MediaConverterRequestError('file_unavailable', 'The output is no longer there.');
+      const filePath = await published(itemId, outputIndex);
       if (!open) reveal(filePath);
       else if (await dependencies.open?.(filePath)) throw new MediaConverterRequestError('file_unavailable', 'No application opens the output.');
       return {};

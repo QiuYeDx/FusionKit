@@ -342,7 +342,11 @@
       "saved": "節省 {{size}}"
     },
     "open": "播放成品",
-    "again": "用目前設定再轉一次"
+    "again": "用目前設定再轉一次",
+    "more": "更多操作",
+    "edit_video": "裁剪成品",
+    "edit_audio": "剪輯成品",
+    "transcribe": "轉寫為字幕"
   },
   "errors": {
     "no_media_streams": "不是影音檔案",

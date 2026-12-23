@@ -563,6 +563,7 @@ describe('media converter IPC: what reaches the renderer', () => {
     await vi.waitFor(async () => expect([await stateOf(h, a), await stateOf(h, c)]).toEqual([{ status: 'succeeded' }, { status: 'failed', code: 'encode_failed', partial: false }]));
 
     expect(await h.call(C.revealOutput, { itemId: a })).toEqual({ ok: true, value: {} });
+    expect(await h.call(C.outputSource, { itemId: a })).toEqual({ ok: true, value: { path: h.file('a.mkv') } });
     expect(h.reveal).toHaveBeenCalledOnce();
     expect(h.reveal).toHaveBeenCalledWith(h.file('a.mkv'));
     // Another output position, an item that published nothing, an idle item and an unknown id.

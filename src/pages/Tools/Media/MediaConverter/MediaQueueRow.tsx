@@ -1,9 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsPresent } from "motion/react";
+import { useNavigate } from "react-router-dom";
 import type { TFunction } from "i18next";
-import { Check, CircleAlert, CircleMinus, CirclePlay, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Square, SquareSplitHorizontal, TriangleAlert, X } from "lucide-react";
+import { Captions, Check, CircleAlert, CircleMinus, CirclePlay, Ellipsis, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Scissors, Square, SquareSplitHorizontal, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
@@ -28,7 +30,9 @@ import { useMediaConverterPreferences } from "@/store/tools/media/useMediaConver
 import { showToast } from "@/utils/toast";
 import { StudioDisclosure } from "../../Subtitle/SubtitleStudio/StudioDisclosure";
 import { StudioFileName, StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
+import { AUDIO_EDITOR_ROUTE, VIDEO_TRIMMER_ROUTE } from "@/constants/router";
 import { TaskRow } from "../_shared/controls";
+import { useTranscribe } from "../_shared/useTranscribe";
 import {
   formatBitRate,
   formatBytes,
@@ -444,12 +448,14 @@ export interface MediaQueueRowProps {
   still?: boolean;
 }
 
-type PendingAction = "cancel" | "retry" | "again" | "remove";
+type PendingAction = "cancel" | "retry" | "again" | "open" | "remove";
 
 export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails, onCompare, still }: MediaQueueRowProps) {
   const present = useIsPresent();
   const { t, i18n } = useTranslation("media");
   const language = i18n.language;
+  const navigate = useNavigate();
+  const transcribe = useTranscribe();
   // The row's own element is the shared row's; its metadata line stands for it.
   const ref = useRef<HTMLSpanElement>(null);
   const visible = useVisible(ref, observe);
@@ -604,9 +610,26 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   if (status === "succeeded" && outputs.length) {
     actions.push(<StudioIconButton key="open" data-testid="media-row-open" label={`${t("queue.open")} · ${outputs[0].fileName}`}
       onClick={() => void controller.open(item.id).catch(error => showToast(t(requestErrorLabel(mediaErrorCodeOf(error))), "error"))}><CirclePlay /></StudioIconButton>);
-    actions.push(<StudioIconButton key="again" data-testid="media-row-again" label={`${t("queue.again")} · ${name}`} disabled={busy !== null}
-      onClick={() => void act("again", () => controller.again(item.id))}>{busy === "again" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <RotateCcw />}</StudioIconButton>);
     actions.push(<StudioIconButton key="reveal" data-testid="media-row-reveal" label={`${t("queue.reveal")} · ${outputs[0].fileName}`} onClick={() => reveal(outputs[0])}><FolderOpen /></StudioIconButton>);
+    const goOn = (work: () => Promise<unknown>) => void act("open", async () => { // Nothing about the file changes.
+      await work(); return { affected: 0 }; });
+    const pictures = writesPicture(item.job?.plan);
+    const editor = pictures ? window.videoTrimmer : window.audioEditor;
+    actions.push(<DropdownMenu key="more">
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon-sm" data-testid="media-row-more" aria-label={`${t("queue.more")} · ${name}`} title={t("queue.more")} disabled={busy !== null}>
+          {busy === "open" || busy === "again" ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Ellipsis />}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {editor?.supported && <DropdownMenuItem data-testid="media-row-edit" onSelect={() => goOn(async () => {
+          await editor.open(await controller.outputPath(item.id));
+          navigate(pictures ? VIDEO_TRIMMER_ROUTE : AUDIO_EDITOR_ROUTE);
+        })}><Scissors />{t(pictures ? "queue.edit_video" : "queue.edit_audio")}</DropdownMenuItem>}
+        <DropdownMenuItem data-testid="media-row-transcribe" onSelect={() => goOn(async () => transcribe([await controller.outputPath(item.id)]))}><Captions />{t("queue.transcribe")}</DropdownMenuItem>
+        <DropdownMenuItem data-testid="media-row-again" onSelect={() => void act("again", () => controller.again(item.id))}><RotateCcw />{t("queue.again")}</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>);
   }
   if (!active) {
     actions.push(<StudioIconButton key="remove" data-testid="media-row-remove" label={`${t("queue.remove")} · ${name}`} disabled={busy !== null}

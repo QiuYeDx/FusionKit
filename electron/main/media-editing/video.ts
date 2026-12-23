@@ -402,13 +402,13 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
       report(0);
       staged.push({ file, suffix: suffix + '.mp4' });
       if (project.captions) {
-        const text = mappedFiles(project.captions, render.parts, render.look);
-        for (const [ext, content] of [['.srt', text.srt], ['.map.json', text.mapping]]) {
-          if (!content) continue;
-          const side = path.join(temp, i + ext);
+        // The table of times comes only with the captions exported on their own.
+        const { srt } = mappedFiles(project.captions, render.parts, render.look);
+        if (srt) {
+          const side = path.join(temp, i + '.srt');
           scratch.push(side);
-          await writeFile(side, content, { flag: 'wx' });
-          staged.push({ file: side, suffix: suffix + ext });
+          await writeFile(side, srt, { flag: 'wx' });
+          staged.push({ file: side, suffix: suffix + '.srt' });
         }
       }
     }
