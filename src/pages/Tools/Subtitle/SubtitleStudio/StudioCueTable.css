@@ -91,10 +91,10 @@
 .studio-cue-help { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted-foreground); }
 .studio-cue-help:hover, .studio-cue-help:focus-visible { color: var(--foreground); background: var(--accent); outline: none; }
 .studio-cue-help > svg { width: 15px; height: 15px; }
-.studio-cue-help-content { max-width: min(360px, calc(100vw - 24px)); padding: 10px 12px; }
-.studio-cue-help-content dl { display: grid; gap: 5px; margin: 0; }
-.studio-cue-help-content dl > div { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 10px; font-size: 11.5px; line-height: 16px; }
-.studio-cue-help-content dt { white-space: nowrap; color: color-mix(in oklab, var(--background) 65%, transparent); }
+.studio-cue-help-content { padding: 4px 2px; }
+.studio-cue-help-content dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; font-size: 11.5px; line-height: 16px; }
+.studio-cue-help-content dl > div { display: contents; }
+.studio-cue-help-content dt { white-space: nowrap; color: color-mix(in oklab, currentColor 65%, transparent); }
 .studio-cue-help-content dd { margin: 0; }
 
 @media (prefers-reduced-motion: no-preference) {

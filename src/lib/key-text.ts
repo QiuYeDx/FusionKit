@@ -12,5 +12,6 @@ export function keyText(text: string, mac: boolean = isMac): string {
     .replace(/\bCtrl\b\+?/g, "⌘")
     .replace(/\bShift\+/g, "⇧")
     .replace(/\bAlt\+/g, "⌥")
-    .replace(/\bDel(ete)?\b/g, "⌫");
+    // Only as a key by itself: in a sentence it is the verb.
+    .replace(/^Del(ete)?$/, "⌫");
 }
