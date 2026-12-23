@@ -40,7 +40,7 @@ import { matchesLibraryQuery } from '@/subtitle-studio/library-query';
 import useModelStore from '@/store/useModelStore';
 import { translationModelSchema, normalizeTranslationModel } from '@/subtitle-studio/translation-contract';
 import { formatStudioTrackName, StudioFileName, StudioIconButton, StudioNotice, StudioPagination } from './StudioControls';
-import { StudioTranslation, StudioTranslationStatus, StudioBatchTranslation } from './StudioTranslation';
+import { StudioTranslation, StudioTranslationFailure, StudioTranslationStatus, StudioBatchTranslation } from './StudioTranslation';
 import { StudioTranslationTask } from './StudioTranslationTask';
 import type { AutomaticKnowledgeRecheckRequest } from './automatic-knowledge-recheck';
 import { StudioTranslationOverview } from './StudioTranslationOverview';
@@ -858,6 +858,7 @@ export default function SubtitleStudio() {
                 <StudioTranslationStatus page={page} trackId={track.id} busy={busy} onRecheck={requestKnowledgeRecheck} />
                 <StudioTranslationTask page={page} trackId={track.id} busy={busy} onError={code => { retry.current = null; setError(code); }} onChanged={() => { invalidate(); refreshPending.current(); }} />
               </div>
+              <StudioTranslationFailure page={page} trackId={track.id} />
             </div>}
             {diagnostics.length > 0 && <StudioDisclosure className="studio-diagnostics border-t bg-muted/30" key={page.summary.id} title={<span className="flex min-w-0 items-center gap-2"><AlertCircle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" /><span>{t('studio:document_checks')}</span><Badge variant="secondary" className="font-mono text-[10px]">{page.summary.diagnostics.length}</Badge></span>}><ScrollArea viewportProps={{ className: 'studio-diagnostics-scroll' }}><ul>{diagnostics.map(([code, count]) => <li key={code}><span>{t(diagnosticKeys[code])}</span><span className="shrink-0 font-mono text-[10px]">{count}</span></li>)}</ul></ScrollArea></StudioDisclosure>}
             <ScrollArea className="studio-reader-area" viewportRef={reader} viewportProps={{ className: 'studio-reader border-t' }}>
@@ -876,7 +877,7 @@ export default function SubtitleStudio() {
                   pair: captureLanguagePair(current ? translationDraftMemory.read(current.summary.id, current.summary.revision) : undefined, translationDraftMemory.last(), track?.language) }); }} /> : <div className="studio-content-empty"><Subtitles /><p>{t('studio:diagnostics.empty_document')}</p></div>}
             </ScrollArea>
           </div> : busy ? <div className="studio-content-empty py-14"><LoaderCircle className="studio-spin" /><p>{t('studio:loading')}</p></div>
-            : <div className="studio-content-empty studio-import-empty py-14" data-testid="studio-import-empty"><FilePlus2 /><div><p className="studio-import-empty-title">{t('studio:import')}</p><p>{t('studio:library.import_hint')}</p></div><Button size="sm" variant="outline" onClick={importDocument}>{t('studio:choose_file')}</Button></div>}
+            : <div className="studio-content-empty studio-import-empty py-14" data-testid="studio-import-empty"><FilePlus2 /><div><p className="studio-import-empty-title">{t('studio:import')}</p><p>{t('studio:library.import_hint')}</p></div><div className="studio-import-empty-actions"><Button size="sm" variant="outline" onClick={importDocument}>{t('studio:choose_file')}</Button><Button size="sm" variant="ghost" data-testid="studio-empty-transcribe" onClick={() => changeWorkspaceView('transcription')}><AudioLines />{t('studio:library.transcribe_media')}</Button></div></div>}
         </ToolPanel>
         </div>
         <div className="studio-preview-loading" data-testid="studio-preview-loading" data-visible={!!previewRequest} aria-hidden={!previewRequest} inert={!previewRequest}>

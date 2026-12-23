@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { keyText } from '@/lib/key-text';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp, Languages, Search, X } from 'lucide-react';
@@ -111,7 +112,7 @@ export function ReaderToolbar({ detail, filter, search, onFilter, onSearch, onAt
             }} />
           {draft && <StudioIconButton size="icon-xs" label={t('search.clear')} onClick={clear}><X /></StudioIconButton>}
         </div>
-        : <StudioIconButton data-testid="long-text-search-open" label={t('search.open')}
+        : <StudioIconButton data-testid="long-text-search-open" label={keyText(t('search.open'))}
           onClick={() => { setOpen(true); requestAnimationFrame(() => input.current?.focus()); }}>
           <Search />
         </StudioIconButton>}

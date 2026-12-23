@@ -1,14 +1,19 @@
 import { type ComponentProps, type ReactNode, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
+import { getI18n, useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { SmoothCorners } from '@/components/qiuye-ui/smooth-corners';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { LIMITS } from '@/subtitle-studio/domain';
 
+/** A track's language in the language of the interface; whatever is not a language code stays as it was written. */
+export function studioLanguageName(language: string): string {
+  try { return new Intl.DisplayNames([getI18n().resolvedLanguage ?? getI18n().language], { type: 'language' }).of(language === 'zh' ? 'zh-Hans' : language) ?? language; } catch { return language; }
+}
+
 /** Match record identity in selectors and destructive confirmations. */
 export function formatStudioTrackName(language: string, index: number, unknownLanguage: string, name?: string): string {
-  return name?.trim() || `${language === 'und' ? unknownLanguage : language} · ${index + 1}`;
+  return name?.trim() || `${language === 'und' ? unknownLanguage : studioLanguageName(language)} · ${index + 1}`;
 }
 
 export function StudioFileName({ name, focusable = false }: { name: string; focusable?: boolean }) {

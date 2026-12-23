@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { keyText } from '@/lib/key-text';
 import { LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { CUE_CONTROL_ATTR } from './useCueSelection';
@@ -74,7 +75,7 @@ export function StudioCueEditor({ initial, label, saving, error, note, onSave, o
     <div ref={setChip} className="studio-cue-editor-meta" data-tone={error && !saving ? 'error' : undefined} aria-live="polite">
       {saving ? <span className="studio-cue-editor-saving"><LoaderCircle className="studio-spin" />{t('studio:cue_edit.saving')}</span>
         : error ? <span role="alert" className="studio-cue-editor-error">{error}</span>
-          : <span>{note ?? t('studio:cue_edit.keys')}</span>}
+          : <span>{note ?? keyText(t('studio:cue_edit.keys'))}</span>}
     </div>
   </div>;
 }

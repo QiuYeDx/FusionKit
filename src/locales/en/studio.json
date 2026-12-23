@@ -288,6 +288,7 @@
     "vtt_payload_unsupported": "Complex VTT markup or timestamps cannot be translated safely"
   },
   "library": {
+    "transcribe_media": "Transcribe media",
     "batch_actions": "Batch actions",
     "import_hint": "Drop subtitle files anywhere in the window to import · SRT / LRC / VTT / ASS / SSA / SBV",
     "search": "Search documents",

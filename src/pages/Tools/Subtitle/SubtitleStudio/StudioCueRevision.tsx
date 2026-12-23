@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { keyText } from '@/lib/key-text';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, ArrowRight, BookOpen, Check, Combine, LoaderCircle, RotateCcw, ScanSearch, Settings, Sparkles } from 'lucide-react';
@@ -562,7 +563,7 @@ export function StudioCueRevision({ page, track, request, editBlocked, onClose, 
     </ScrollableDialogContent>
     <ScrollableDialogFooter className="flex flex-wrap items-center gap-2 p-3 sm:justify-between">
       {/* Proposals made without the model used nothing worth counting. */}
-      <span className="studio-cue-revision-footnote">{editBlocked ?? (usage !== null && !result?.origin ? t('studio:cue_revision.usage', { count: usage }) : t('studio:cue_revision.shortcut'))}</span>
+      <span className="studio-cue-revision-footnote">{editBlocked ?? (usage !== null && !result?.origin ? t('studio:cue_revision.usage', { count: usage }) : keyText(t('studio:cue_revision.shortcut')))}</span>
       <div className="flex items-center gap-2">
         {pending === 'generate'
           ? <Button variant="ghost" size="sm" data-testid="studio-cue-revision-stop" onClick={stop}>{t('studio:cue_revision.stop')}</Button>

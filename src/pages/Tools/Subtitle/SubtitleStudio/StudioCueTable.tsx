@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type RefObject } from 'react';
+import { keyText } from '@/lib/key-text';
 import { createPortal } from 'react-dom';
 import { ArrowRight, Check, CheckCheck, CircleDashed, CircleHelp, Combine, Ellipsis, Languages, ListChecks, MoveHorizontal, Redo2, Search, Sparkles, Trash2, Undo2, UserPen, X, ScanText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -69,11 +70,12 @@ function CueHelp() {
   const { t } = useTranslation();
   return <Tooltip delayDuration={200}>
     <TooltipTrigger asChild>
-      <button type="button" className="studio-cue-help" aria-label={t('studio:cue_help.label')} data-testid="studio-cue-help"><CircleHelp /></button>
+      <button type="button" className="studio-cue-help" onPointerDown={event => event.preventDefault()} onClick={event => event.preventDefault()} aria-label={t('studio:cue_help.label')} data-testid="studio-cue-help"><CircleHelp /></button>
     </TooltipTrigger>
-    <TooltipContent side="bottom" align="end" className="studio-cue-help-content">
+    {/* A press on the question mark keeps the list open; it closes when the pointer or focus leaves. */}
+    <TooltipContent side="bottom" align="end" className="studio-cue-help-content" onPointerDownOutside={event => event.preventDefault()}>
       <div className="mb-1.5 text-[12px] font-medium">{t('studio:cue_help.label')}</div>
-      <dl>{HELP_ITEMS.map(item => <div key={item}><dt>{t(`studio:cue_help.${item}.keys`)}</dt><dd>{t(`studio:cue_help.${item}.desc`)}</dd></div>)}</dl>
+      <dl>{HELP_ITEMS.map(item => <div key={item}><dt>{keyText(t(`studio:cue_help.${item}.keys`))}</dt><dd>{keyText(t(`studio:cue_help.${item}.desc`))}</dd></div>)}</dl>
     </TooltipContent>
   </Tooltip>;
 }
@@ -481,7 +483,7 @@ export function StudioCueTable({ page, track, flaggedNodes, busy, copied, scroll
     </>}
     <StudioCueMediaControl media={media} openRequest={mediaRequest} />
     {!selected.length && <StudioIconButton data-testid="studio-cue-toolbar-shift" label={t('studio:cue_structure.shift_document')} disabled={!!editBlocked} onClick={() => setShifting({ cueIds: [], scope: 'all' })}><MoveHorizontal /></StudioIconButton>}
-    <StudioIconButton data-testid="studio-cue-toolbar-find" label={t('studio:cue_find.open')} onClick={() => openFind()}><Search /></StudioIconButton>
+    <StudioIconButton data-testid="studio-cue-toolbar-find" label={keyText(t('studio:cue_find.open'))} onClick={() => openFind()}><Search /></StudioIconButton>
     {review.enabled && <StudioIconButton data-testid="studio-cue-toolbar-review" className="studio-cue-review-trigger" aria-pressed={!!reviewing} data-count={review.result?.total ? '' : undefined}
       label={review.result?.total ? t('studio:cue_review.open_count', { count: review.result.total }) : t('studio:cue_review.open')} onClick={toggleReview}>
       <ListChecks />{!!review.result?.total && <span data-testid="studio-cue-toolbar-review-count">{reviewCountText(review.result.total)}</span>}

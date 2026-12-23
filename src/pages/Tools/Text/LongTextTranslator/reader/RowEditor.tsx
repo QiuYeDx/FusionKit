@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { keyText } from '@/lib/key-text';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -57,7 +58,7 @@ export function RowEditor({ initial, onSave, onCancel, onDraft }: {
       onChange={event => { setText(event.target.value); onDraft(event.target.value); }} onKeyDown={keyDown} />
     <div className="lt-editor-bar">
       <span className="lt-editor-hint" data-over={over || undefined}>
-        {over ? t('editor.too_long', { max: LONG_TEXT_LIMITS.editChars.toLocaleString(i18n.language) }) : t('editor.hint')}
+        {over ? t('editor.too_long', { max: LONG_TEXT_LIMITS.editChars.toLocaleString(i18n.language) }) : keyText(t('editor.hint'))}
       </span>
       <span className="lt-editor-actions">
         <Button size="xs" variant="ghost" onClick={onCancel}>{t('editor.cancel')}</Button>

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { keyText } from '@/lib/key-text';
 import { CaseSensitive, ChevronDown, ChevronRight, ChevronUp, Regex, Replace, ReplaceAll, WholeWord, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
@@ -140,9 +141,9 @@ export function StudioCueFind({ page, track, initialQuery, focusSerial, busy, on
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1); } }} />
       <span className="studio-cue-find-count" aria-live="polite" data-testid="studio-cue-find-count" data-error={error ?? undefined}>{count}</span>
       <StudioIconButton label={t('studio:cue_find.match_case')} aria-pressed={matchCase} data-state={matchCase ? 'on' : 'off'} data-testid="studio-cue-find-case" onClick={() => setMatchCase(!matchCase)}><CaseSensitive /></StudioIconButton>
-      <StudioIconButton label={t('studio:cue_find.whole_word')} aria-pressed={wholeWord} data-state={wholeWord ? 'on' : 'off'} data-testid="studio-cue-find-whole-word" onClick={() => setWholeWord(!wholeWord)}><WholeWord /></StudioIconButton>
-      <StudioIconButton label={t('studio:cue_find.regex')} aria-pressed={regex} data-state={regex ? 'on' : 'off'} data-testid="studio-cue-find-regex" onClick={() => setRegex(!regex)}><Regex /></StudioIconButton>
-      <StudioIconButton label={t('studio:cue_find.previous')} disabled={!result?.cues.length} data-testid="studio-cue-find-previous" onClick={() => move(-1)}><ChevronUp /></StudioIconButton>
+      <StudioIconButton label={keyText(t('studio:cue_find.whole_word'))} aria-pressed={wholeWord} data-state={wholeWord ? 'on' : 'off'} data-testid="studio-cue-find-whole-word" onClick={() => setWholeWord(!wholeWord)}><WholeWord /></StudioIconButton>
+      <StudioIconButton label={keyText(t('studio:cue_find.regex'))} aria-pressed={regex} data-state={regex ? 'on' : 'off'} data-testid="studio-cue-find-regex" onClick={() => setRegex(!regex)}><Regex /></StudioIconButton>
+      <StudioIconButton label={keyText(t('studio:cue_find.previous'))} disabled={!result?.cues.length} data-testid="studio-cue-find-previous" onClick={() => move(-1)}><ChevronUp /></StudioIconButton>
       <StudioIconButton label={t('studio:cue_find.next')} disabled={!result?.cues.length} data-testid="studio-cue-find-next" onClick={() => move(1)}><ChevronDown /></StudioIconButton>
       <StudioIconButton label={t('studio:cue_find.close')} data-testid="studio-cue-find-close" onClick={onClose}><X /></StudioIconButton>
     </div>

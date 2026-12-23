@@ -364,11 +364,22 @@ export function StudioTranslation({ page, documents, triggerContainer, openReque
   </>;
 }
 
+/** Why the last translation stopped and what to do next, across the whole width under the status. */
+export function StudioTranslationFailure({ page, trackId }: { page: DocumentPage; trackId?: string }) {
+  const task = latestTranslationTask(page, trackId);
+  if (!task?.translation?.errorCategory || task.status === 'queued' || task.status === 'running') return null;
+  return <StudioModelErrorGuide category={task.translation.errorCategory} profileId={task.translation.config.model.profileId} />;
+}
+
+function latestTranslationTask(page: DocumentPage, trackId?: string) {
+  const tasks = trackId ? page.tasks.filter(item => item.trackId === trackId) : page.tasks;
+  return tasks.find(item => item.translation && (item.status === 'queued' || item.status === 'running'))
+    ?? [...tasks].reverse().find(item => item.translation);
+}
+
 export function StudioTranslationStatus({ page, trackId, busy = false, onRecheck }: { page: DocumentPage; trackId?: string; busy?: boolean; onRecheck?: (request: AutomaticKnowledgeRecheckRequest) => boolean }) {
   const { t, i18n } = useTranslation();
-  const tasks = trackId ? page.tasks.filter(item => item.trackId === trackId) : page.tasks;
-  const task = tasks.find(item => item.translation && (item.status === 'queued' || item.status === 'running'))
-    ?? [...tasks].reverse().find(item => item.translation);
+  const task = latestTranslationTask(page, trackId);
   const track = page.translationTracks.find(item => item.id === (trackId ?? task?.trackId));
   const hasAutomaticReport = !!track && !!page.automaticKnowledgeReportTrackIds?.includes(track.id);
   const execution = hasAutomaticReport && onRecheck && track
@@ -385,8 +396,8 @@ export function StudioTranslationStatus({ page, trackId, busy = false, onRecheck
     {task.status !== 'completed' && <span>{t('studio:translation.batch_progress', { completed: task.completedBatchIds.length, total: task.translation.totalBatches })}</span>}
     <Tooltip><TooltipTrigger asChild><span tabIndex={0} className="studio-translation-usage">{t('studio:translation.usage_total', { value: count(usage.inputTokens === null || usage.outputTokens === null ? null : usage.inputTokens + usage.outputTokens) })}</span></TooltipTrigger><TooltipContent className="max-w-xs">{t('studio:translation.actual_usage', { input: count(task.translation.usage.inputTokens), output: count(task.translation.usage.outputTokens) })}</TooltipContent></Tooltip>
     {(task.translation.uncertainAttempts ?? task.uncertainBatchIds.length) > 0 && <span>{t('studio:translation.uncertain_usage', { count: task.translation.uncertainAttempts ?? task.uncertainBatchIds.length })}</span>}
-    {task.translation.error && <span className="studio-translation-error text-destructive">{t(errorKeys[task.translation.error])}</span>}
-    {task.translation.errorCategory && task.status !== 'queued' && task.status !== 'running' && <StudioModelErrorGuide category={task.translation.errorCategory} profileId={task.translation.config.model.profileId} />}
+    {/* A known cause has its own card, with the next step (StudioTranslationFailure). */}
+    {task.translation.error && (running || !task.translation.errorCategory) && <span className="studio-translation-error text-destructive">{t(errorKeys[task.translation.error])}</span>}
     {execution}
   </div>;
 }

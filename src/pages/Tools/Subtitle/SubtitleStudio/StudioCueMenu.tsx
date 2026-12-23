@@ -1,4 +1,5 @@
 import { useRef, type ComponentProps } from 'react';
+import { keyText } from '@/lib/key-text';
 import { ArrowDownToLine, ArrowUpToLine, AudioWaveform, BookmarkPlus, CheckCheck, CircleDashed, Clock3, Combine, Copy, Eraser, Languages, ListMusic, MoveHorizontal, PencilLine, Play, Scissors, Sparkles, Timer, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from '@/components/ui/dropdown-menu';
@@ -94,7 +95,7 @@ function CueMenuItems({ targets, actions, timedTestId, onEditing }: { targets: r
         <Play />{t('studio:cue_audio.play')}<DropdownMenuShortcut>P</DropdownMenuShortcut>
       </DropdownMenuItem>
       <DropdownMenuItem data-testid="studio-cue-follow-menu" disabled={!actions.audio.ready} onSelect={() => actions.audio!.onFollow(cueIds[0])}>
-        <ListMusic />{t('studio:cue_listen.follow')}<DropdownMenuShortcut>Shift+P</DropdownMenuShortcut>
+        <ListMusic />{t('studio:cue_listen.follow')}<DropdownMenuShortcut>{keyText('Shift+P')}</DropdownMenuShortcut>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
     </>}
@@ -105,7 +106,7 @@ function CueMenuItems({ targets, actions, timedTestId, onEditing }: { targets: r
       <DropdownMenuSeparator />
     </>}
     {cues.length > 1 && <DropdownMenuItem data-testid="studio-cue-merge" disabled={!!editBlocked || !mergeable} onSelect={() => actions.onMerge(cueIds)}>
-      <Combine />{t('studio:cue_structure.merge')}<DropdownMenuShortcut>Ctrl+M</DropdownMenuShortcut>
+      <Combine />{t('studio:cue_structure.merge')}<DropdownMenuShortcut>{keyText('Ctrl+M')}</DropdownMenuShortcut>
     </DropdownMenuItem>}
     <DropdownMenuItem data-testid="studio-cue-shift" disabled={!!editBlocked} onSelect={() => { onEditing(); actions.onShift(cueIds); }}><MoveHorizontal />{t('studio:cue_structure.shift')}</DropdownMenuItem>
     {cues.length > 0 && <>
@@ -141,7 +142,7 @@ function CueMenuItems({ targets, actions, timedTestId, onEditing }: { targets: r
     {single && <DropdownMenuItem data-testid="studio-remember-term" onSelect={() => actions.onRemember(single.id)}><BookmarkPlus />{t('materials:remember')}</DropdownMenuItem>}
     <DropdownMenuSeparator />
     <DropdownMenuItem data-testid="studio-cue-delete" variant="destructive" disabled={!!editBlocked || deletesAll} onSelect={() => actions.onDelete(cueIds)}>
-      <Trash2 />{t(cues.length > 1 ? 'studio:cue_menu.delete_many' : 'studio:cue_menu.delete')}<DropdownMenuShortcut>Del</DropdownMenuShortcut>
+      <Trash2 />{t(cues.length > 1 ? 'studio:cue_menu.delete_many' : 'studio:cue_menu.delete')}<DropdownMenuShortcut>{keyText('Del')}</DropdownMenuShortcut>
     </DropdownMenuItem>
     {(editBlocked || deletesAll || (cues.length > 1 && !mergeable) || (single && (!translated || stale)) || (actions.audio && !actions.audio.ready)) && <DropdownMenuSeparator />}
     {editBlocked && <p className="studio-copy-hint" role="note">{editBlocked}</p>}

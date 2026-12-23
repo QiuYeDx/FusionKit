@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { keyText } from "@/lib/key-text";
 import { useTranslation } from "react-i18next";
 import { Ellipsis, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -42,7 +43,7 @@ function NoteEditor({ initialText, initialRequired, kind, submitLabel, onSubmit,
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Check label={t("notes.required")} checked={required} onChange={setRequired} />
       <div className="flex items-center gap-2">
-        <span className="hidden text-[11px] text-muted-foreground sm:inline">{t("notes.submit_hint")}</span>
+        <span className="hidden text-[11px] text-muted-foreground sm:inline">{keyText(t("notes.submit_hint"))}</span>
         {onCancel && <Button size="sm" variant="ghost" className="h-7" disabled={pending} onClick={onCancel}>{t("actions.cancel")}</Button>}
         <Button data-testid={`${testId}-submit`} size="sm" variant={onCancel ? "default" : "outline"} className="h-7" disabled={pending} onClick={() => void submit()}>
           {pending ? <LoaderCircle className="animate-spin" /> : !onCancel && <Plus />}{submitLabel}

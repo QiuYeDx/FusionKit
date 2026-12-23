@@ -241,6 +241,7 @@
 .studio-content-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 180px; padding-inline: 20px; text-align: center; font-size: 13px; color: var(--muted-foreground); }
 .studio-content-empty > svg { width: 26px; height: 26px; opacity: .6; }
 .studio-import-empty > div { display: grid; gap: 4px; max-width: 420px; text-wrap: balance; font-size: 12px; line-height: 19px; }
+.studio-import-empty > .studio-import-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .studio-import-empty-title { color: var(--foreground); font-size: 14px; line-height: 20px; font-weight: 500; }
 .studio-spin { animation: studio-spin 1s linear infinite; }
 @keyframes studio-spin { to { transform: rotate(360deg); } }

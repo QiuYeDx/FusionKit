@@ -98,7 +98,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('translation record rem
       };
       await selector.click();
       const recordNames = await page.getByRole('option').allTextContents();
-      expect(recordNames).toEqual(['zh · 1', '夜间陪伴 · 初稿']);
+      expect(recordNames).toEqual(['简体中文 · 1', '夜间陪伴 · 初稿']);
       await page.keyboard.press('Escape');
       await openConfirmation(recordNames[0]);
       await page.screenshot({ path: path.join(artifacts, 'record-1-light.png'), animations: 'disabled' });
@@ -126,7 +126,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_E2E === '1')('translation record rem
       await dialog.getByRole('button', { name: '恢复自动命名', exact: true }).click();
       await page.getByTestId('studio-rename-save').click();
       await uiExpect(dialog).toHaveCount(0);
-      await uiExpect(selector).toHaveText('zh · 2');
+      await uiExpect(selector).toHaveText('简体中文 · 2');
       const longName = '很长的翻译结果名称'.repeat(10);
       await page.getByTestId('studio-rename-translation').click();
       await page.getByTestId('studio-rename-input').fill(longName);

@@ -102,7 +102,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_I5_EXPORT_UI === '1')('I5 export def
       await uiExpect(dialog.getByRole('combobox', { name: '换行方式', exact: true })).toHaveCount(0);
       await scope.locator('[data-slot="accordion-trigger"]').first().focus(); await page.keyboard.press('Enter');
       await uiExpect(scope.getByRole('combobox')).toHaveCount(1); await uiExpect(scope.getByRole('combobox')).toContainText('ja');
-      await scope.getByRole('combobox').click(); await page.getByRole('option', { name: 'zh · 1', exact: true }).click();
+      await scope.getByRole('combobox').click(); await page.getByRole('option', { name: '简体中文 · 1', exact: true }).click();
       await prepare(page);
       const singleReview = dialog.getByTestId('studio-export-review-details');
       const reviewTrigger = singleReview.locator('[data-slot="accordion-trigger"]').first();
@@ -150,7 +150,7 @@ describe.runIf(process.env.FUSIONKIT_STUDIO_I5_EXPORT_UI === '1')('I5 export def
       await win.evaluate(window => window.setSize(786, 540)); await page.evaluate(() => document.documentElement.classList.add('dark'));
       await batchScope.evaluate(element => element.scrollIntoView({ block: 'center' }));
       await capture('05-batch-scroll-narrow-dark');
-      await viewport.evaluate(element => { element.scrollTop = 0; }); await batchScope.getByRole('combobox').click(); await page.getByRole('option', { name: 'zh · 1', exact: true }).click();
+      await viewport.evaluate(element => { element.scrollTop = 0; }); await batchScope.getByRole('combobox').click(); await page.getByRole('option', { name: '简体中文 · 1', exact: true }).click();
       await prepare(page);
       await uiExpect(dialog.locator('.studio-document-row')).toHaveCount(0);
       const reviewScope = dialog.getByTestId('studio-export-review-details');

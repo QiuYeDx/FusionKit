@@ -288,6 +288,7 @@
     "vtt_payload_unsupported": "複雑な VTT マークアップや時刻を含むため、安全に翻訳できません"
   },
   "library": {
+    "transcribe_media": "音声・動画を文字起こし",
     "batch_actions": "一括操作",
     "import_hint": "字幕ファイルをウィンドウ内のどこにでもドロップして読み込めます · SRT / LRC / VTT / ASS / SSA / SBV",
     "search": "ドキュメントを検索",

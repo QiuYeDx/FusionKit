@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { keyText } from '@/lib/key-text';
 import { AudioWaveform, ChevronDown, ChevronUp, Copy, EyeOff, FoldHorizontal, Gauge, Ghost, ListChecks, ListFilter, ListRestart, Music, Play, Repeat2, Timer, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -190,7 +191,7 @@ export function StudioCueReview({ page, review, focusSerial, mediaReady, editBlo
       {/* The two-pass use: every cue the filter lists, with another model; the dialog takes the first ones up to its limit. */}
       <StudioIconButton label={t('studio:cue_review.recognize_filtered', { count: cues.length })} disabled={!cues.length || !!editBlocked || !mediaReady} data-testid="studio-cue-review-recognize-filtered"
         onClick={() => onRecognize(cues.map(entry => entry.cueId), Object.fromEntries(cues.map(entry => [entry.cueId, entry.index])))}><ListRestart /></StudioIconButton>
-      <StudioIconButton label={t('studio:cue_review.previous')} disabled={!cues.length} data-review-step="" data-testid="studio-cue-review-previous" onClick={() => move(-1)}><ChevronUp /></StudioIconButton>
+      <StudioIconButton label={keyText(t('studio:cue_review.previous'))} disabled={!cues.length} data-review-step="" data-testid="studio-cue-review-previous" onClick={() => move(-1)}><ChevronUp /></StudioIconButton>
       <StudioIconButton label={t('studio:cue_review.next')} disabled={!cues.length} data-review-step="" data-testid="studio-cue-review-next" onClick={() => move(1)}><ChevronDown /></StudioIconButton>
       <StudioIconButton label={t('studio:cue_review.close')} data-testid="studio-cue-review-close" onClick={onClose}><X /></StudioIconButton>
     </div>

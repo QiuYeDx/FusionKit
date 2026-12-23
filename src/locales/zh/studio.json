@@ -288,6 +288,7 @@
     "vtt_payload_unsupported": "VTT 正文含复杂标记或时间戳，无法安全翻译"
   },
   "library": {
+    "transcribe_media": "转写音视频",
     "batch_actions": "批量操作",
     "import_hint": "把字幕文件拖到窗口任意位置即可导入，支持 SRT / LRC / VTT / ASS / SSA / SBV",
     "search": "搜索文档",

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { keyText } from "@/lib/key-text";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, ChevronDown, ChevronsDownUp, ChevronsUpDown, CircleHelp, FileStack, FilePlus2, FolderPlus, Languages, ListChecks, Loader2, Square, Trash2, Wand2 } from "lucide-react";
@@ -89,8 +90,8 @@ function ListHelp() {
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-[11.5px] leading-4">
           {HELP_ITEMS.map((item) => (
             <div key={item} className="contents">
-              <dt className="whitespace-nowrap text-[11px] text-background/65">{t(`list.help.${item}.keys`)}</dt>
-              <dd>{t(`list.help.${item}.desc`)}</dd>
+              <dt className="whitespace-nowrap text-[11px] text-background/65">{keyText(t(`list.help.${item}.keys`))}</dt>
+              <dd>{keyText(t(`list.help.${item}.desc`))}</dd>
             </div>
           ))}
         </dl>
