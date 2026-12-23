@@ -15,7 +15,7 @@ export function createAudioEditorApi(ipc: Pick<Electron.IpcRenderer, 'invoke'>, 
     save: request => call('save', request), peaks: request => call('peaks', request),
     preview: request => call('preview', request), stopPreview: () => call('stop-preview'),
     captions: request => call('captions', request), saveText: request => call('save-text', request),
-    directory: () => call('directory'),
+    directory: () => call('directory'), sourcePath: id => call('source-path', id),
     exportCopy: request => call('export', request), status: () => call('status'),
     cancel: () => call('cancel'), output: action => call('output', action),
   };

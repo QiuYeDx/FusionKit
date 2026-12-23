@@ -12,7 +12,7 @@ import {
   Sun,
 } from "lucide-react";
 import useThemeStore from "@/store/useThemeStore";
-import { ToolNameMap } from "@/constants/router";
+import { AUDIO_EDITOR_ROUTE, ToolNameMap, VIDEO_TRIMMER_ROUTE } from "@/constants/router";
 import { HELP_ROUTE } from "@/pages/Help/helpNavigation";
 import { motion, AnimatePresence } from "motion/react";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ import { ESCAPE_CONFIRM_MS, useToolPageEscape } from "@/pages/Tools/_shared/useT
 import { toast } from "@/utils/toast";
 
 /** Heavy editing pages: Escape goes back only when pressed twice. */
-const CONFIRM_ESCAPE = new Set(["/tools/subtitle/studio"]);
+const CONFIRM_ESCAPE = new Set<string>(["/tools/subtitle/studio", AUDIO_EDITOR_ROUTE, VIDEO_TRIMMER_ROUTE]);
 const confirmEscape = (pathname: string) => CONFIRM_ESCAPE.has(pathname);
 
 const BottomNavigation: React.FC = () => {

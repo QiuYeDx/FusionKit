@@ -13,6 +13,7 @@ import { useToolFileDropTarget } from "../../_shared/ui/ToolFileDropScope";
 import { ToolFilePickerSurface } from "../../_shared/ui/ToolFilePickerSurface";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { Arrive } from "../_shared/controls";
+import { ExportJump } from "../_shared/ExportJump";
 import { RecentButton, RecentPanel, useRecentEdits } from "../_shared/RecentEdits";
 import { UnsupportedTool } from "../_shared/UnsupportedTool";
 import { Workspace } from "./Workspace";
@@ -73,6 +74,7 @@ export default function AudioEditor() {
   const header = <ToolPageHeader meta={TOOL_META.audioEditor} title={t("editor.title")} description={t("editor.description")}
     right={project ? <>
       <RecentButton edits={edits} icon={<AudioLines />} disabled={busy || loading} open={item => void reopen(item)} />
+      <ExportJump disabled={loading || choose || !project.edit} />
       <Button size="sm" variant="outline" data-testid="editor-open" disabled={busy || loading} onClick={() => void open()}>
         {loading ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{t("editor.open")}
       </Button>

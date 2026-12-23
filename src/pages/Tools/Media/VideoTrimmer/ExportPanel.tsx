@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
-import { Download, FolderOpen } from "lucide-react";
+import { Captions as CaptionsIcon, Download, FolderOpen, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { clips, duration, formatTime, length, RATE, setName, slice, treated, type Edit, type Span } from "@/audio-editor/timeline";
@@ -9,6 +9,7 @@ import { copyIssue, lowerBound, reviewCount, planCuts, type Captions, type Mode,
 import { savedLength } from "@/media-editing/pace";
 import type { VideoDraft, VideoJob, VideoProject } from "@/media-editing/contract";
 import { GIF_RATES, GIF_SECONDS, GIF_WIDTHS, gifSize, isPlain, outputSize, SIZES, type Gif, type Size } from "@/media-editing/look";
+import { EXPORT_PANEL } from "../_shared/ExportJump";
 import { PieceNames } from "../_shared/PieceNames";
 import { showToast } from "@/utils/toast";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
@@ -16,6 +17,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DoneMark, JobBar } from "../_shared/controls";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
+import { VIDEO_TRIMMER_ROUTE } from "@/constants/router";
+import { useExportNotice } from "../_shared/useExportNotice";
+import { useTranscribe } from "../_shared/useTranscribe";
 import { settled } from "../_shared/settled";
 
 function KeyframePreview({ project, range }: { project: VideoProject; range: Span }) {
@@ -70,6 +74,13 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
   const { look } = draft;
   const issue = copy && plans.length ? isPlain(look) && !draft.edit.fadeIn && !draft.edit.fadeOut && (draft.audio === null || !treated(draft.edit)) ? copyIssue(project, plans, draft.audio) : "look"
     : gif && plans.some(plan => savedLength(plan.parts, look) > GIF_SECONDS * RATE) ? "long" : null;
+  /** What the source has and the result will not. */
+  const lost = [
+    project.audioTracks.length > 1 && t("trim.lostTracks", { count: project.audioTracks.length }),
+    project.embedded > 0 && t("trim.lostSubtitles", { count: project.embedded }),
+    project.chapters > 0 && t("trim.lostChapters", { count: project.chapters }),
+    project.hdr !== "none" && project.hdr + " · " + t("trim.hdrHint"),
+  ].filter(Boolean);
   const { parts, glue, names } = draft.edit;
   const pieces = useMemo(() => clips({ parts, glue, names }), [parts, glue, names]);
   const whole = outputSize(look, project), saved = gif ? gifSize(look, project, gifWidth) : outputSize(look, project, size);
@@ -87,6 +98,15 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
     void poll();
     return () => { live = false; clearTimeout(timer); };
   }, [api, busy, setBusy]);
+  const transcribe = useTranscribe();
+  useExportNotice(VIDEO_TRIMMER_ROUTE, busy, () => api.status());
+  async function output(action: "play" | "transcribe") {
+    stop();
+    try {
+      const paths = await api.output(action);
+      if (action === "transcribe") await transcribe(paths);
+    } catch { showToast(t("editor.outputError"), "error"); }
+  }
   async function start() {
     stop();
     try {
@@ -96,8 +116,9 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
       setConfirmed("");
     } catch { showToast(t("trim.exportError"), "error"); }
   }
+  const many = (job?.files.length ?? 0) > 4, videos = job?.files.filter(file => /\.(mp4|gif)$/i.test(file)).length;
   const delta = (n: number) => (n >= 0 ? "+" : "") + Math.round(n * 1000 / RATE) + " ms";
-  return <ToolPanel icon={Download} title={t("editor.export")} bodyClassName="p-3 text-xs"
+  return <ToolPanel id={EXPORT_PANEL} icon={Download} title={t("editor.export")} bodyClassName="p-3 text-xs"
     actions={busy ? <Button size="sm" variant="outline" className="tabular-nums" data-testid="trim-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.elapsed ?? 0} s</Button> :
       <Button size="sm" data-testid="trim-export" disabled={!plans.length || !!issue || (copy && confirmed !== signature)} onClick={() => void start()}>
         <Download />{t("editor.export")} · {formatTime(seconds)}
@@ -151,9 +172,8 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
     <div className="space-y-1 pt-3 leading-5 text-muted-foreground">
       {!copy && <p data-testid="trim-result" className="tabular-nums text-foreground">{t("look.result")} {saved.width} × {saved.height}{look.speed !== 100 && ` · ${look.speed / 100}×`}{look.paces.length > 0 && ` · ${t("look.own_speeds", { amount: look.paces.length })}`}{!gif && draft.audio !== null && look.volume !== 100 && ` · ${t("editor.volume")} ${look.volume}%`}</p>}
       <p>{gif ? t("trim.gifHint", { seconds: GIF_SECONDS }) : copy ? t("trim.copyHint") : t("trim.exactHint")}</p>
-      {!gif && <p>{t("trim.streams", { audio: project.audioTracks.length, subs: project.embedded, chapters: project.chapters })}
-        {" · HDR "}{project.hdr === "none" ? "—" : project.hdr + " · " + t("trim.hdrHint")}</p>}
-      {captions && !gif && <p>{t("trim.sidecars")} · {t("trim.review")} {reviews}</p>}
+      {!gif && lost.length > 0 && <p data-testid="trim-lost">{lost.join(" ")}</p>}
+      {captions && !gif && <p>{t("trim.sidecars")}{reviews > 0 && ` ${t("trim.reviewCount", { count: reviews })}`}</p>}
     </div>
     <DialogTransition transitionKey={scope === "split" && pieces.length > 1 ? "pieces" : ""} stageClassName="pt-3">
       {scope === "split" && pieces.length > 1 && <PieceNames pieces={pieces} stem={project.name.replace(/\.[^.]+$/, "") + "-裁剪"} extension={gif ? "gif" : "mp4"} lengthOf={copy ? undefined : clip => savedLength(slice(parts, clip.start, clip.end), look)} disabled={busy} onChange={(clip, text) => commit(setName(draft.edit, clip, text))} />}
@@ -181,9 +201,13 @@ export const ExportPanel = settled(function ExportPanel({ project, draft, commit
         : job?.cancelled ? <p role="status">{t("editor.cancelled")}</p>
         : job?.files.length ? <div data-testid="trim-outputs" className="flex flex-wrap items-center gap-1 border-t pt-2.5">
           <DoneMark />
-          {job.files.map((file, i) => <Button className="min-w-0 max-w-full" variant="ghost" size="sm" key={file} title={t("item.reveal")}
+          {many && <Button className="min-w-0 max-w-full" variant="ghost" size="sm" title={job.files.join("\n")}
+            onClick={() => void api.reveal(0).catch(() => showToast(t("editor.outputError"), "error"))}><FolderOpen />{t("editor.saved_pieces", { count: job.files.length })}</Button>}
+          {!many && job.files.map((file, i) => <Button className="min-w-0 max-w-full" variant="ghost" size="sm" key={file} title={t("item.reveal")}
             onClick={() => void api.reveal(i).catch(() => showToast(t("editor.outputError"), "error"))}><FolderOpen /><span className="truncate">{file}</span></Button>)}
           <span className="ml-auto tabular-nums text-muted-foreground">{job.elapsed} s</span>
+          {videos === 1 && <Button size="sm" variant="ghost" data-testid="trim-output-play" onClick={() => void output("play")}><Play />{t("item.play")}</Button>}
+          {job.files.some(file => /\.mp4$/i.test(file)) && <Button size="sm" variant="ghost" data-testid="trim-output-transcribe" onClick={() => void output("transcribe")}><CaptionsIcon />{t("item.transcribe")}</Button>}
         </div> : null}
     </DialogTransition>
   </ToolPanel>;

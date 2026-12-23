@@ -8,11 +8,13 @@ import { savedLength } from "@/media-editing/pace";
 import { BITRATES_KBPS, DEFAULT_BITRATE_KBPS, isLossyFormat, RECORDING_FORMATS } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { MEDIA_CONVERTER_ROUTE } from "@/constants/router";
-import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
+import { AUDIO_EDITOR_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { useExportNotice } from "../_shared/useExportNotice";
+import { useTranscribe } from "../_shared/useTranscribe";
 import { showToast } from "@/utils/toast";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { DoneMark, JobBar } from "../_shared/controls";
+import { EXPORT_PANEL } from "../_shared/ExportJump";
 import { PieceNames } from "../_shared/PieceNames";
 import { RECORDING_FORMAT_SHORT_NAMES } from "../AudioRecorder/labels";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
@@ -32,6 +34,7 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
 }) {
   const { t } = useTranslation("recorder");
   const navigate = useNavigate();
+  const transcribe = useTranscribe();
   const api = window.audioEditor!;
   const [job, setJob] = useState<Job | null>(null);
   const [{ format, bitrate }, setOutput] = useState(lastOutput);
@@ -64,6 +67,11 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
     return () => { live = false; clearTimeout(timer); };
   }, [api, busy, setBusy]);
 
+  useExportNotice(AUDIO_EDITOR_ROUTE, busy, async () => {
+    const job = await api.status();
+    return job && { ...job, running: !job.files && !job.failure && !job.cancelled };
+  });
+
   async function start() {
     stop();
     try {
@@ -77,15 +85,11 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
     try {
       const result = await api.output(action);
       if (result.itemId) navigate(MEDIA_CONVERTER_ROUTE, { state: { recordingItemId: result.itemId } });
-      if (result.paths) {
-        const added = await getStudioTranscriptionController().selectMediaFromPaths({ paths: result.paths });
-        if (!added?.matched) { showToast(t("toast.transcribe_busy"), "error"); return; }
-        navigate("/tools/subtitle/studio?view=transcription");
-      }
+      if (result.paths) await transcribe(result.paths);
     } catch { showToast(t("editor.outputError"), "error"); }
   }
 
-  return <ToolPanel title={t("editor.export")} icon={Download} bodyClassName="p-3"
+  return <ToolPanel id={EXPORT_PANEL} title={t("editor.export")} icon={Download} bodyClassName="p-3"
     actions={busy ? <Button size="sm" variant="outline" className="tabular-nums" data-testid="editor-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.progress}%</Button>
       : <Button size="sm" data-testid="editor-export" disabled={silent} onClick={() => void start()}><Download />{scope === "clips" ? t("editor.export_pieces", { count: pieces.length }) : <>{t("editor.export")} · {formatTime(saved)}</>}</Button>}>
     <div className="flex flex-wrap items-center gap-2">

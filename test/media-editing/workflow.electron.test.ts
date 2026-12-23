@@ -1,0 +1,90 @@
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, setAppearance, setWindowSize, settle, shellCalls, stubShell } from '../media-converter/helpers/media-ui';
+import { createTestRun } from '../support/testRun';
+
+/** Longer than Vitest waits by itself. */
+const soon = <T>(read: () => T) => expect.poll(read, { timeout: 12000, interval: 50 });
+const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1';
+describe.runIf(enabled)('the way through the editors in Electron', () => {
+  it('ends one thing after the other with Escape, keeps the tools in sight and goes on after saving', async () => {
+    const run = await createTestRun(path.resolve('test-results/editor-workflow'), 'flow-');
+    const file = await makeMedia(run, 'talk.mp4', [...lavfi.video({ size: '640x360', seconds: 12 }), ...lavfi.tone({ seconds: 12 }), '-c:v', 'mpeg4', '-q:v', '5', '-c:a', 'aac', '-shortest']);
+    const upright = await makeMedia(run, 'phone.mp4', [...lavfi.video({ size: '360x640', seconds: 12 }), '-c:v', 'mpeg4', '-q:v', '5']);
+    // The size the application opens with.
+    const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
+    const { page, app } = media;
+    page.setDefaultTimeout(15000);
+    const id = (name: string) => page.getByTestId(name);
+    const shot = async (name: string) => { await settle(page); await page.screenshot({ path: path.join(run, name + '.png'), scale: 'css' }); };
+    const away = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const select = async (from: string, to: string) => { for (const [name, value] of [['start', from], ['end', to]]) { await id('editor-' + name).fill(value); await id('editor-' + name).press('Enter'); } await away(); };
+    try {
+      await stubShell(app, run);
+      for (const [tool, picker, play] of [['trimmer', 'trim-picker', 'trim-play'], ['editor', 'editor-picker', 'editor-play']]) {
+        await setAppearance(page, { theme: 'light', language: 'zh', route: '/tools/media/' + tool });
+        await dropFiles(page, `[data-testid=${picker}]`, [file]);
+        await soon(() => id(play).isEnabled()).toBe(true);
+        await select('00:02.000', '00:05.000');
+        await id(play).click();
+        await soon(() => id(play).innerText()).toBe('暂停');
+        await away();
+        await page.keyboard.press('Escape');
+        await soon(() => id(play).innerText()).toBe('播放');
+        expect(await id('editor-selection').getAttribute('data-active')).toBe('true');
+        await page.keyboard.press('Escape');
+        await soon(() => id('editor-selection').getAttribute('data-active')).toBeNull();
+        await page.keyboard.press('Escape');
+        await page.getByText('再按一次 Esc').first().waitFor();
+        expect(page.url()).toContain(tool);
+        await page.keyboard.press('Escape');
+        await soon(() => page.url()).not.toContain(tool);
+      }
+
+      await setAppearance(page, { theme: 'light', language: 'zh', route: '/tools/media/trimmer' });
+      await select('00:02.000', '00:05.000');
+      await page.mouse.move(5, 300);
+      await settle(page);
+      const bar = (await id('editor-selection').boundingBox())!;
+      expect(bar.y + bar.height).toBeLessThanOrEqual(786);
+      await shot('first-screen');
+
+      await id('export-jump').click();
+      await soon(() => page.evaluate(() => (document.activeElement as HTMLElement).dataset.testid)).toBe('trim-export');
+      await soon(async () => { const box = (await id('trim-export').boundingBox())!; return box.y > 40 && box.y < 720; }).toBe(true);
+      await id('trim-export').click();
+      await id('trim-outputs').waitFor();
+      await shot('exported');
+      await id('trim-output-play').click();
+      await soon(async () => (await shellCalls(app)).filter(call => call.kind === 'openPath').map(call => path.basename(call.target))).toEqual(['talk-裁剪.mp4']);
+      await id('trim-output-transcribe').click();
+      await soon(() => page.url()).toContain('view=transcription');
+      await page.getByText('talk-裁剪.mp4').first().waitFor();
+
+      // Saving goes on when the page is left, and says so when it is done.
+      await setAppearance(page, { theme: 'light', language: 'zh', route: '/tools/media/trimmer' });
+      await id('trim-export').click();
+      await id('trim-cancel').waitFor();
+      await page.evaluate(() => { location.hash = '#/tools'; });
+      const notice = page.locator('[data-sonner-toast]', { hasText: '导出完成' });
+      await notice.waitFor();
+      await notice.getByRole('button', { name: '查看' }).click();
+      await id('trim-outputs').waitFor();
+
+      // The source itself can be transcribed where captions would be.
+      await id('caption-transcribe').click();
+      await soon(() => page.url()).toContain('view=transcription');
+      await page.getByText('talk.mp4').first().waitFor();
+
+      await setAppearance(page, { theme: 'dark', language: 'en', route: '/tools/media/trimmer' });
+      await dropFiles(page, '[data-testid=editor-timeline]', [upright]);
+      await page.getByText('phone.mp4', { exact: true }).first().waitFor();
+      await page.waitForTimeout(1500);
+      await shot('upright');
+      await setWindowSize(media, { width: 786, height: 640 });
+      expect(await hasHorizontalOverflow(page)).toBe(false);
+      await shot('small');
+      expect(media.errors).toEqual([]);
+    } catch (error) { await page.screenshot({ path: path.join(run, 'failed.png') }); console.log(page.url(), media.errors, media.mainLog.slice(-5)); throw error; } finally { await media.close(); }
+  }, 120000);
+});

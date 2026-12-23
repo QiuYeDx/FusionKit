@@ -136,6 +136,9 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       else if (e.code === "KeyB" && treated(edit)) setComparing(!original);
       // The delete key of a Mac keyboard is Backspace.
       else if (e.key === "Delete" || e.key === "Backspace") apply("delete");
+      // What is going on ends first; only then does Escape leave the page.
+      else if (e.key === "Escape" && playback.playing) toggle();
+      else if (e.key === "Escape" && hasSelection) setEdit({ ...edit, selection: point(cursor) });
       else return;
       e.preventDefault();
     }

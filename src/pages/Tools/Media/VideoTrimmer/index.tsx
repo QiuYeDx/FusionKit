@@ -19,6 +19,7 @@ import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { isMacRecorder } from "../AudioRecorder/labels";
 import { Arrive, ShortcutHints } from "../_shared/controls";
+import { ExportJump } from "../_shared/ExportJump";
 import { PlayIcon, SelectionBar } from "../_shared/SelectionBar";
 import { RecentButton, RecentPanel, useRecentEdits } from "../_shared/RecentEdits";
 import { UnsupportedTool } from "../_shared/UnsupportedTool";
@@ -86,6 +87,7 @@ export default function VideoTrimmer() {
   const header = <ToolPageHeader meta={TOOL_META.videoTrimmer} title={t("trim.title")} description={t("trim.description")}
     right={project ? <>
       <RecentButton edits={edits} icon={<FilmIcon />} disabled={busy || loading} open={item => void reopen(item)} />
+      <ExportJump disabled={loading} />
       <Button size="sm" variant="outline" data-testid="trim-open" disabled={busy || loading} onClick={() => void open()}>
         {loading ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{t("editor.open")}
       </Button>
@@ -257,6 +259,9 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
       // The delete key of a Mac keyboard is Backspace.
       else if (e.key === "Delete" || e.key === "Backspace") apply("delete");
       else if (e.key === "ArrowLeft" || e.key === "ArrowRight") step(e.key === "ArrowLeft" ? -1 : 1);
+      // What is going on ends first; only then does Escape leave the page.
+      else if (e.key === "Escape" && preview.playing) toggle();
+      else if (e.key === "Escape" && length(edit.selection)) setEdit({ ...edit, selection: point(cursor) });
       else return;
       e.preventDefault();
     }
@@ -292,7 +297,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
           {preview.media(toggle, blocked, { on: cropping, ratio: ratioOf(shape, project, look), change: crop, done: () => setCropping(false) })}
           {currentCue && !cropping && <div className="pointer-events-none absolute inset-x-3 bottom-9 line-clamp-3 text-center text-sm text-white"><span className="rounded-sm bg-black/75 box-decoration-clone px-1.5 py-0.5">{currentCue.text}</span></div>}
         </div>
-        <div inert={cropping} className={cn("relative min-w-0 overflow-hidden transition-opacity md:min-h-[300px]", cropping ? "opacity-0 duration-100 max-md:hidden" : "duration-300")}>
+        <div inert={cropping} className={cn("relative min-w-0 overflow-hidden transition-opacity md:min-h-[220px]", cropping ? "opacity-0 duration-100 max-md:hidden" : "duration-300")}>
           <CaptionPanel side id={id} api={api} captions={captions} setCaptions={setCaptions} streams={project.subtitles} cue={currentCue} playing={preview.playing}
             edit={edit} commit={commit} change={change} frames={frames} tempo={look} disabled={busy} stop={preview.stop} />
         </div>

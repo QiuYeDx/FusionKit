@@ -7,6 +7,8 @@ import type { Captions, Index, Mode, Scope } from "./timeline";
 export type Choice = { copy?: boolean; coverage?: Span; index: number; label: string };
 export type CaptionRequest = { id: string; stream?: number; clear?: boolean };
 export type TextApi = {
+  /** Where the open file is, to have it transcribed: Subtitle Studio takes paths. */
+  sourcePath(id: string): Promise<string>;
   captions(request: CaptionRequest): Promise<Captions | null>;
   saveText(request: { id: string; parts: Span[]; tempo?: Tempo }): Promise<string[]>;
 };
@@ -54,4 +56,6 @@ export interface TrimmerApi extends TextApi, RecentApi<VideoProject> {
   status(): Promise<VideoJob | null>;
   cancel(): Promise<void>;
   reveal(index: number): Promise<void>;
+  /** Plays the first video that was saved, or answers where the videos are. */
+  output(action: "play" | "transcribe"): Promise<string[]>;
 }

@@ -13,5 +13,6 @@ export function createTrimmerApi(ipc: Pick<Electron.IpcRenderer, 'invoke'>, file
     captions: request => call('captions', request), saveText: request => call('save-text', request),
     directory: () => call('directory'), start: request => call('start', request),
     status: () => call('status'), cancel: () => call('cancel'), reveal: index => call('reveal', index),
+    output: action => call('output', action), sourcePath: id => call('source-path', id),
   };
 }

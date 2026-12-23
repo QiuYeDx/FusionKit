@@ -64,7 +64,6 @@ describe.runIf(enabled)('trim preflight and shared clocks in Electron', () => {
       expect(await id('editor-duration').innerText()).toBe('00:00.040');
       await openRoute(page, '/tools/media/editor');
       await dropFiles(page, '[data-testid=editor-picker]', [delayed]);
-      await id('editor-track').first().click();
       await id('editor-video-clock').waitFor();
       expect(await id('editor-duration').innerText()).toBe('00:08.000');
       await stubDialogs(app, { files:[sub] });

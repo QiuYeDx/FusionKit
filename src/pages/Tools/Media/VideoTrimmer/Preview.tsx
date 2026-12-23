@@ -5,6 +5,7 @@ import { LoaderCircle, Play } from "lucide-react";
 import type { VideoDraft, VideoProject } from "@/media-editing/contract";
 import { lowerBound, nearest, snap, sourceAt } from "@/media-editing/timeline";
 import { cut, duration, fadeAt, formatTime, type Span } from "@/audio-editor/timeline";
+import { cn } from "@/lib/utils";
 import { showToast } from "@/utils/toast";
 import type { Crop } from "@/media-editing/look";
 import { Stage } from "./Stage";
@@ -95,7 +96,10 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   // Only over the player when it stands somewhere else.
   const covered = slow && !playing && shown !== source && still;
   const ready = shown >= 0 || !!still || playing;
-  const media = (toggle: () => void, disabled: boolean, crop: { on: boolean; ratio: number | null; change: (crop: Crop | null, done: boolean) => void; done: () => void }) => <div className="group/preview relative flex aspect-video max-h-[460px] w-full min-w-0 items-center justify-center overflow-hidden rounded-lg bg-black">
+  const media = (toggle: () => void, disabled: boolean, crop: { on: boolean; ratio: number | null; change: (crop: Crop | null, done: boolean) => void; done: () => void }) => <div
+    // In a low window the picture gives way, so that the timeline and what can be done with a selection stay in sight.
+    className={cn("group/preview relative flex aspect-video w-full min-w-0 items-center justify-center overflow-hidden rounded-lg bg-black transition-[max-height] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+      crop.on ? "max-h-[460px]" : "max-h-[clamp(220px,calc(100vh-600px),460px)]")}>
     <Stage picture={project} look={look} cropping={crop.on} ratio={crop.ratio} onCrop={crop.change} onDone={crop.done}>
       <div data-testid={ready ? "trim-frame" : undefined} data-shown={shown} data-mode={mode} role="img" aria-label={t("trim.frame")} className={"absolute inset-0 isolate transition-opacity duration-200 " + (ready ? "" : "opacity-0")}>
         <div ref={hold} className="absolute inset-0 isolate bg-black" />

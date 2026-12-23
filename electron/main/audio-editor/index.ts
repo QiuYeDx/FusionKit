@@ -147,7 +147,7 @@ export function registerAudioEditor(options: {
       }
       const video = !!info.video.length;
       const resume = previous?.fingerprint === key ? previous : null;
-      const track = resume ? tracks.find(t => t.index === resume.track) : !video && tracks.length === 1 ? tracks[0] : null;
+      const track = resume ? tracks.find(t => t.index === resume.track) : tracks.length === 1 ? tracks[0] : null;
       if (resume && (!track || !!resume.edit.stems !== !!linked || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
       const known = (marks?.length ? marks.map(ms => Math.round(ms * RATE / 1000)) : resume?.marks)?.filter(at => tracks.some(t => at < t.frames));
       const project: Project = { ...known?.length && { marks: known }, stemFrames: linked?.stemFrames, unlinked: !!config?.keepTracks && !linked,
@@ -247,6 +247,11 @@ export function registerAudioEditor(options: {
     return options.capturing() ? 'recording' : new Uint8Array(pcm);
   });
   handle('stop-preview', z.undefined(), () => preview?.abort());
+  handle('source-path', z.string().uuid(), async id => {
+    const session = current;
+    if (!session || session.project.id !== id || session.stamp !== await stamp(session.path)) throw new Error('Source changed');
+    return session.path;
+  });
   handle('directory', z.undefined(), async () => {
     const folder = await choose(true);
     if (folder && current) current.project.directory = folder;

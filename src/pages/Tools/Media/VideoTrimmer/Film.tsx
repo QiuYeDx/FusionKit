@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { formatTime, length, type Span } from "@/audio-editor/timeline";
 import type { VideoProject } from "@/media-editing/contract";
-import type { Look } from "@/media-editing/look";
+import { outputSize, type Look } from "@/media-editing/look";
 import { lowerBound, snap, sourceAt } from "@/media-editing/timeline";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import type { FilmProps } from "../AudioEditor/Waveform";
@@ -11,8 +11,8 @@ import { share } from "../_shared/morph";
 import type { PlayerMode, Player } from "./player";
 import { Thumbnails } from "./thumbnails";
 
-/** A tile is at least this wide, and at most twice. */
-const TILE = 96;
+/** A tile is at least this wide, and at most twice; upright pictures get narrower ones, or little of them would be seen. */
+const TILE = 96, NARROW = 52;
 const FADE_MS = 200;
 
 /** Tiles sit on round times of the source, so a zoom, a pan or a cut meets the same pictures again. */
@@ -44,7 +44,9 @@ export const Film = memo(function Film({ project, parts, look, mode, player, fra
     return () => { cancelAnimationFrame(next); made.close(); thumbnails.current = null; };
   }, [project, mode, player]);
 
-  const step = 2 ** Math.ceil(Math.log2(Math.max(1, goal.size / Math.max(1, width) * TILE)));
+  const { width: across, height: down } = outputSize(look, project);
+  const least = Math.max(NARROW, Math.min(TILE, TILE * across / down));
+  const step = 2 ** Math.ceil(Math.log2(Math.max(1, goal.size / Math.max(1, width) * least)));
   useEffect(() => {
     if (!width || !thumbnails.current) return;
     const timer = setTimeout(() => {
@@ -153,7 +155,7 @@ export const Film = memo(function Film({ project, parts, look, mode, player, fra
   }, [view, shape, project, parts]);
   return <div className="pointer-events-none absolute inset-0 select-none">
     <canvas ref={canvas} data-testid="trim-film" aria-hidden className="absolute inset-x-0 top-0 h-[calc(100%-1.25rem)] w-full bg-muted" />
-    {marks.map(mark => <i key={mark} title={t("trim.keys")} className="absolute bottom-1.5 size-1.5 -translate-x-1/2 rotate-45 bg-[var(--tool-media)]" style={{ left: mark * 100 + "%" }} />)}
+    {marks.map(mark => <i key={mark} title={t("trim.keys")} className={"absolute bottom-1.5 -translate-x-1/2 bg-[var(--tool-media)] " + (marks.length * 14 > width ? "h-1.5 w-px opacity-55" : "size-1.5 rotate-45")} style={{ left: mark * 100 + "%" }} />)}
     {pointed && createPortal(<div data-testid="trim-hover" className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full overflow-hidden rounded-lg border bg-card p-1 shadow-md"
       style={{ left: Math.min(window.innerWidth - 96, Math.max(96, pointed.x)), top: pointed.top - 26 }}>
       <canvas ref={card} className="block h-[90px] max-w-[176px] rounded-sm bg-black object-contain" />

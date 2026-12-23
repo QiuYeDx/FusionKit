@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Captions as Icon, Download, FilePlus2, Scissors, Search, X } from "lucide-react";
+import { Captions as Icon, Download, FilePlus2, Mic, Scissors, Search, X } from "lucide-react";
 import { formatTime, MAX_PARTS, withParts, type Edit } from "@/audio-editor/timeline";
 import { cueSelection, fromText, mapCaptions, type Captions, type Cue, type Mapped } from "@/media-editing/timeline";
 import type { Tempo } from "@/media-editing/pace";
@@ -12,6 +12,7 @@ import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { showToast } from "@/utils/toast";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
+import { useTranscribe } from "../_shared/useTranscribe";
 import { settled } from "../_shared/settled";
 import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 
@@ -48,6 +49,7 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
 }) {
   const { t } = useTranslation("recorder");
   const reduce = useReducedMotionPreference();
+  const transcribe = useTranscribe();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(new Set<number>());
@@ -132,7 +134,7 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
     {open}
     <StudioIconButton label={t("trim.removeText")} disabled={locked} onClick={() => void load(undefined, true)}><X /></StudioIconButton>
   </> : side ? null : open;
-  const summary = captions && <span className="text-[11px] text-muted-foreground" data-testid="caption-summary">{t("trim.review")} {counts.review} · {t("trim.removed")} {counts.removed}</span>;
+  const summary = captions && <span className="text-[11px] text-muted-foreground" data-testid="caption-summary" title={counts.review ? t("trim.reviewHint") : undefined}>{[t("trim.lines", { count: mapped.length }), counts.review && t("trim.review") + " " + counts.review, counts.removed && t("trim.removed") + " " + counts.removed].filter(Boolean).join(" · ")}</span>;
 
   const empty = <div className={cn("flex flex-wrap items-center gap-2 text-xs text-muted-foreground", side ? "h-full flex-col justify-center gap-3 px-6 py-8 text-center" : "p-3")}>
     {side && <Icon aria-hidden className="size-6 text-muted-foreground/60" />}
@@ -142,6 +144,8 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
       {streams?.map(s => <Button key={s.index} size="sm" variant="outline" data-testid="caption-embedded" className="min-w-0 max-w-full" disabled={locked} onClick={() => void load(s.index)}>
         <span className="truncate">{s.label}</span>
       </Button>)}
+      <Button size="sm" variant="ghost" data-testid="caption-transcribe" disabled={locked} title={t("trim.transcribeHint")}
+        onClick={() => { stop(); void api.sourcePath(id).then(path => transcribe([path])).catch(() => showToast(t("toast.transcribe_busy"), "error")); }}><Mic />{t("trim.transcribe")}</Button>
     </div>
   </div>;
   const body = captions ? <>

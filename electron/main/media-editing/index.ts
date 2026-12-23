@@ -281,6 +281,11 @@ export function registerVideoTrimmer(options: {
     await unchanged(session);
     return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts, request.tempo);
   });
+  handle('source-path', z.string().uuid(), async id => {
+    const session = resolve(id);
+    await unchanged(session);
+    return session.path;
+  });
   handle('directory', z.undefined(), async () => {
     const folder = await choose(true);
     if (folder && current) current.project.directory = folder;
@@ -326,6 +331,14 @@ export function registerVideoTrimmer(options: {
     const file = outputs[index];
     if (!file || await stamp(file.path) !== file.stamp) throw new Error('Missing output');
     shell.showItemInFolder(file.path);
+  });
+  handle('output', z.enum(['play', 'transcribe']), async action => {
+    // Captions are saved beside the videos.
+    const videos = outputs.filter(file => /\.(mp4|gif)$/i.test(file.path));
+    if (!videos.length) throw new Error('Missing output');
+    for (const file of videos) if (await stamp(file.path) !== file.stamp) throw new Error('Missing output');
+    if (action === 'play' && (options.capturing() || await shell.openPath(videos[0].path))) throw new Error('Playback unavailable');
+    return action === 'play' ? [] : videos.map(file => file.path);
   });
   return { async shutdown() {
     closed = true;
