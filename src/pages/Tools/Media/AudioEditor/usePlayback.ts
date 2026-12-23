@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Draft } from "@/audio-editor/contract";
-import { duration, length, PREVIEW, RATE, seam, treated, untreated, type Edit } from "@/audio-editor/timeline";
+import { duration, length, PREVIEW, RATE, seam, slice, treated, untreated, type Edit } from "@/audio-editor/timeline";
+import { Stretcher } from "@/audio-editor/stretch";
+import { heardAt, stretches } from "@/media-editing/pace";
 import { showToast } from "@/utils/toast";
 
 type Mode = "play" | "selection" | "seam";
@@ -56,26 +58,35 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean, 
       await audio.resume();
       if (context.current !== audio) return;
       let nextTime = 0;
+      // The saved file has the same sound: it goes through the same change of speed.
+      const list = stretches(slice(plan.edit.parts, plan.start, plan.end), plan.edit);
+      const changed = new Stretcher(channels, list), unchanged = both ? new Stretcher(channels, list) : null;
+      let given = 0;
       const queue = async (start: number) => {
         const end = Math.min(start + PREVIEW, plan.end);
-        const read = async (edit: Edit) => {
+        const read = async (edit: Edit, stretcher: Stretcher) => {
           const data = await window.audioEditor!.preview({ ...draft, edit, start, end });
           if (context.current !== audio) return null;
           if (data === "recording") { stop(); showToast(t("editor.recording"), "error"); return null; }
-          return bufferOf(data);
+          return stretcher.push(new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2), 32768);
         };
-        const bufferOf = (data: Uint8Array) => {
-          const samples = new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2);
-          const buffer = audio.createBuffer(channels, end - start, RATE);
+        const bufferOf = (samples: Float32Array) => {
+          const buffer = audio.createBuffer(channels, samples.length / channels, RATE);
           for (let channel = 0; channel < channels; channel++) {
             const values = buffer.getChannelData(channel);
-            for (let i = 0; i < values.length; i++) values[i] = samples[i * channels + channel] / 32768;
+            for (let i = 0; i < values.length; i++) values[i] = samples[i * channels + channel];
           }
           return buffer;
         };
-        const buffer = await read(plan.edit);
-        const other = buffer && both ? await read(untreated(plan.edit)) : null;
-        if (!buffer || both && !other) return;
+        const sound = await read(plan.edit, changed);
+        const compared = sound && unchanged ? await read(untreated(plan.edit), unchanged) : null;
+        if (!sound || unchanged && !compared) return;
+        // A change of speed can hold a very short piece back until it knows what follows.
+        if (!sound.length) { if (end < plan.end) await queue(end); else stop(); return; }
+        const buffer = bufferOf(sound);
+        const other = compared && bufferOf(compared);
+        const from = given;
+        given += buffer.length;
         const node = audio.createBufferSource();
         node.buffer = buffer;
         node.connect(result);
@@ -88,7 +99,7 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean, 
         const tick = () => {
           if (context.current !== audio) return;
           if (audio.currentTime >= at) {
-            const frame = Math.min(end, start + Math.round((audio.currentTime - at) * RATE));
+            const frame = Math.min(end, plan.start + heardAt(list, from + Math.round((audio.currentTime - at) * RATE)));
             setPosition(mode === "seam" && frame >= edit.selection.start ? frame + length(edit.selection) : frame);
           }
           if (audio.currentTime < at + buffer.duration) requestAnimationFrame(tick);

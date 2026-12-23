@@ -4,6 +4,8 @@ import path from 'node:path';
 import { isLossyFormat, roles, type Role } from '../../../src/audio-recorder/contract';
 import type { Format, Measured, Track } from '../../../src/audio-editor/contract';
 import { BLOCK, duration, length, levelAt, RATE, slice, timeline, type Edit, type Span } from '../../../src/audio-editor/timeline';
+import { isSteady, savedLength, stretches } from '../../../src/media-editing/pace';
+import { Stretcher } from '../../../src/audio-editor/stretch';
 import { curveAt, STEP } from '../../../src/audio-editor/loudness';
 import { denoise, LEAD, noiseProfile, TAIL } from './denoise';
 import { encoderArgs } from '../audio-recorder/finalize';
@@ -332,6 +334,12 @@ export async function render(input: Input, edit: Edit, window: Span): Promise<Bu
   return output;
 }
 
+function toPcm(samples: Float32Array) {
+  const pcm = Buffer.alloc(samples.length * 2);
+  for (let i = 0; i < samples.length; i++) pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(samples[i]))), i * 2);
+  return pcm;
+}
+
 export interface Output { format: Format; bitrate: number }
 export interface Piece extends Span { name?: string }
 
@@ -339,7 +347,11 @@ export interface Piece extends Span { name?: string }
 async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitrate }: Output, directory: string, prober: MediaProber,
   scratch: string[], progress: (part: number) => void) {
   const { signal, track, runtime } = input;
-  const bytes = length(range) * track.channels * 2;
+  // Of this stretch alone, whose time begins at its start.
+  const parts = slice(edit.parts, range.start, range.end);
+  const stretcher = isSteady(edit) ? null : new Stretcher(track.channels, stretches(parts, edit));
+  const frames = stretcher ? savedLength(parts, edit) : length(range);
+  const bytes = frames * track.channels * 2;
   const header = wavHeader({ sampleRate: RATE, channels: track.channels }, bytes);
   const spool = path.join(directory, '.fusionkit-editor-' + randomUUID() + '.partial');
   const target = format === 'wav' ? spool : spool + '.encoded';
@@ -350,7 +362,8 @@ async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitr
     for (let start = range.start; start < range.end; start += BLOCK) {
       signal.throwIfAborted();
       const end = Math.min(start + BLOCK, range.end);
-      await file.writeFile(await render(input, edit, { start, end }));
+      const sound = await render(input, edit, { start, end });
+      await file.writeFile(stretcher ? toPcm(stretcher.push(samplesOf(sound))) : sound);
       progress((end - range.start) / length(range) * (format === 'wav' ? 1 : 0.87));
     }
   } finally { await file.close(); }
@@ -360,13 +373,13 @@ async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitr
     const result = await runtime.run('ffmpeg', ['-hide_banner', '-nostdin', '-loglevel', 'error', '-n',
       '-f', 'wav', '-protocol_whitelist', 'file', '-i', 'file:' + spool, '-map_metadata', '-1',
       ...encoderArgs(format, bitrate), '-fs', String(bytes * 2 + 1024 * 1024), 'file:' + target],
-      { timeoutMs: Math.max(120000, Math.ceil(length(range) / RATE * 1000) + 60000), stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal });
+      { timeoutMs: Math.max(120000, Math.ceil(frames / RATE * 1000) + 60000), stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal });
     if (result.status !== 'closed' || result.exitCode !== 0 || result.timedOut || result.outputExceeded || result.aborted) throw new Error('Encoding failed');
     await rm(spool, { force: true });
   }
   const checked = await prober.probe(target);
   if (!checked.ok || checked.info.audio.length !== 1 || !checked.info.durationUs ||
-    Math.abs(checked.info.durationUs / 1e6 - length(range) / RATE) > (isLossyFormat(format) ? 0.15 : 0.001)) throw new Error('Invalid output');
+    Math.abs(checked.info.durationUs / 1e6 - frames / RATE) > (isLossyFormat(format) ? 0.15 : 0.001)) throw new Error('Invalid output');
   progress(1);
   return target;
 }

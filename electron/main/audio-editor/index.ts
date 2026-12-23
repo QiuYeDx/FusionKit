@@ -226,7 +226,7 @@ export function registerAudioEditor(options: {
     if (!project?.captions || project.track === null) throw new Error('Missing subtitles');
     const { session, verify } = resolve({ id: request.id, track: project.track, edit: { ...initialEdit(1), parts: request.parts } });
     await verify();
-    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts);
+    return exportText(project.directory ?? path.dirname(session.path), project.name, project.captions, request.parts, request.tempo);
   });
   handle('peaks', source.extend({ denoise: editSchema.shape.denoise.optional(), role: z.enum(roles).optional(), block: z.number().int().nonnegative().max(288000) }), async request => {
     const { session, input, verify } = resolve(request);

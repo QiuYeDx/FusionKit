@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Captions, Download, FolderOpen, Play, Shuffle } from "lucide-react";
 import { SCOPES, type Draft, type Format, type Job, type OutputAction, type Scope } from "@/audio-editor/contract";
-import { clips, duration, formatTime, length, setName, silent as isSilent, type Edit } from "@/audio-editor/timeline";
+import { clips, formatTime, length, setName, slice, silent as isSilent, type Edit } from "@/audio-editor/timeline";
+import { savedLength } from "@/media-editing/pace";
 import { BITRATES_KBPS, DEFAULT_BITRATE_KBPS, isLossyFormat, RECORDING_FORMATS } from "@/audio-recorder/contract";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -36,9 +37,11 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
   const [{ format, bitrate }, setOutput] = useState(lastOutput);
   const [wanted, setScope] = useState<Scope>("all");
   const selected = length(draft.edit.selection);
-  const { parts, glue, names } = draft.edit;
+  const { parts, glue, names, speed, paces } = draft.edit;
   const pieces = useMemo(() => clips({ parts, glue, names }), [parts, glue, names]);
   const scope = wanted === "selection" && !selected || wanted === "clips" && pieces.length < 2 ? "all" : wanted;
+  const { start: from, end: to } = draft.edit.selection;
+  const saved = useMemo(() => savedLength(scope === "selection" ? slice(parts, from, to) : parts, { speed, paces }), [scope, parts, from, to, speed, paces]);
   const stem = name.replace(/\.[^.]+$/, "");
   const choose = (next: { format: Format; bitrate: number }) => {
     setOutput(next);
@@ -84,7 +87,7 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
 
   return <ToolPanel title={t("editor.export")} icon={Download} bodyClassName="p-3"
     actions={busy ? <Button size="sm" variant="outline" className="tabular-nums" data-testid="editor-cancel" onClick={() => void api.cancel()}>{t("editor.cancel")} · {job?.progress}%</Button>
-      : <Button size="sm" data-testid="editor-export" disabled={silent} onClick={() => void start()}><Download />{scope === "clips" ? t("editor.export_pieces", { count: pieces.length }) : <>{t("editor.export")} · {formatTime(scope === "selection" ? selected : duration(parts))}</>}</Button>}>
+      : <Button size="sm" data-testid="editor-export" disabled={silent} onClick={() => void start()}><Download />{scope === "clips" ? t("editor.export_pieces", { count: pieces.length }) : <>{t("editor.export")} · {formatTime(saved)}</>}</Button>}>
     <div className="flex flex-wrap items-center gap-2">
       <Select disabled={busy} value={scope} onValueChange={v => setScope(SCOPES.find(s => s === v)!)}>
         <SelectTrigger size="sm" data-testid="editor-scope" aria-label={t("editor.scope")}><SelectValue /></SelectTrigger>

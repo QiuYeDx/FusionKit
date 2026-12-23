@@ -1,11 +1,6 @@
-import { z } from "zod";
-import { length, slice, spanSchema, timeline, type Span } from "../audio-editor/timeline";
+import { length, MAX_PACES, paceSchema, slice, speedSchema, timeline, validPaces, type Pace, type Span } from "../audio-editor/timeline";
 
-/** Stretches of the source with a speed of their own, in order and apart; everything else has the speed of the whole. */
-export const MAX_PACES = 64;
-export const speedSchema = z.number().int().min(25).max(400);
-export const paceSchema = spanSchema.extend({ speed: speedSchema });
-export type Pace = z.infer<typeof paceSchema>;
+export { MAX_PACES, paceSchema, speedSchema, validPaces, type Pace };
 export interface Tempo { speed: number; paces: Pace[] }
 export const steadyTempo = (speed: number): Tempo => ({ speed, paces: [] });
 
@@ -54,6 +49,19 @@ export function savedAt(list: Stretch[], time: number) {
   const stretch = list[low];
   return stretch ? stretch.at + Math.min(stretch.saved, Math.round((time - stretch.start) * 100 / stretch.speed)) : 0;
 }
+
+/** The moment of the edited timeline that is heard at a moment of the saved file. */
+export function heardAt(list: Stretch[], saved: number) {
+  let low = 0, high = list.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (list[middle].at + list[middle].saved <= saved) low = middle + 1;
+    else high = middle;
+  }
+  const stretch = list[low];
+  return stretch ? Math.min(stretch.end, stretch.start + Math.round((saved - stretch.at) * stretch.speed / 100)) : 0;
+}
+export const isSteady = ({ speed, paces }: Tempo) => speed === 100 && !paces.length;
 
 /** The speed at a moment of the source, in percent. */
 export function speedAt({ speed, paces }: Tempo, at: number) {
@@ -104,4 +112,3 @@ export function paceOf({ paces }: Tempo, parts: Span[], selection: Span): number
   }
   return found;
 }
-export const validPaces = (paces: Pace[], total: number) => paces.every((pace, i) => pace.start >= (paces[i - 1]?.end ?? 0) && pace.start < pace.end && pace.end <= total);

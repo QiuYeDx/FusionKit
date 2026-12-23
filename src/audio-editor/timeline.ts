@@ -15,6 +15,12 @@ const stemSchema = z.object({
 // Drafts from before 0.6.0 had a switch for a fixed 0.2 s fade.
 const fadeSchema = z.preprocess(value => value === true ? RATE / 5 : value === false ? 0 : value, z.number().int().min(0).max(MAX_FADE));
 const levelSchema = spanSchema.extend({ gain: z.number().int().min(0).max(200) });
+/** Stretches of the source with a speed of their own, in order and apart; everything else has the speed of the whole. */
+export const MAX_PACES = 64;
+export const speedSchema = z.number().int().min(25).max(400);
+export const paceSchema = spanSchema.extend({ speed: speedSchema });
+export type Pace = z.infer<typeof paceSchema>;
+export const validPaces = (paces: Pace[], total: number) => paces.every((pace, i) => pace.start >= (paces[i - 1]?.end ?? 0) && pace.start < pace.end && pace.end <= total);
 export const editSchema = z.object({
   stems: z.object({ system: stemSchema, input: stemSchema }).strict().optional(),
   parts: z.array(spanSchema).min(1).max(MAX_PARTS),
@@ -31,6 +37,9 @@ export const editSchema = z.object({
   denoise: z.object({ strength: z.enum(["light", "medium", "strong"]), sample: spanSchema }).strict().nullable().default(null),
   /** Evens the volume out by `even` percent and brings the whole to `target` LUFS. */
   leveling: z.object({ target: z.number().int().min(-36).max(-9), even: z.number().int().min(0).max(100) }).strict().nullable().default(null),
+  /** In percent, of the sound editor only: a video has its speed with its picture (`Look`). The timeline stays as long as the source. */
+  speed: speedSchema.default(100),
+  paces: z.array(paceSchema).max(MAX_PACES).default([]),
 }).strict();
 
 export type Span = z.infer<typeof spanSchema>;
@@ -46,7 +55,7 @@ export const initialEdit = (end: number, mix?: { system: number; input: number }
     input: { gain: mix.input, muted: false, silence: [] },
   } }),
   parts: [{ start: 0, end }], selection: point(0), cursor: 0,
-  gain: 100, muted: false, fadeIn: 0, fadeOut: 0, levels: [], glue: [], names: [], denoise: null, leveling: null,
+  gain: 100, muted: false, fadeIn: 0, fadeOut: 0, levels: [], glue: [], names: [], denoise: null, leveling: null, speed: 100, paces: [],
 });
 
 /** A noise sample: long enough to know the noise, short enough to be nothing else. */
@@ -59,6 +68,7 @@ export function validEdit(edit: Edit, frames: number) {
     s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames))) return false;
   if (edit.levels.some((s, i, list) => s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames)) return false;
   if (edit.denoise && !validSample(edit.denoise.sample, frames)) return false;
+  if (!validPaces(edit.paces, frames)) return false;
   return edit.parts.every((p, i, all) => p.start >= (all[i - 1]?.end ?? 0) && p.end > p.start && p.end <= frames)
     && edit.cursor <= total && length(edit.selection) >= 0 && edit.selection.end <= total;
 }

@@ -9,7 +9,7 @@ import { BLOCK, MAX_PARTS, RATE, clips, editSchema, initialEdit, spanSchema, tre
 import { audioCoverage } from './timing';
 import { copyIssue, lowerBound, MAX_FILES, planCuts } from '../../../src/media-editing/timeline';
 import { segment } from '../../../src/media-editing/segments';
-import { savedLength } from '../../../src/media-editing/pace';
+import { isSteady, savedLength } from '../../../src/media-editing/pace';
 import type { VideoDraft, VideoJob, VideoProject } from '../../../src/media-editing/contract';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
@@ -41,7 +41,7 @@ const HEARD = 8;
 const total = (project: VideoProject) => project.frames[project.frames.length - 1];
 function valid(project: VideoProject, { edit, audio, look }: Pick<VideoDraft, 'edit' | 'audio'> & { look?: VideoDraft['look'] }) {
   return (!look || validLook(look, project, total(project))) && (audio === null || project.audioTracks.some(a => a.index === audio)) && !edit.stems && !edit.muted &&
-    edit.gain === 100 && !edit.levels.length && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
+    edit.gain === 100 && !edit.levels.length && isSteady(edit) && validEdit(edit, total(project)) && validBoundaries(project, edit.parts);
 }
 
 export function registerVideoTrimmer(options: {

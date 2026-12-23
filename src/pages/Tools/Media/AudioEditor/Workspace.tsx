@@ -6,6 +6,10 @@ import { CaptionPanel } from "../VideoTrimmer/CaptionPanel";
 import { StemMixer } from "./StemMixer";
 import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, splitAt, treated, untreated, type Cut, type Edit } from "@/audio-editor/timeline";
 import { activeCue, sourceAt } from "@/media-editing/timeline";
+import { SPEEDS } from "@/media-editing/look";
+import { isSteady, paceOf, savedLength, setPace } from "@/media-editing/pace";
+import { cn } from "@/lib/utils";
+import { showToast } from "@/utils/toast";
 import { Button } from "@/components/ui/button";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -148,8 +152,14 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     const next = value === chosenLevel ? null : setLevel(edit, value);
     if (next) commit(next);
   }
+  function changePace(value: string) {
+    const next = setPace(edit, edit.parts, edit.selection, value === "whole" ? null : +value);
+    if (next) commit(next); else showToast(t("look.too_many_speeds"), "error");
+  }
   const pristine = !edit.stems && edit.parts.length === 1 && total === track.frames && edit.gain === 100 && !edit.muted
-    && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.names.length && !treated(edit);
+    && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.names.length && !treated(edit) && isSteady(edit);
+  const pace = useMemo(() => paceOf(edit, edit.parts, edit.selection), [edit]);
+  const labels = useMemo(() => edit.paces.map(({ start, end, speed }) => ({ start, end, text: speed / 100 + "×" })), [edit.paces]);
   const mod = isMacRecorder() ? "⌘" : "Ctrl";
   const source = sourceAt(edit.parts, cursor);
   const notices = [
@@ -173,7 +183,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         [[mod, "Z"], t("editor.undo")], [[mod, t("editor.key_wheel")], t("editor.key_zoom")], ...(treated(edit) ? [[["B"], t("sound.compare")] as [string[], string]] : []),
       ]}>{t("editor.autosaved")}</ShortcutHints>}>
       <div className="px-4 pt-3 pb-1.5">
-        <Waveform draft={{ ...draft, edit: shown }} curve={original ? undefined : sound.curve?.gains} marks={pauses.marks} flags={project.marks} cursor={cursor} change={next => setEdit({ ...next, levels: edit.levels, denoise: edit.denoise, leveling: edit.leveling })} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
+        <Waveform draft={{ ...draft, edit: shown }} curve={original ? undefined : sound.curve?.gains} marks={pauses.marks} flags={project.marks} labels={labels} cursor={cursor} change={next => setEdit({ ...next, levels: edit.levels, denoise: edit.denoise, leveling: edit.leveling })} stop={playback.stop} paused={busy || recording} leading={<div className="flex items-center gap-1">
           <StudioIconButton label={t("editor.rewind")} onClick={() => { playback.stop(); setEdit({ ...edit, cursor: 0 }); }}><SkipBack /></StudioIconButton>
           <Button size="sm" className="min-w-[76px]" data-testid="editor-play" data-mode={playback.playing ?? "idle"} disabled={blocked} onClick={toggle}>
             <PlayIcon playing={!!playback.playing} />{playback.playing ? t("editor.pause") : t("editor.play")}
@@ -216,6 +226,21 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
             </Select>
           </label>)}
         </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <label className="flex items-center gap-2 text-muted-foreground">{t("look.speed")}
+            <Select value={String(edit.speed)} onValueChange={value => commit({ ...edit, speed: +value })}>
+              <SelectTrigger size="sm" data-testid="editor-speed" className="text-xs tabular-nums text-foreground"><SelectValue /></SelectTrigger>
+              <SelectContent>{SPEEDS.map(value => <SelectItem key={value} value={String(value)}>{value / 100}×</SelectItem>)}</SelectContent>
+            </Select>
+          </label>
+          <label className={cn("flex items-center gap-2 text-muted-foreground transition-opacity duration-200", !hasSelection && "opacity-45")}>{t("look.selection_speed")}
+            <Select value={pace === undefined ? "" : String(pace ?? "whole")} disabled={!hasSelection} onValueChange={changePace}>
+              <SelectTrigger size="sm" data-testid="editor-pace" className="text-xs tabular-nums text-foreground"><SelectValue placeholder="—" /></SelectTrigger>
+              <SelectContent><SelectItem value="whole">{t("look.as_whole")}</SelectItem>{SPEEDS.map(value => <SelectItem key={value} value={String(value)}>{value / 100}×</SelectItem>)}</SelectContent>
+            </Select>
+          </label>
+          {!isSteady(edit) && <span data-testid="editor-result" className="tabular-nums text-muted-foreground">{t("look.result")} <span className="font-mono text-foreground">{formatTime(savedLength(edit.parts, edit))}</span></span>}
+        </div>
       </div>
       {track.clock && (track.clock.start !== 0 || track.clock.end !== track.frames) &&
         <p data-testid="editor-video-clock" className="px-4 pb-2.5 text-xs text-muted-foreground">{t("editor.videoClock")}</p>}
@@ -240,7 +265,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
       void playback.play("seam", next);
     }} />
     <CaptionPanel id={project.id} api={window.audioEditor!} captions={captions} setCaptions={setCaptions} cue={captions && activeCue(captions.cues, source)} playing={!!playback.playing}
-      edit={edit} commit={commit} change={setEdit} stop={playback.stop} disabled={busy} />
+      edit={edit} commit={commit} change={setEdit} stop={playback.stop} disabled={busy} tempo={edit} />
     <ExportPanel name={project.name} commit={commit} directory={directory} setDirectory={setDirectory} draft={draft} recording={recording} busy={busy} setBusy={setBusy} stop={playback.stop} />
   </>;
 }
