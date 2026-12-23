@@ -17,6 +17,11 @@ import type {
   MarkdownPresetConfig,
   MarkdownPresetComponentContext,
 } from "./markdown-types";
+import {
+  MarkdownLabelsContext,
+  resolveMarkdownRendererLabels,
+} from "./markdown-labels";
+import { MarkdownThemeStyleContext } from "./markdown-theme-context";
 import styles from "./markdown-renderer.module.css";
 
 function getSyntaxColor(
@@ -87,6 +92,33 @@ function getMermaidSurfaceTheme(
       };
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  Object.getPrototypeOf(value) === Object.prototype;
+
+function isDeepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return (
+      a.length === b.length && a.every((item, i) => isDeepEqual(item, b[i]))
+    );
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => key in b && isDeepEqual(a[key], b[key]))
+  );
+}
+
+/** 内容不变时保持同一个引用，让 `labels={{ ... }}` 这类内联写法也能命中 memo */
+function useStableValue<T>(value: T): T {
+  const ref = useRef(value);
+  if (!isDeepEqual(ref.current, value)) ref.current = value;
+  return ref.current;
+}
+
 /** MarkdownRendererCore 内部属性 */
 export interface MarkdownRendererCoreInternalProps
   extends MarkdownRendererCoreProps {
@@ -114,11 +146,14 @@ export function MarkdownRendererCore({
   components: componentOverrides,
   widgetRegistry,
   widgetContext,
-  codeBlock: codeBlockOverride,
+  codeBlock: codeBlockOverrideProp,
   enableHeadingIds: enableHeadingIdsOverride,
   enableRawHtml: enableRawHtmlOverride,
+  labels: labelsOverrideProp,
   preset,
 }: MarkdownRendererCoreInternalProps) {
+  const codeBlockOverride = useStableValue(codeBlockOverrideProp);
+  const labelsOverride = useStableValue(labelsOverrideProp);
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -131,6 +166,10 @@ export function MarkdownRendererCore({
 
   const enableHeadingIds = enableHeadingIdsOverride ?? preset.enableHeadingIds;
   const enableRawHtml = enableRawHtmlOverride ?? preset.enableRawHtml;
+  const labels = useMemo(
+    () => resolveMarkdownRendererLabels(labelsOverride),
+    [labelsOverride],
+  );
   const codeBlock = useMemo(() => {
     const overrideEntries = Object.entries(codeBlockOverride ?? {}).filter(
       ([, value]) => value !== undefined,
@@ -235,22 +274,41 @@ export function MarkdownRendererCore({
     [enableHeadingIds, headingIdByOffset],
   );
 
-  const presetComponentCtx: MarkdownPresetComponentContext = useMemo(
-    () => ({
+  // 组件映射只在 preset 变化时创建一次。它的每一项都是组件类型，一旦重建，
+  // React 会卸载并重新挂载全部内容：流式输出时图片会反复闪烁，滚动位置与选区也会丢失。
+  // 其余会变化的值通过 getter 在渲染时读取
+  const latestCtxRef = useRef<MarkdownPresetComponentContext>(null!);
+  latestCtxRef.current = {
+    isDarkRef,
+    getHeadingId,
+    codeBlock,
+    widgetRegistry,
+    widgetContext,
+    securityProfile: preset.securityProfile,
+    labels,
+  };
+  const presetComponents = useMemo(() => {
+    const ctx: MarkdownPresetComponentContext = {
       isDarkRef,
-      getHeadingId,
-      codeBlock,
-      widgetRegistry,
-      widgetContext,
-      securityProfile: preset.securityProfile,
-    }),
-    [getHeadingId, codeBlock, widgetRegistry, widgetContext, preset.securityProfile],
-  );
-
-  const presetComponents = useMemo(
-    () => preset.createComponents?.(presetComponentCtx) ?? {},
-    [preset, presetComponentCtx],
-  );
+      getHeadingId: (...args) => latestCtxRef.current.getHeadingId(...args),
+      get codeBlock() {
+        return latestCtxRef.current.codeBlock;
+      },
+      get widgetRegistry() {
+        return latestCtxRef.current.widgetRegistry;
+      },
+      get widgetContext() {
+        return latestCtxRef.current.widgetContext;
+      },
+      get securityProfile() {
+        return latestCtxRef.current.securityProfile;
+      },
+      get labels() {
+        return latestCtxRef.current.labels;
+      },
+    };
+    return preset.createComponents?.(ctx) ?? {};
+  }, [preset]);
 
   const components: Components = useMemo(
     () => ({
@@ -272,13 +330,17 @@ export function MarkdownRendererCore({
       className={`${styles.root} ${modeClass} min-w-0 max-w-full ${className}`}
       style={markdownThemeStyle}
     >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkCodeMeta]}
-        rehypePlugins={rehypePlugins}
-        components={components}
-      >
-        {content}
-      </ReactMarkdown>
+      <MarkdownThemeStyleContext.Provider value={markdownThemeStyle}>
+        <MarkdownLabelsContext.Provider value={labels}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkCodeMeta]}
+            rehypePlugins={rehypePlugins}
+            components={components}
+          >
+            {content}
+          </ReactMarkdown>
+        </MarkdownLabelsContext.Provider>
+      </MarkdownThemeStyleContext.Provider>
     </div>
   );
 }

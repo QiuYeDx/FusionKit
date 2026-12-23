@@ -61,6 +61,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { Tour, type TourStep } from "@/components/qiuye-ui/tour";
+import { useTourLabels } from "@/hooks/use-kit-labels";
 
 function SubtitleLanguageExtractor() {
   const { t } = useTranslation();
@@ -122,6 +123,7 @@ function SubtitleLanguageExtractor() {
     const timer = setTimeout(() => setTourOpen(true), 400);
     return () => clearTimeout(timer);
   }, []);
+  const tourLabels = useTourLabels();
   const tourSteps: TourStep[] = useMemo(
     () => [
       {
@@ -812,6 +814,7 @@ function SubtitleLanguageExtractor() {
 
       <Tour
         steps={tourSteps}
+        labels={tourLabels}
         open={tourOpen}
         onOpenChange={setTourOpen}
         onFinish={() => {

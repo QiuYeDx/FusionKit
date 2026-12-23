@@ -61,6 +61,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { Tour, type TourStep } from "@/components/qiuye-ui/tour";
+import { useTourLabels } from "@/hooks/use-kit-labels";
 
 function SubtitleConverter() {
   const { t } = useTranslation();
@@ -126,6 +127,7 @@ function SubtitleConverter() {
     const timer = setTimeout(() => setTourOpen(true), 400);
     return () => clearTimeout(timer);
   }, []);
+  const tourLabels = useTourLabels();
   const tourSteps: TourStep[] = useMemo(
     () => [
       {
@@ -844,6 +846,7 @@ function SubtitleConverter() {
 
       <Tour
         steps={tourSteps}
+        labels={tourLabels}
         open={tourOpen}
         onOpenChange={setTourOpen}
         onFinish={() => {

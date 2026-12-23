@@ -137,8 +137,8 @@ const BottomNavigation: React.FC = () => {
           buttonShape="circle"
           lightIcon={<Sun className="size-5" />}
           darkIcon={<Moon className="size-5" />}
-          lightLabel="切换到深色主题"
-          darkLabel="切换到浅色主题"
+          lightLabel={t("common:kit.theme.to_dark")}
+          darkLabel={t("common:kit.theme.to_light")}
           shape="circle"
           className="h-9 w-9 rounded-full dark:bg-background dark:hover:bg-accent"
         />

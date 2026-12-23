@@ -336,5 +336,56 @@
     "failed_toast": "Local transcription resources were not installed",
     "failed_toast_description": "Open the local resources to see why.",
     "open": "View"
+  },
+  "kit": {
+    "tour": {
+      "skip": "Skip",
+      "previous": "Back",
+      "next": "Next",
+      "done": "Done",
+      "step_status": "Step {{current}} of {{total}}",
+      "target_unavailable": "This part is not on screen right now. You can still go on or skip the tour.",
+      "preparing": "Getting ready"
+    },
+    "code": {
+      "expand": "Show all {{lines}} lines",
+      "collapse": "Show less",
+      "copy": "Copy to clipboard",
+      "copied": "Copied"
+    },
+    "image": {
+      "empty_named": "Image: {{alt}}",
+      "empty": "No image address",
+      "load_error": "The image could not be loaded",
+      "view_named": "View image: {{alt}}",
+      "view": "View image",
+      "close": "Close",
+      "previous": "Previous image",
+      "next": "Next image",
+      "position": "Image {{current}} of {{total}}"
+    },
+    "diagram": {
+      "loading": "Loading…",
+      "rendering": "Drawing…",
+      "invalid": "The Mermaid syntax is not valid",
+      "failed": "The Mermaid diagram could not be drawn",
+      "code": "Code",
+      "code_hint": "View source",
+      "preview": "Preview",
+      "preview_hint": "View preview",
+      "fullscreen": "Full screen",
+      "title": "Mermaid diagram",
+      "zoom_out": "Zoom out",
+      "zoom_in": "Zoom in",
+      "reset": "Reset view",
+      "exit": "Exit preview",
+      "hint_wheel": "Scroll to zoom",
+      "hint_drag": "Drag to move",
+      "hint_esc": "Esc to exit"
+    },
+    "theme": {
+      "to_dark": "Switch to the dark theme",
+      "to_light": "Switch to the light theme"
+    }
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Check, Copy } from "lucide-react";
 import { DualStateToggle } from "@/components/qiuye-ui/dual-state-toggle";
@@ -118,6 +118,23 @@ function getLanguageDisplayName(language: string): string | null {
 // CodeBlockPanel 组件
 // ============================================
 
+/** 复制成功提示的停留时长（毫秒） */
+const COPIED_DURATION = 2000;
+
+/** CodeBlockPanel 的界面文案 */
+export interface CodeBlockPanelLabels {
+  /** 复制按钮的提示与无障碍标签（未复制状态） */
+  copy: string;
+  /** 复制成功后的无障碍标签 */
+  copied: string;
+}
+
+/** CodeBlockPanel 默认界面文案 */
+export const DEFAULT_CODE_BLOCK_PANEL_LABELS: CodeBlockPanelLabels = {
+  copy: "复制到剪贴板",
+  copied: "已复制",
+};
+
 export interface CodeBlockPanelProps {
   /** 文件名标签（显示在面板顶部左侧） */
   filename?: string;
@@ -151,6 +168,8 @@ export interface CodeBlockPanelProps {
    * 可选值: "qiuvision" | "github" | "one" | "dracula" | "nord" | "vitesse" | "monokai"
    */
   colorTheme?: CodeBlockColorThemeName;
+  /** 界面文案（用于国际化），未传入的字段使用 `DEFAULT_CODE_BLOCK_PANEL_LABELS` */
+  labels?: Partial<CodeBlockPanelLabels>;
   /** 子元素（通常为 CodeBlock 组件） */
   children: React.ReactNode;
   /** 额外的 CSS 类名 */
@@ -200,24 +219,32 @@ export function CodeBlockPanel({
   showCopyButton = true,
   isDark = true,
   colorTheme = "github",
+  labels: labelsProp,
   children,
   className,
 }: CodeBlockPanelProps) {
   const [copied, setCopied] = useState(false);
+  const labels = { ...DEFAULT_CODE_BLOCK_PANEL_LABELS, ...labelsProp };
 
-  const handleCopyToggle = useCallback(
-    async (newActive: boolean) => {
-      if (!newActive || !code) return;
-      try {
-        await navigator.clipboard.writeText(code);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      } catch {
-        // 静默失败（如不支持 Clipboard API 时）
-      }
-    },
-    [code],
-  );
+  const resetTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(resetTimerRef.current), []);
+
+  // 提示期间再次点击会重新复制，并从这次点击开始重新计时
+  const handleCopy = useCallback(async () => {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = window.setTimeout(
+        () => setCopied(false),
+        COPIED_DURATION,
+      );
+    } catch {
+      // 静默失败（如不支持 Clipboard API 时）
+    }
+  }, [code]);
 
   const hasCopyButton = showCopyButton && !!code;
 
@@ -275,16 +302,16 @@ export function CodeBlockPanel({
             {hasCopyButton && (
               <DualStateToggle
                 active={copied}
-                onToggle={handleCopyToggle}
+                onToggle={handleCopy}
                 activeIcon={<Check className="cbp-check" strokeWidth={2} />}
                 inactiveIcon={<Copy strokeWidth={1.5} />}
                 effect="scale"
                 variant="ghost"
                 size="icon"
                 className="cbp-copy-btn size-7!"
-                title="复制到剪贴板"
-                activeLabel="已复制"
-                inactiveLabel="复制到剪贴板"
+                title={labels.copy}
+                activeLabel={labels.copied}
+                inactiveLabel={labels.copy}
                 transitionDuration={0.2}
               />
             )}
@@ -296,8 +323,8 @@ export function CodeBlockPanel({
         </div>
       </div>
 
-      {/* Panel 配色样式（通过 CSS 变量驱动，自动去重） */}
-      <style>{`
+      {/* Panel 配色样式（通过 CSS 变量驱动）。href + precedence 让 React 19 把它提升到 <head> 并按 href 去重 */}
+      <style href="qiuye-code-block-panel" precedence="default">{`
         .cbp-filename {
           color: var(--cbp-filename);
         }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { Tour, type TourStep } from "@/components/qiuye-ui/tour";
+import { useTourLabels } from "@/hooks/use-kit-labels";
 import { Button } from "@/components/ui/button";
 import { isShownLayer } from "@/lib/layers";
 
@@ -41,6 +42,7 @@ export function KnowledgeTour({ open, onOpenChange }: {
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation("knowledge");
+  const tourLabels = useTourLabels();
   const steps = useMemo<TourStep[]>(() => [
     {
       id: "collections",
@@ -81,6 +83,7 @@ export function KnowledgeTour({ open, onOpenChange }: {
   return <Tour
     animateSize
     steps={steps}
+    labels={tourLabels}
     open={open}
     onOpenChange={onOpenChange}
     onFinish={remember}

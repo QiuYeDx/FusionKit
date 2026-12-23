@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,12 @@ import { cn } from "@/lib/utils";
 type ButtonProps = React.ComponentProps<typeof Button>;
 
 /** 内置过渡效果预设名 */
-type ToggleEffectPreset = "fade" | "rotate" | "slide-up" | "slide-down" | "scale";
+type ToggleEffectPreset =
+  | "fade"
+  | "rotate"
+  | "slide-up"
+  | "slide-down"
+  | "scale";
 
 type MotionValues = Record<string, string | number>;
 
@@ -71,8 +76,10 @@ const EFFECT_PRESETS: Record<ToggleEffectPreset, ToggleEffectConfig> = {
 /*                                   Props                                    */
 /* -------------------------------------------------------------------------- */
 
-export interface DualStateToggleProps
-  extends Omit<ButtonProps, "onToggle" | "children"> {
+export interface DualStateToggleProps extends Omit<
+  ButtonProps,
+  "onToggle" | "children"
+> {
   /** 是否处于激活状态 */
   active: boolean;
   /** 状态切换回调 */
@@ -81,7 +88,11 @@ export interface DualStateToggleProps
   activeIcon: React.ReactNode;
   /** 非激活状态下显示的图标 */
   inactiveIcon: React.ReactNode;
-  /** 激活状态的无障碍标签 */
+  /**
+   * 激活状态的无障碍标签
+   *
+   * 两个标签都提供且不同时，状态由标签文案表达；否则按钮会自动带上 `aria-pressed`。
+   */
   activeLabel?: string;
   /** 非激活状态的无障碍标签 */
   inactiveLabel?: string;
@@ -95,7 +106,8 @@ export interface DualStateToggleProps
    * - `"square"` — 默认圆角矩形（shadcn/ui Button 原始圆角）
    * - `"circle"` — 纯圆形按钮（`rounded-full`）
    *
-   * 也可以忽略此属性，通过 `className` 自定义圆角
+   * 圆形模式会覆盖 Button 自身的圆角与 `corner-shape` 样式。
+   * 也可以忽略此属性，通过 `className` 或 `style` 自定义圆角。
    * @default "square"
    */
   shape?: "square" | "circle";
@@ -150,11 +162,11 @@ export interface DualStateToggleProps
  *
  * ## 按钮尺寸 & 图标尺寸
  *
- * 按钮尺寸遵循 shadcn/ui Button 规范：
- * - `size="icon"`（默认）→ 36px 方形，icon 自动 size-4（16px）
+ * 按钮尺寸由宿主项目的 shadcn/ui Button 决定（以下为 radix-nova，new-york 各大一档）：
+ * - `size="icon"`（默认）→ 32px 方形，icon 自动 size-4（16px）
  * - `size="icon-xs"` → 24px 方形，icon 自动 size-3（12px）
- * - `size="icon-sm"` → 32px 方形，icon 自动 size-4（16px）
- * - `size="icon-lg"` → 40px 方形，icon 自动 size-4（16px）
+ * - `size="icon-sm"` → 28px 方形，icon 自动 size-4（16px）
+ * - `size="icon-lg"` → 36px 方形，icon 自动 size-4（16px）
  *
  * Icon 尺寸由 Button 通过 `[&_svg:not([class*='size-'])]:size-4` 自动控制，
  * **不需要**在 icon 上手动添加 `h-* w-*`。若需自定义尺寸，使用 `size-*`
@@ -226,6 +238,7 @@ export const DualStateToggle = React.forwardRef<
     variant = "default",
     size = "icon",
     className,
+    style,
     onClick,
     ...buttonProps
   },
@@ -246,16 +259,32 @@ export const DualStateToggle = React.forwardRef<
   const motionAnimate = { ...baseAnimate, ...resolvedEffect.animate };
   const motionExit = { ...baseExit, ...resolvedEffect.exit };
 
+  // 文案已随状态切换时不再加 aria-pressed，避免读成“关闭，已按下”这类重复或矛盾的状态
+  const labelExpressesState = Boolean(
+    activeLabel && inactiveLabel && activeLabel !== inactiveLabel,
+  );
+
   return (
     <Button
       ref={ref}
+      type="button"
+      aria-pressed={labelExpressesState ? undefined : active}
       variant={variant}
       size={size}
       className={cn(
-        "relative transition-transform duration-150 active:scale-[0.97] cursor-pointer",
+        "relative cursor-pointer transition duration-150 active:scale-[0.97] motion-reduce:active:scale-100",
         shape === "circle" && "rounded-full",
-        className
+        className,
       )}
+      style={
+        shape === "circle"
+          ? ({
+              ...style,
+              borderRadius: "9999px",
+              cornerShape: "round",
+            } as React.CSSProperties)
+          : style
+      }
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented) return;
@@ -263,36 +292,37 @@ export const DualStateToggle = React.forwardRef<
       }}
       {...buttonProps}
     >
-      <AnimatePresence mode="popLayout" initial={false}>
-        {active ? (
-          <motion.span
-            key="dual-toggle-active"
-            initial={motionInitial}
-            animate={motionAnimate}
-            exit={motionExit}
-            transition={{ duration: transitionDuration }}
-            className="flex items-center justify-center"
-          >
-            {activeIcon}
-          </motion.span>
-        ) : (
-          <motion.span
-            key="dual-toggle-inactive"
-            initial={motionInitial}
-            animate={motionAnimate}
-            exit={motionExit}
-            transition={{ duration: transitionDuration }}
-            className="flex items-center justify-center"
-          >
-            {inactiveIcon}
-          </motion.span>
-        )}
-      </AnimatePresence>
+      {/* 系统开启“减弱动态效果”时跳过位移、旋转与缩放，只保留淡入淡出 */}
+      <MotionConfig reducedMotion="user">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {active ? (
+            <motion.span
+              key="dual-toggle-active"
+              initial={motionInitial}
+              animate={motionAnimate}
+              exit={motionExit}
+              transition={{ duration: transitionDuration }}
+              className="flex items-center justify-center"
+            >
+              {activeIcon}
+            </motion.span>
+          ) : (
+            <motion.span
+              key="dual-toggle-inactive"
+              initial={motionInitial}
+              animate={motionAnimate}
+              exit={motionExit}
+              transition={{ duration: transitionDuration }}
+              className="flex items-center justify-center"
+            >
+              {inactiveIcon}
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </MotionConfig>
 
       {(activeLabel || inactiveLabel) && (
-        <span className="sr-only">
-          {active ? activeLabel : inactiveLabel}
-        </span>
+        <span className="sr-only">{active ? activeLabel : inactiveLabel}</span>
       )}
     </Button>
   );

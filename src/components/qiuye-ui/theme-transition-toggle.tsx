@@ -18,11 +18,15 @@ type ViewTransitionLike = {
 };
 
 type DocumentWithViewTransition = Document & {
-  startViewTransition?: (callback: () => void | Promise<void>) => ViewTransitionLike;
+  startViewTransition?: (
+    callback: () => void | Promise<void>,
+  ) => ViewTransitionLike;
 };
 
 type ThemeTransitionLayer = "new" | "old";
 type PolygonTransitionShape = "star" | "diamond" | "hexagon";
+type ViewportEdge = "top" | "right" | "bottom" | "left";
+type ViewportCorner = "top-left" | "top-right" | "bottom-right" | "bottom-left";
 
 const ELLIPSE_Y_RATIO = 0.72;
 const STAR_INNER_RADIUS_RATIO = 0.46;
@@ -33,6 +37,8 @@ const POLYGON_COVER_MULTIPLIERS: Record<PolygonTransitionShape, number> = {
 };
 const DEFAULT_TRANSITION_DURATION = 580;
 const DEFAULT_TRANSITION_EASING = "cubic-bezier(0.17,0.84,0.44,1)";
+let activeThemeViewTransition: ViewTransitionLike | undefined;
+let activeThemeClipPathAnimation: Animation | undefined;
 
 /** 主题切换时的几何揭幕形状 */
 export type ThemeTransitionShape =
@@ -47,6 +53,15 @@ export type ThemeTransitionDirection = "auto" | "enter" | "exit";
 
 /** 主题切换动画的时间预设 */
 export type ThemeTransitionTiming = "spring" | "smooth";
+
+/** 主题切换时的几何过渡效果 */
+export type ThemeTransitionEffect = "reveal" | "wipe" | "split" | "diagonal";
+
+/** 边缘扫入与轴线展开的运动轴向 */
+export type ThemeTransitionAxis = "auto" | "horizontal" | "vertical";
+
+/** 对角揭幕使用的视口角 */
+export type ThemeTransitionCorner = "auto" | ViewportCorner;
 
 /** 计算揭幕动画起点时可使用的来源 */
 export type ThemeTransitionOrigin =
@@ -85,7 +100,31 @@ export interface ThemeTransitionOptions {
    */
   timing?: ThemeTransitionTiming;
   /**
-   * 揭幕形状
+   * 几何过渡效果
+   * - `"reveal"`：从触发点按 shape 扩散或收束
+   * - `"wipe"`：从离触发点最近的视口边缘扫入或扫出
+   * - `"split"`：从穿过触发点的轴线向两侧展开或收拢
+   * - `"diagonal"`：从离触发点最近的视口角做对角揭幕
+   * @default "reveal"
+   */
+  transitionEffect?: ThemeTransitionEffect;
+  /**
+   * 边缘扫入与轴线展开的运动轴向
+   * - `"auto"`：根据触发点离视口边缘的距离自动选择
+   * - `"horizontal"`：沿水平方向从左右边缘扫入，或从轴线向左右展开
+   * - `"vertical"`：沿垂直方向从上下边缘扫入，或从轴线向上下展开
+   * @default "auto"
+   */
+  transitionAxis?: ThemeTransitionAxis;
+  /**
+   * 对角揭幕使用的视口角
+   * - `"auto"`：根据触发点自动选择最近的视口角
+   * - 其余值：固定从指定视口角揭幕或向该角收拢
+   * @default "auto"
+   */
+  transitionCorner?: ThemeTransitionCorner;
+  /**
+   * reveal 过渡使用的揭幕形状
    * - `"circle"`：圆形揭幕
    * - `"ellipse"`：椭圆揭幕
    * - `"star"`：五角星揭幕
@@ -114,7 +153,7 @@ export interface ThemeTransitionOptions {
    */
   themeClassName?: string | null;
   /**
-   * 额外覆盖半径，避免大屏和缩放场景下边角露白
+   * reveal 过渡的额外覆盖半径，避免大屏和缩放场景下边角露白
    * @default 48
    */
   extraRadius?: number;
@@ -130,8 +169,10 @@ export interface ThemeTransitionOptions {
 }
 
 /** useThemeTransition Hook 的配置 */
-export interface UseThemeTransitionOptions
-  extends Omit<ThemeTransitionOptions, "updateTheme" | "origin"> {
+export interface UseThemeTransitionOptions extends Omit<
+  ThemeTransitionOptions,
+  "updateTheme" | "origin"
+> {
   /** 触发主题切换的 DOM 更新函数 */
   updateTheme: () => void;
   /**
@@ -143,7 +184,8 @@ export interface UseThemeTransitionOptions
 
 /** ThemeTransitionToggle 组件的属性 */
 export interface ThemeTransitionToggleProps
-  extends Omit<
+  extends
+    Omit<
       DualStateToggleProps,
       | "active"
       | "onToggle"
@@ -198,9 +240,7 @@ function shouldReduceMotion() {
   );
 }
 
-function getRefCurrent(
-  origin: ThemeTransitionOrigin,
-): HTMLElement | undefined {
+function getRefCurrent(origin: ThemeTransitionOrigin): HTMLElement | undefined {
   if (
     typeof origin === "object" &&
     "current" in origin &&
@@ -284,11 +324,79 @@ function getViewportSize() {
   };
 }
 
-function getCircleCoverRadius(x: number, y: number, extraRadius: number) {
-  if (typeof window === "undefined") return extraRadius;
+/**
+ * 把布局视口中的 CSS 像素换算为裁剪参考框百分比。
+ *
+ * View Transition 快照的合成层与页面布局视口可能使用不同的设备像素比例；
+ * 使用相对坐标可让圆心与半径始终跟随伪元素的实际参考框缩放。
+ */
+function toClipPercentage(value: number, reference: number) {
+  if (
+    !Number.isFinite(value) ||
+    !Number.isFinite(reference) ||
+    reference <= 0
+  ) {
+    return 0;
+  }
 
-  const { width, height } = getViewportSize();
+  return (value / reference) * 100;
+}
 
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function getNearestViewportEdge(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  transitionAxis: ThemeTransitionAxis,
+): ViewportEdge {
+  const pointX = clamp(x, 0, width);
+  const pointY = clamp(y, 0, height);
+  const horizontalDistances: Array<{
+    edge: ViewportEdge;
+    distance: number;
+  }> = [
+    { edge: "left", distance: pointX },
+    { edge: "right", distance: width - pointX },
+  ];
+  const verticalDistances: Array<{ edge: ViewportEdge; distance: number }> = [
+    { edge: "top", distance: pointY },
+    { edge: "bottom", distance: height - pointY },
+  ];
+  const distances =
+    transitionAxis === "horizontal"
+      ? horizontalDistances
+      : transitionAxis === "vertical"
+        ? verticalDistances
+        : [...horizontalDistances, ...verticalDistances];
+
+  return distances.reduce((nearest, current) =>
+    current.distance < nearest.distance ? current : nearest,
+  ).edge;
+}
+
+function getNearestViewportCorner(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): ViewportCorner {
+  const horizontal = x <= width / 2 ? "left" : "right";
+  const vertical = y <= height / 2 ? "top" : "bottom";
+
+  return `${vertical}-${horizontal}` as ViewportCorner;
+}
+
+function getCircleCoverRadius(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  extraRadius: number,
+) {
   return (
     Math.max(
       Math.hypot(x, y),
@@ -299,12 +407,13 @@ function getCircleCoverRadius(x: number, y: number, extraRadius: number) {
   );
 }
 
-function getEllipseCoverRadii(x: number, y: number, extraRadius: number) {
-  if (typeof window === "undefined") {
-    return { radiusX: extraRadius, radiusY: extraRadius };
-  }
-
-  const { width, height } = getViewportSize();
+function getEllipseCoverRadii(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  extraRadius: number,
+) {
   const requiredRadiusX = Math.max(
     Math.hypot(x, y / ELLIPSE_Y_RATIO),
     Math.hypot(width - x, y / ELLIPSE_Y_RATIO),
@@ -319,7 +428,9 @@ function getEllipseCoverRadii(x: number, y: number, extraRadius: number) {
   };
 }
 
-function isPolygonShape(shape: ThemeTransitionShape): shape is PolygonTransitionShape {
+function isPolygonShape(
+  shape: ThemeTransitionShape,
+): shape is PolygonTransitionShape {
   return shape === "star" || shape === "diamond" || shape === "hexagon";
 }
 
@@ -347,10 +458,7 @@ function getPolygonPoints(shape: PolygonTransitionShape) {
   });
 }
 
-function getPolygonCoverRadii(
-  shape: PolygonTransitionShape,
-  radius: number,
-) {
+function getPolygonCoverRadii(shape: PolygonTransitionShape, radius: number) {
   const coverRadius = radius * POLYGON_COVER_MULTIPLIERS[shape];
 
   return {
@@ -364,36 +472,42 @@ function getClipPathValue({
   y,
   radiusX,
   radiusY,
+  width,
+  height,
   shape,
 }: {
   x: number;
   y: number;
   radiusX: number;
   radiusY: number;
+  width: number;
+  height: number;
   shape: ThemeTransitionShape;
 }) {
+  const centerX = toClipPercentage(x, width);
+  const centerY = toClipPercentage(y, height);
+
   if (shape === "ellipse") {
-    return `ellipse(${radiusX}px ${radiusY}px at ${x}px ${y}px)`;
+    return `ellipse(${toClipPercentage(radiusX, width)}% ${toClipPercentage(radiusY, height)}% at ${centerX}% ${centerY}%)`;
   }
 
   if (isPolygonShape(shape)) {
     const points = getPolygonPoints(shape)
       .map(([pointX, pointY]) => {
-        return `${x + pointX * radiusX}px ${y + pointY * radiusY}px`;
+        return `${toClipPercentage(x + pointX * radiusX, width)}% ${toClipPercentage(y + pointY * radiusY, height)}%`;
       })
       .join(", ");
 
     return `polygon(${points})`;
   }
 
-  return `circle(${radiusX}px at ${x}px ${y}px)`;
+  const circleReferenceRadius = Math.hypot(width, height) / Math.SQRT2;
+
+  return `circle(${toClipPercentage(radiusX, circleReferenceRadius)}% at ${centerX}% ${centerY}%)`;
 }
 
 function waitForNextPaint() {
-  if (
-    typeof window === "undefined" ||
-    document.visibilityState === "hidden"
-  ) {
+  if (typeof window === "undefined" || document.visibilityState === "hidden") {
     return Promise.resolve();
   }
 
@@ -407,24 +521,107 @@ function waitForNextPaint() {
 function getClipPathKeyframes({
   x,
   y,
+  width,
+  height,
   radiusX,
   radiusY,
   shape,
+  transitionEffect,
+  transitionAxis,
+  transitionCorner,
   layer,
 }: {
   x: number;
   y: number;
+  width: number;
+  height: number;
   radiusX: number;
   radiusY: number;
   shape: ThemeTransitionShape;
+  transitionEffect: ThemeTransitionEffect;
+  transitionAxis: ThemeTransitionAxis;
+  transitionCorner: ThemeTransitionCorner;
   layer: ThemeTransitionLayer;
 }) {
-  const zero = getClipPathValue({ x, y, radiusX: 0, radiusY: 0, shape });
-  const full = getClipPathValue({ x, y, radiusX, radiusY, shape });
+  const edge = getNearestViewportEdge(x, y, width, height, transitionAxis);
+  const pointX = clamp(x, 0, width);
+  const pointY = clamp(y, 0, height);
+  let hidden: string;
+  let visible: string;
+
+  if (transitionEffect === "wipe") {
+    const hiddenInsets: Record<ViewportEdge, string> = {
+      top: "inset(0% 0% 100% 0%)",
+      right: "inset(0% 0% 0% 100%)",
+      bottom: "inset(100% 0% 0% 0%)",
+      left: "inset(0% 100% 0% 0%)",
+    };
+
+    hidden = hiddenInsets[edge];
+    visible = "inset(0% 0% 0% 0%)";
+  } else if (transitionEffect === "split") {
+    const leftInset = toClipPercentage(pointX, width);
+    const rightInset = toClipPercentage(width - pointX, width);
+    const topInset = toClipPercentage(pointY, height);
+    const bottomInset = toClipPercentage(height - pointY, height);
+
+    hidden =
+      edge === "left" || edge === "right"
+        ? `inset(0% ${rightInset}% 0% ${leftInset}%)`
+        : `inset(${topInset}% 0% ${bottomInset}% 0%)`;
+    visible = "inset(0% 0% 0% 0%)";
+  } else if (transitionEffect === "diagonal") {
+    const corner =
+      transitionCorner === "auto"
+        ? getNearestViewportCorner(x, y, width, height)
+        : transitionCorner;
+    const diagonalPaths: Record<
+      ViewportCorner,
+      { hidden: string; visible: string }
+    > = {
+      "top-left": {
+        hidden: "polygon(0% 0%, 0% 0%, 0% 0%)",
+        visible: "polygon(0% 0%, 202% 0%, 0% 202%)",
+      },
+      "top-right": {
+        hidden: "polygon(100% 0%, 100% 0%, 100% 0%)",
+        visible: "polygon(100% 0%, -102% 0%, 100% 202%)",
+      },
+      "bottom-right": {
+        hidden: "polygon(100% 100%, 100% 100%, 100% 100%)",
+        visible: "polygon(100% 100%, -102% 100%, 100% -102%)",
+      },
+      "bottom-left": {
+        hidden: "polygon(0% 100%, 0% 100%, 0% 100%)",
+        visible: "polygon(0% 100%, 0% -102%, 202% 100%)",
+      },
+    };
+
+    ({ hidden, visible } = diagonalPaths[corner]);
+  } else {
+    hidden = getClipPathValue({
+      x,
+      y,
+      radiusX: 0,
+      radiusY: 0,
+      width,
+      height,
+      shape,
+    });
+    visible = getClipPathValue({
+      x,
+      y,
+      radiusX,
+      radiusY,
+      width,
+      height,
+      shape,
+    });
+  }
 
   return layer === "old"
-    ? [{ clipPath: full }, { clipPath: zero }]
-    : [{ clipPath: zero }, { clipPath: full }];
+    ? [{ clipPath: visible }, { clipPath: hidden }]
+    : [{ clipPath: hidden }, { clipPath: visible }];
 }
 
 function getTransitionLayer(
@@ -473,7 +670,6 @@ function createViewTransitionStyle(layer: ThemeTransitionLayer) {
   animation: none !important;
   mix-blend-mode: normal !important;
   backface-visibility: hidden;
-  will-change: clip-path;
 }
 
 ::view-transition-old(root) {
@@ -482,6 +678,10 @@ function createViewTransitionStyle(layer: ThemeTransitionLayer) {
 
 ::view-transition-new(root) {
   z-index: ${layer === "new" ? 2 : 1};
+}
+
+::view-transition-${layer}(root) {
+  will-change: clip-path;
 }
 `;
   document.head.appendChild(style);
@@ -515,6 +715,9 @@ export async function runThemeViewTransition({
   duration = DEFAULT_TRANSITION_DURATION,
   easing = DEFAULT_TRANSITION_EASING,
   timing = "spring",
+  transitionEffect = "reveal",
+  transitionAxis = "auto",
+  transitionCorner = "auto",
   shape = "circle",
   direction = "auto",
   isDark = false,
@@ -539,20 +742,26 @@ export async function runThemeViewTransition({
   }
 
   const { x, y } = getPointFromOrigin(origin);
-  const circleRadius = getCircleCoverRadius(x, y, extraRadius);
+  const { width, height } = getViewportSize();
+  const circleRadius = getCircleCoverRadius(x, y, width, height, extraRadius);
   const { radiusX, radiusY } =
     shape === "ellipse"
-      ? getEllipseCoverRadii(x, y, extraRadius)
+      ? getEllipseCoverRadii(x, y, width, height, extraRadius)
       : isPolygonShape(shape)
         ? getPolygonCoverRadii(shape, circleRadius)
-      : { radiusX: circleRadius, radiusY: circleRadius };
+        : { radiusX: circleRadius, radiusY: circleRadius };
   const layer = getTransitionLayer(direction, isDark);
   const keyframes = getClipPathKeyframes({
     x,
     y,
+    width,
+    height,
     radiusX,
     radiusY,
     shape,
+    transitionEffect,
+    transitionAxis,
+    transitionCorner,
     layer,
   });
   const pseudoElement =
@@ -560,6 +769,9 @@ export async function runThemeViewTransition({
       ? "::view-transition-old(root)"
       : "::view-transition-new(root)";
   const documentWithTransition = document as DocumentWithViewTransition;
+
+  activeThemeClipPathAnimation?.cancel();
+  activeThemeViewTransition?.skipTransition();
   const style = createViewTransitionStyle(layer);
   let clipPathAnimation: Animation | undefined;
 
@@ -577,6 +789,19 @@ export async function runThemeViewTransition({
     return;
   }
 
+  activeThemeViewTransition = transition;
+  let didRequestFinish = false;
+  const finishOnResize = () => {
+    if (didRequestFinish) return;
+    didRequestFinish = true;
+    clipPathAnimation?.cancel();
+    transition.skipTransition();
+  };
+  window.addEventListener("resize", finishOnResize, { once: true });
+  window.visualViewport?.addEventListener("resize", finishOnResize, {
+    once: true,
+  });
+
   try {
     await transition.ready;
 
@@ -586,17 +811,23 @@ export async function runThemeViewTransition({
       fill: "both",
       pseudoElement,
     });
+    activeThemeClipPathAnimation = clipPathAnimation;
 
-    await Promise.allSettled([
-      transition.finished,
-      clipPathAnimation.finished,
-    ]);
+    await Promise.allSettled([transition.finished, clipPathAnimation.finished]);
   } catch {
     await transition.updateCallbackDone.catch(() => undefined);
   } finally {
+    window.removeEventListener("resize", finishOnResize);
+    window.visualViewport?.removeEventListener("resize", finishOnResize);
     await waitForNextPaint();
     clipPathAnimation?.cancel();
     style.remove();
+    if (activeThemeViewTransition === transition) {
+      activeThemeViewTransition = undefined;
+    }
+    if (activeThemeClipPathAnimation === clipPathAnimation) {
+      activeThemeClipPathAnimation = undefined;
+    }
     onFinish?.();
   }
 }
@@ -623,6 +854,9 @@ export function useThemeTransition({
   duration = DEFAULT_TRANSITION_DURATION,
   easing = DEFAULT_TRANSITION_EASING,
   timing = "spring",
+  transitionEffect = "reveal",
+  transitionAxis = "auto",
+  transitionCorner = "auto",
   shape = "circle",
   direction = "auto",
   isDark = false,
@@ -644,6 +878,9 @@ export function useThemeTransition({
         duration,
         easing,
         timing,
+        transitionEffect,
+        transitionAxis,
+        transitionCorner,
         shape,
         direction,
         isDark,
@@ -672,6 +909,9 @@ export function useThemeTransition({
       timing,
       targetDark,
       themeClassName,
+      transitionEffect,
+      transitionAxis,
+      transitionCorner,
       updateTheme,
     ],
   );
@@ -683,7 +923,7 @@ export function useThemeTransition({
  * ThemeTransitionToggle — View Transition 深浅模式切换按钮
  *
  * 提供可直接安装使用的主题按钮：
- * - 用浏览器 View Transition API 做全屏圆形、椭圆或多边形揭幕
+ * - 用浏览器 View Transition API 做孔径揭幕、边缘扫入、轴线展开或对角揭幕
  * - 复用 DualStateToggle，默认带图标旋转与点击缩放反馈
  * - 默认从按钮中心扩散，支持鼠标点击位置、坐标或居中降级
  * - 暴露 `runThemeViewTransition` 与 `useThemeTransition` 复用能力
@@ -714,6 +954,9 @@ export const ThemeTransitionToggle = React.forwardRef<
     duration = DEFAULT_TRANSITION_DURATION,
     easing = DEFAULT_TRANSITION_EASING,
     timing = "spring",
+    transitionEffect = "reveal",
+    transitionAxis = "auto",
+    transitionCorner = "auto",
     shape = "circle",
     direction = "auto",
     targetDark,
@@ -766,6 +1009,9 @@ export const ThemeTransitionToggle = React.forwardRef<
         duration,
         easing,
         timing,
+        transitionEffect,
+        transitionAxis,
+        transitionCorner,
         shape,
         direction,
         targetDark: targetDark ?? nextDark,
@@ -797,6 +1043,9 @@ export const ThemeTransitionToggle = React.forwardRef<
       timing,
       targetDark,
       themeClassName,
+      transitionEffect,
+      transitionAxis,
+      transitionCorner,
     ],
   );
 
@@ -818,10 +1067,7 @@ export const ThemeTransitionToggle = React.forwardRef<
       disabled={disabled || isTransitioning}
       aria-label={isDark ? darkLabel : lightLabel}
       aria-pressed={isDark}
-      className={cn(
-        "overflow-hidden",
-        className,
-      )}
+      className={cn("overflow-hidden", className)}
       {...buttonProps}
       onClick={handleClick}
     />

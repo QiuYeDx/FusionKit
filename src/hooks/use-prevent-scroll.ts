@@ -45,6 +45,13 @@ export function usePreventScroll({
   useEffect(() => {
     if (!enabled) return;
 
+    // 只拦截事件不会改变 body 样式，全局平滑滚动（如 Lenis）无法得知页面已锁定，
+    // 剩余惯性会继续推动背景。用计数标记通知它，嵌套使用时不会提前解锁
+    if (preventWheel) {
+      const count = Number(document.body.dataset.smoothScrollLocked || 0);
+      document.body.dataset.smoothScrollLocked = String(count + 1);
+    }
+
     const preventScroll = (event: Event) => {
       if (event.cancelable) {
         event.preventDefault();
@@ -70,6 +77,14 @@ export function usePreventScroll({
     }
 
     return () => {
+      if (preventWheel) {
+        const count = Number(document.body.dataset.smoothScrollLocked || 0) - 1;
+        if (count > 0) {
+          document.body.dataset.smoothScrollLocked = String(count);
+        } else {
+          delete document.body.dataset.smoothScrollLocked;
+        }
+      }
       if (preventKeyboard) {
         window.removeEventListener("keydown", handleKeyDown);
       }

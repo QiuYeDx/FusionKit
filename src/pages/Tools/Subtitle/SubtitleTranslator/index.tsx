@@ -102,13 +102,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import { Tour, type TourStep } from "@/components/qiuye-ui/tour";
+import { useTourLabels } from "@/hooks/use-kit-labels";
 import RecoveryDialog from "./components/RecoveryDialog";
 import { calculateSubtitleUsageStats } from "@/services/subtitle/subtitleUsageStats";
 import {
@@ -117,20 +114,15 @@ import {
 
 function CostEstimateHelp({ content }: { content: string }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          aria-label={content}
-          className="inline-flex h-3.5 w-3.5 cursor-help items-center justify-center rounded-smooth-sm border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          type="button"
-        >
-          <CircleHelp className="h-3.5 w-3.5" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-[280px] leading-relaxed" side="top">
-        {content}
-      </TooltipContent>
-    </Tooltip>
+    <MorphTooltip content={content}>
+      <button
+        aria-label={content}
+        className="inline-flex h-3.5 w-3.5 cursor-help items-center justify-center rounded-smooth-sm border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        type="button"
+      >
+        <CircleHelp className="h-3.5 w-3.5" />
+      </button>
+    </MorphTooltip>
   );
 }
 
@@ -254,6 +246,7 @@ function SubtitleTranslator() {
     const timer = setTimeout(() => setTourOpen(true), 400);
     return () => clearTimeout(timer);
   }, []);
+  const tourLabels = useTourLabels();
   const tourSteps: TourStep[] = useMemo(
     () => [
       {
@@ -1459,16 +1452,11 @@ function SubtitleTranslator() {
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span tabIndex={0} className="min-w-0 truncate rounded-smooth-sm font-mono text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                                {task.fileName}
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent side="top" align="start" sideOffset={6} className="max-w-[min(32rem,calc(100vw-2rem))] whitespace-normal text-left [overflow-wrap:anywhere]">
+                          <MorphTooltip align="start" maxWidth={512} content={task.fileName}>
+                            <span tabIndex={0} className="min-w-0 truncate rounded-smooth-sm font-mono text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
                               {task.fileName}
-                            </TooltipContent>
-                          </Tooltip>
+                            </span>
+                          </MorphTooltip>
                           <Badge
                             variant="outline"
                             className="text-[10px] h-4 px-1.5 font-normal shrink-0"
@@ -1568,16 +1556,11 @@ function SubtitleTranslator() {
                             task.extraInfo?.outputFileName && (
                               <>
                                 <span className="h-0.5 w-0.5 rounded-full bg-muted-foreground/40" />
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <span tabIndex={0} className="min-w-0 max-w-[min(220px,100%)] truncate rounded-smooth-sm font-mono text-emerald-600 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-400">
-                                      → {task.extraInfo.outputFileName}
-                                    </span>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top" align="start" sideOffset={6} className="max-w-[min(32rem,calc(100vw-2rem))] whitespace-normal text-left [overflow-wrap:anywhere]">
-                                    {task.extraInfo.outputFileName}
-                                  </TooltipContent>
-                                </Tooltip>
+                                <MorphTooltip align="start" maxWidth={512} content={task.extraInfo.outputFileName}>
+                                  <span tabIndex={0} className="min-w-0 max-w-[min(220px,100%)] truncate rounded-smooth-sm font-mono text-emerald-600 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-400">
+                                    → {task.extraInfo.outputFileName}
+                                  </span>
+                                </MorphTooltip>
                               </>
                             )}
                         </div>
@@ -2161,6 +2144,7 @@ function SubtitleTranslator() {
 
       <Tour
         steps={tourSteps}
+        labels={tourLabels}
         open={tourOpen}
         onOpenChange={setTourOpen}
         onFinish={() => {

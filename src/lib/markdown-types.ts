@@ -6,6 +6,10 @@ import type {
   CodeBlockThemeConfig,
 } from "@/components/qiuye-ui/code-block";
 import type { PrismTheme } from "prism-react-renderer";
+import type {
+  MarkdownRendererLabels,
+  MarkdownRendererLabelsInput,
+} from "@/components/qiuye-ui/markdown-renderer/markdown-labels";
 
 // ============================================
 // 渲染模式与密度
@@ -43,6 +47,11 @@ export interface MarkdownRendererCoreProps {
   enableHeadingIds?: boolean;
   /** 是否启用原始 HTML */
   enableRawHtml?: boolean;
+  /**
+   * 界面文案（用于国际化），按 mermaid / widgets / codeBlock / codeBlockPanel / imageViewer 分组，
+   * 每组都可以只传部分字段。和 `components` 一样，建议传入引用稳定的对象（模块常量或 useMemo）。
+   */
+  labels?: MarkdownRendererLabelsInput;
 }
 
 /** Markdown 代码块渲染配置 */
@@ -175,7 +184,11 @@ export interface MarkdownPresetConfig {
   createComponents?: (ctx: MarkdownPresetComponentContext) => Components;
 }
 
-/** Markdown 预设组件映射工厂的上下文 */
+/**
+ * Markdown 预设组件映射工厂的上下文
+ *
+ * 工厂只会执行一次，字段始终返回最新值，需要在组件渲染时读取，不要提前解构
+ */
 export interface MarkdownPresetComponentContext {
   /** 当前主题是否为暗色的 ref，避免 components 闭包滞后 */
   isDarkRef: React.RefObject<boolean>;
@@ -192,4 +205,6 @@ export interface MarkdownPresetComponentContext {
   widgetContext?: MarkdownWidgetContext;
   /** 安全策略 */
   securityProfile: MarkdownSecurityProfile;
+  /** 合并默认值后的界面文案 */
+  labels: MarkdownRendererLabels;
 }

@@ -336,5 +336,56 @@
     "failed_toast": "ローカル文字起こしのリソースをインストールできませんでした",
     "failed_toast_description": "ローカルリソースを開くと原因を確認できます。",
     "open": "表示"
+  },
+  "kit": {
+    "tour": {
+      "skip": "スキップ",
+      "previous": "戻る",
+      "next": "次へ",
+      "done": "完了",
+      "step_status": "{{total}} ステップ中 {{current}}",
+      "target_unavailable": "対象が今は表示されていません。次へ進むか、ガイドをスキップできます。",
+      "preparing": "準備しています"
+    },
+    "code": {
+      "expand": "全 {{lines}} 行を表示",
+      "collapse": "コードを折りたたむ",
+      "copy": "クリップボードにコピー",
+      "copied": "コピーしました"
+    },
+    "image": {
+      "empty_named": "画像: {{alt}}",
+      "empty": "画像のリンクがありません",
+      "load_error": "画像を読み込めませんでした",
+      "view_named": "画像を表示：{{alt}}",
+      "view": "画像を表示",
+      "close": "閉じる",
+      "previous": "前の画像",
+      "next": "次の画像",
+      "position": "{{total}} 枚中 {{current}}"
+    },
+    "diagram": {
+      "loading": "読み込み中…",
+      "rendering": "描画中…",
+      "invalid": "Mermaid の構文が正しくありません",
+      "failed": "Mermaid を描画できませんでした",
+      "code": "コード",
+      "code_hint": "ソースを表示",
+      "preview": "プレビュー",
+      "preview_hint": "プレビューを表示",
+      "fullscreen": "全画面で表示",
+      "title": "Mermaid 図",
+      "zoom_out": "縮小",
+      "zoom_in": "拡大",
+      "reset": "表示をリセット",
+      "exit": "プレビューを終了",
+      "hint_wheel": "ホイールで拡大・縮小",
+      "hint_drag": "ドラッグで移動",
+      "hint_esc": "ESC で終了"
+    },
+    "theme": {
+      "to_dark": "ダークテーマに切り替え",
+      "to_light": "ライトテーマに切り替え"
+    }
   }
 }

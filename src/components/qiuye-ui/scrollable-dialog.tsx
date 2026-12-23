@@ -14,15 +14,35 @@ import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { AnimatedScrollableDialog } from './animated-scrollable-dialog';
 
+/** ScrollableDialog 组件的属性 */
 export interface ScrollableDialogProps {
+  /** 对话框是否打开 */
   open: boolean;
+  /** 打开/关闭状态变更回调 */
   onOpenChange: (open: boolean) => void;
+  /** 对话框内容（通常为 `ScrollableDialogHeader`、`ScrollableDialogContent`、`ScrollableDialogFooter` 的组合） */
   children?: React.ReactNode;
+  /** 内容区域包裹层的自定义 className */
   className?: string;
+  /** DialogContent（最外层面板）的自定义 className */
   contentClassName?: string;
+  /**
+   * 对话框打开时的自动聚焦回调
+   *
+   * 默认把焦点放到弹窗容器上：不会突出某个按钮，按 Tab 也会直接进入弹窗内容。
+   * 传入后由回调自行决定聚焦位置（配合 `e.preventDefault()`）。
+   */
   onOpenAutoFocus?: (e: Event) => void;
+  /** 关闭时的焦点处理；不传时把焦点还给打开前的元素 */
   onCloseAutoFocus?: (e: Event) => void;
-  /** 对话框最大宽度，默认 'sm:max-w-md' */
+  /**
+   * 对话框面板最大宽度的 Tailwind 类名
+   *
+   * 如果内容较宽，需手动设置合适的值，例如：
+   * - `"sm:max-w-[calc(100%-2rem)]"`
+   * - `"sm:max-w-[600px] md:max-w-[728px] lg:max-w-4xl"`
+   * @default "sm:max-w-md"
+   */
   maxWidth?: string;
   /** Smooth natural dimensions without scaling text; opt in per workflow. */
   animateSize?: boolean;
@@ -30,25 +50,84 @@ export interface ScrollableDialogProps {
   transitionKey?: React.Key;
 }
 
+/** ScrollableDialogHeader 组件的属性 */
 interface ScrollableDialogHeaderProps {
+  /** 头部内容，通常包含 `DialogTitle` 和 `DialogDescription` */
   children: React.ReactNode;
+  /** 头部容器的自定义 className */
   className?: string;
 }
 
+/** ScrollableDialogContent 组件的属性 */
 interface ScrollableDialogContentProps {
+  /** 可滚动区域的内容 */
   children: React.ReactNode;
+  /** ScrollArea 容器的自定义 className */
   className?: string;
-  /** 是否显示上下渐变遮罩 */
+  /**
+   * 是否显示上下渐变遮罩，用于提示用户有更多可滚动内容
+   * @default true
+   */
   fadeMasks?: boolean;
-  /** 渐变遮罩高度，单位为像素 */
+  /**
+   * 渐变遮罩高度（像素）
+   * @default 40
+   */
   fadeMaskHeight?: number;
-  /** 是否启用横向滚动，默认 false */
+  /**
+   * 是否启用横向滚动
+   *
+   * 当内部有大的固定宽度元素时需要开启
+   * @default false
+   */
   horizontalScroll?: boolean;
 }
 
+/** ScrollableDialogFooter 组件的属性 */
 interface ScrollableDialogFooterProps {
+  /** 底部内容，通常为操作按钮 */
   children: React.ReactNode;
+  /** 底部容器的自定义 className */
   className?: string;
+}
+
+/** 聚焦弹窗容器本身，避免高亮首个按钮，同时让键盘与读屏软件从弹窗开始 */
+function focusDialogContainer(event: Event) {
+  event.preventDefault();
+  const container = event.currentTarget;
+  if (container instanceof HTMLElement) {
+    container.focus({ preventScroll: true });
+  }
+}
+
+/**
+ * 关闭时把焦点还给打开前的元素；调用方传入自己的处理时以调用方为准。
+ *
+ * Radix 关闭时只会把焦点还给 DialogTrigger；本组件是受控的、没有 Trigger，需要自己记住打开前的焦点。
+ * 此时弹窗内容尚未挂载，不会误记到内部的 autoFocus 元素。
+ */
+function useRestoreFocus(open: boolean, onCloseAutoFocus?: (event: Event) => void) {
+  const previousFocusRef = React.useRef<Element | null>(null);
+  React.useLayoutEffect(() => {
+    if (open) previousFocusRef.current = document.activeElement;
+  }, [open]);
+
+  const restoreFocus = React.useCallback((event: Event) => {
+    const previous = previousFocusRef.current;
+    previousFocusRef.current = null;
+    // 关闭的同时焦点已被主动移到弹窗之外（如“填入输入框”）：保持现状，不抢回来
+    const active = document.activeElement;
+    const container = event.target;
+    if (active && active !== document.body && !(container instanceof Node && container.contains(active))) {
+      event.preventDefault();
+      return;
+    }
+    if (!(previous instanceof HTMLElement) || !previous.isConnected) return;
+    event.preventDefault();
+    previous.focus({ preventScroll: true });
+  }, []);
+
+  return onCloseAutoFocus ?? restoreFocus;
 }
 
 /**
@@ -84,25 +163,26 @@ function ScrollableDialog({
   children,
   className,
   contentClassName,
-  onOpenAutoFocus = (e) => e.preventDefault(),
+  onOpenAutoFocus,
   onCloseAutoFocus,
   maxWidth = "sm:max-w-md",
   animateSize = false,
   transitionKey,
-}: // ! 如果内容很宽, 需要手动设置 maxWidth 为合适的值
-// ! 如 "sm:max-w-[calc(100%-2rem)]" "sm:max-w-[600px] md:max-w-[728px] lg:max-w-4xl xl:max-w-5xl"等
-ScrollableDialogProps) {
-  if (animateSize) return <AnimatedScrollableDialog {...{ open, onOpenChange, children, className, contentClassName, onOpenAutoFocus, onCloseAutoFocus, maxWidth, transitionKey }} />;
+  // ! 如果内容很宽, 需要手动设置 maxWidth 为合适的值
+  // ! 如 "sm:max-w-[calc(100%-2rem)]" "sm:max-w-[600px] md:max-w-[728px] lg:max-w-4xl xl:max-w-5xl"等
+}: ScrollableDialogProps) {
+  const handleCloseAutoFocus = useRestoreFocus(open, onCloseAutoFocus);
+  if (animateSize) return <AnimatedScrollableDialog {...{ open, onOpenChange, children, className, contentClassName, onOpenAutoFocus, maxWidth, transitionKey }} onCloseAutoFocus={handleCloseAutoFocus} />;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "p-0 max-h-[85vh] w-[calc(100vw-2rem)] sm:w-full grid grid-rows-[auto_1fr_auto] gap-0 overflow-hidden",
+          "p-0 max-h-[85vh] w-[calc(100vw-2rem)] sm:w-full grid grid-rows-[auto_1fr_auto] gap-0 overflow-hidden outline-none",
           maxWidth,
           contentClassName
         )}
-        onOpenAutoFocus={onOpenAutoFocus}
-        onCloseAutoFocus={onCloseAutoFocus}
+        onOpenAutoFocus={onOpenAutoFocus ?? focusDialogContainer}
+        onCloseAutoFocus={handleCloseAutoFocus}
       >
         <div className={cn("contents", className)}>{children}</div>
       </DialogContent>
@@ -111,7 +191,10 @@ ScrollableDialogProps) {
 }
 
 /**
- * 可滚动对话框的固定头部区域
+ * ScrollableDialogHeader — 可滚动对话框的固定头部区域
+ *
+ * 固定在对话框顶部，不随内容滚动。内部使用 shadcn/ui 的 `DialogHeader` 包裹。
+ * 通常放置 `DialogTitle` 和 `DialogDescription`。
  */
 function ScrollableDialogHeader({
   children,
@@ -125,9 +208,11 @@ function ScrollableDialogHeader({
 }
 
 /**
- * 可滚动对话框的可滚动内容区域
+ * ScrollableDialogContent — 可滚动对话框的可滚动内容区域
  *
- * @note 如果内容很宽, 需要手动设置 horizontalScroll 为 true, 如 "horizontalScroll={true}"
+ * 内部使用 shadcn/ui 的 `ScrollArea` 实现滚动，支持上下渐变遮罩效果。
+ *
+ * @note 如果内容很宽，需要设置 `horizontalScroll={true}` 以启用横向滚动
  */
 function ScrollableDialogContent({
   children,
@@ -137,6 +222,7 @@ function ScrollableDialogContent({
   horizontalScroll = false, // ! 是否启用横向滚动，默认 false, 内部有大的固定宽度元素时需要开启
 }: ScrollableDialogContentProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
   const [showTopFade, setShowTopFade] = React.useState(false);
   const [showBottomFade, setShowBottomFade] = React.useState(false);
 
@@ -176,14 +262,12 @@ function ScrollableDialogContent({
     // 初始检查
     checkScrollAffordance();
 
-    // 监听尺寸变化
+    // 同时监听视口与内容：内容增减时视口尺寸不变，只看视口会漏掉
     const ro = new ResizeObserver(() => {
       checkScrollAffordance();
     });
     ro.observe(viewport);
-    // Content may grow while the viewport stays at the dialog's height limit.
-    const content = container.querySelector('[data-dialog-body-measure]');
-    if (content) ro.observe(content);
+    if (contentRef.current) ro.observe(contentRef.current);
 
     return () => {
       viewport.removeEventListener("scroll", onScroll);
@@ -197,12 +281,20 @@ function ScrollableDialogContent({
       data-dialog-section="body"
       className={cn(
         "relative overflow-hidden",
+        // 只作用于自身的 viewport：后代选择器会给内容里嵌套的 ScrollArea 也加上边框
         "[&>[data-radix-scroll-area-viewport]]:border-t [&>[data-radix-scroll-area-viewport]]:border-b [&>[data-radix-scroll-area-viewport]]:border-transparent",
+        "[&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0 [&_[data-radix-scroll-area-viewport]>div]:!w-full",
         className
       )}
     >
-      <div data-dialog-body-measure className={cn("px-4 py-4 w-full", horizontalScroll && "min-w-max")}>
-        {/* <div className={cn("px-4 py-4 w-full")}> */}
+      <div
+        ref={contentRef}
+        data-dialog-body-measure
+        className={cn(
+          "px-4 py-4 w-full min-w-0",
+          horizontalScroll ? "min-w-max" : "max-w-full overflow-x-hidden"
+        )}
+      >
         {children}
       </div>
 
@@ -243,7 +335,9 @@ function ScrollableDialogContent({
 }
 
 /**
- * 可滚动对话框的固定底部区域
+ * ScrollableDialogFooter — 可滚动对话框的固定底部区域
+ *
+ * 固定在对话框底部，不随内容滚动。通常放置确认/取消等操作按钮。
  */
 function ScrollableDialogFooter({
   children,

@@ -110,6 +110,7 @@ import {
 } from "./LocalSubtitleTaskDetailsDialogs";
 import { LocalSubtitleTranslationConfirmDialog } from "./LocalSubtitleTranslationConfirmDialog";
 import { Tour, type TourStep } from "@/components/qiuye-ui/tour";
+import { useTourLabels } from "@/hooks/use-kit-labels";
 
 // What the bundled ffmpeg reads; "audio/*" and "video/*" miss some of these on Windows.
 const MEDIA_ACCEPT = [
@@ -304,6 +305,7 @@ export default function LocalSubtitleTranscriber() {
     const timer = setTimeout(() => setTourOpen(true), 400);
     return () => clearTimeout(timer);
   }, []);
+  const tourLabels = useTourLabels();
   const tourSteps: TourStep[] = useMemo(
     () => [
       {
@@ -2030,6 +2032,7 @@ export default function LocalSubtitleTranscriber() {
       />
       <Tour
         steps={tourSteps}
+        labels={tourLabels}
         open={tourOpen}
         onOpenChange={setTourOpen}
         onFinish={() => {

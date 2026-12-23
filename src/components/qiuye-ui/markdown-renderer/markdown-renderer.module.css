@@ -103,7 +103,7 @@
   filter: drop-shadow(0 4px 20px var(--qv-md-fullscreen-shadow));
 }
 
-.root :global(.mermaid-fullscreen-overlay button:focus) {
+.root :global(.mermaid-fullscreen-overlay button:focus-visible) {
   outline: none;
   box-shadow: 0 0 0 2px var(--qv-md-focus-ring);
 }

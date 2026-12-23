@@ -3,22 +3,26 @@
 import React, {
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
   useMemo,
 } from "react";
 import { Highlight, type PrismTheme } from "prism-react-renderer";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 
+import { registerCodeBlockLanguages } from "./code-block-languages";
 import {
   resolveCodeBlockTheme,
   themeVarsToCSSProperties,
   type CodeBlockColorThemeName,
   type CodeBlockThemeConfig,
 } from "./code-block-themes";
+
+registerCodeBlockLanguages();
 
 // ============================================
 // 公开导出（类型 + 工具）—— 从 code-block-themes 转导
@@ -52,13 +56,72 @@ const DIFF_LINE_COLORS = {
   info: [56, 139, 253] as const,
 };
 
-/** 根据行首字符判断 diff 行类型 */
-function getDiffLineType(line: string): "add" | "remove" | "info" | null {
-  if (line.startsWith("@@")) return "info";
-  if (line.startsWith("+++") || line.startsWith("---")) return "info";
-  if (line.startsWith("+")) return "add";
-  if (line.startsWith("-")) return "remove";
-  return null;
+type DiffLineType = "add" | "remove" | "info";
+
+const DIFF_HUNK_RE = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+
+/**
+ * 逐行判断 diff 行类型
+ *
+ * 只把成对出现的文件头（`---` 后紧跟 `+++`）识别为信息行。变更块内按 `@@` 声明的行数计数，
+ * 因此被删除的 SQL 注释（`--- 注释`）等内容仍算作删除行。
+ */
+function getDiffLineTypes(lines: string[]): (DiffLineType | undefined)[] {
+  const types: (DiffLineType | undefined)[] = [];
+  // 当前变更块中尚未读到的旧行 / 新行数
+  let oldLeft = 0;
+  let newLeft = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    if (line.startsWith("@@")) {
+      const hunk = DIFF_HUNK_RE.exec(line);
+      oldLeft = hunk ? Number(hunk[1] ?? 1) : 0;
+      newLeft = hunk ? Number(hunk[2] ?? 1) : 0;
+      types.push("info");
+      continue;
+    }
+
+    const isHeaderPair =
+      line.startsWith("---") && (lines[i + 1] ?? "").startsWith("+++");
+    const insideHunk = oldLeft > 0 || newLeft > 0;
+    if (
+      isHeaderPair &&
+      // 手写的 diff 常与 @@ 声明的行数对不上，后面紧跟 @@ 时一定是文件头
+      (!insideHunk || (lines[i + 2] ?? "").startsWith("@@"))
+    ) {
+      oldLeft = 0;
+      newLeft = 0;
+      types.push("info", "info");
+      i++;
+      continue;
+    }
+
+    if (line.startsWith("+")) {
+      newLeft--;
+      types.push("add");
+    } else if (line.startsWith("-")) {
+      oldLeft--;
+      types.push("remove");
+    } else {
+      oldLeft--;
+      newLeft--;
+      types.push(undefined);
+    }
+  }
+
+  return types;
+}
+
+/** 去掉首尾空行并统一换行符，保留首行缩进（缩进在 diff 与 Python 中都有意义） */
+function trimBlankLines(source: string): string {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  let start = 0;
+  let end = lines.length;
+  while (start < end && !lines[start].trim()) start++;
+  while (end > start && !lines[end - 1].trim()) end--;
+  return lines.slice(start, end).join("\n");
 }
 
 /** 将前景色以 alpha 叠加到背景色上，返回不透明 hex（用于 sticky 行号的 diff 背景色） */
@@ -115,10 +178,32 @@ function parseHighlightLines(input: number[] | string): Set<number> {
  */
 export type CodeBlockDisplayMode = "collapse" | "scroll" | "auto-height";
 
+/** 展开过渡时长（毫秒） */
+const EXPAND_DURATION = 320;
+
+/** CodeBlock 的界面文案 */
+export interface CodeBlockLabels {
+  /** 折叠模式下展开按钮的文案，参数为代码总行数 */
+  expand: (lineCount: number) => string;
+  /** 展开后悬浮收起按钮的无障碍标签 */
+  collapse: string;
+}
+
+/** CodeBlock 默认界面文案 */
+export const DEFAULT_CODE_BLOCK_LABELS: CodeBlockLabels = {
+  expand: (lineCount) => `展开全部 ${lineCount} 行`,
+  collapse: "收起代码",
+};
+
 export interface CodeBlockProps {
-  /** 代码内容 */
+  /** 代码内容，首尾空行会被去掉，首行缩进保留 */
   children: string;
-  /** 编程语言（用于语法高亮） */
+  /**
+   * 编程语言（用于语法高亮）
+   *
+   * 除 prism-react-renderer 内置语言外，另补充了 bash / shell、diff、scss、less、java、
+   * ruby、php、csharp、dart、r、lua、dockerfile、toml、ini；vue / svelte 按 HTML 高亮
+   */
   language?: string;
   /** 是否为深色模式（控制内置主题的浅色/深色变体选择，默认 true） */
   isDark?: boolean;
@@ -167,6 +252,11 @@ export interface CodeBlockProps {
   stickyLineNumbers?: boolean;
   /** 是否在折叠后跳转时显示聚光灯阴影效果（displayMode="collapse" 时生效），默认 true */
   spotlightOnCollapse?: boolean;
+  /**
+   * 收起后代码块与滚动容器顶部保留的距离（displayMode="collapse" 时生效），
+   * 用于避开固定导航栏，支持 CSS 单位字符串或数字（单位为 px），默认 96
+   */
+  collapseScrollOffset?: number | string;
   /** 是否隐藏容器周围的 box-shadow 阴影（默认 true） */
   noShadow?: boolean;
   /**
@@ -188,6 +278,8 @@ export interface CodeBlockProps {
    * - `string`：逗号分隔的行号或范围，如 `"1,3,5-10,15"`
    */
   highlightLines?: number[] | string;
+  /** 界面文案（用于国际化），未传入的字段使用 `DEFAULT_CODE_BLOCK_LABELS` */
+  labels?: Partial<CodeBlockLabels>;
   /** 额外的 CSS 类名 */
   className?: string;
 }
@@ -215,7 +307,7 @@ export interface CodeBlockProps {
  * </CodeBlock>
  *
  * // 行高亮标记
- * <CodeBlock language="typescript" highlightLines={[3, 5, "8-12"]}>
+ * <CodeBlock language="typescript" highlightLines="3,5,8-12">
  *   {code}
  * </CodeBlock>
  *
@@ -237,13 +329,20 @@ export function CodeBlock({
   showLineNumbers = true,
   stickyLineNumbers = true,
   spotlightOnCollapse = true,
+  collapseScrollOffset = 96,
   noShadow = true,
   diff = false,
   highlightLines,
+  labels: labelsProp,
   className = "",
 }: CodeBlockProps) {
-  const code = children.trim();
+  const labels = { ...DEFAULT_CODE_BLOCK_LABELS, ...labelsProp };
+  const code = useMemo(() => trimBlankLines(children), [children]);
   const rawLines = useMemo(() => code.split("\n"), [code]);
+  const diffLineTypes = useMemo(
+    () => (diff ? getDiffLineTypes(rawLines) : null),
+    [diff, rawLines],
+  );
   const lineCount = rawLines.length;
   const lineNumberDigits = String(Math.max(lineCount, 1)).length;
   const lineNumberWidth = `${Math.max(2, lineNumberDigits * 0.55 + 1.35)}rem`;
@@ -309,6 +408,8 @@ export function CodeBlock({
   // ---- Collapse 模式状态 ----
   const [isExpanded, setIsExpanded] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const expandFromHeightRef = useRef<number | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const COLLAPSE_BUFFER = 3;
   const shouldCollapse =
@@ -327,7 +428,7 @@ export function CodeBlock({
   const resolvedMaxHeight =
     typeof maxHeight === "number" ? `${maxHeight}px` : maxHeight;
 
-  // 组件卸载时确保清理 spotlight 状态，防止导航离开后 bottomFade 遮罩未恢复
+  // 组件卸载时移除尚未结束的聚光灯监听
   useEffect(() => {
     return () => {
       cleanupRef.current?.();
@@ -363,57 +464,50 @@ export function CodeBlock({
     };
   }, [isScrollable, code]);
 
-  // 收起代码块时的处理：滚动到代码块位置 + 聚光灯强调动画（可配置）
+  // 展开：从折叠高度过渡到完整高度，动画结束后不留内联样式
+  const handleExpand = useCallback(() => {
+    expandFromHeightRef.current = contentRef.current?.offsetHeight ?? null;
+    setIsExpanded(true);
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    const from = expandFromHeightRef.current;
+    expandFromHeightRef.current = null;
+    if (!isExpanded || !el || from === null) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const animation = el.animate(
+      [{ height: `${from}px` }, { height: `${el.offsetHeight}px` }],
+      { duration: EXPAND_DURATION, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    return () => animation.cancel();
+  }, [isExpanded]);
+
+  // 收起：回到代码块开头 + 聚光灯强调动画（可配置）
   const handleCollapse = useCallback(() => {
     setIsExpanded(false);
     requestAnimationFrame(() => {
-      if (wrapperRef.current) {
-        // 导航栏高度补偿 + 灵动岛高度 + 额外空间
-        const offset = 142;
-        const elementPosition = wrapperRef.current.getBoundingClientRect().top;
-        const currentScroll = window.scrollY || window.pageYOffset;
-        const targetPosition = elementPosition + currentScroll - offset;
+      const el = wrapperRef.current;
+      if (!el) return;
 
-        window.scrollTo({
-          top: targetPosition,
-        });
+      // nearest 只在代码块不完整可见时滚动，对页面和内部滚动容器都有效；
+      // 顶部留白由 scroll-margin-top（collapseScrollOffset）控制
+      el.scrollIntoView({ block: "nearest" });
 
-        // 聚光灯效果：暗化代码块之外的页面内容，强调当前代码块位置
-        if (spotlightOnCollapse) {
-          const el = wrapperRef.current;
-          // 暂时隐藏视口底部的渐变遮罩，避免其覆盖在聚光灯阴影上方
-          const bottomFade = document.querySelector(
-            "[data-bottom-fade]",
-          ) as HTMLElement | null;
-          requestAnimationFrame(() => {
-            el.classList.add("spotlight-highlight");
-            if (bottomFade) {
-              bottomFade.style.transition = "opacity 0.25s ease-out";
-              bottomFade.style.opacity = "0";
-            }
-            const onEnd = () => {
-              el.classList.remove("spotlight-highlight");
-              el.removeEventListener("animationend", onEnd);
-              cleanupRef.current = null;
-              // 恢复底部渐变遮罩
-              if (bottomFade) {
-                bottomFade.style.transition = "opacity 0.8s ease-out";
-                bottomFade.style.opacity = "";
-              }
-            };
-            el.addEventListener("animationend", onEnd);
-            // 注册 cleanup 供组件卸载时调用，确保即使动画未结束也能恢复状态
-            cleanupRef.current = () => {
-              el.classList.remove("spotlight-highlight");
-              el.removeEventListener("animationend", onEnd);
-              if (bottomFade) {
-                bottomFade.style.transition = "";
-                bottomFade.style.opacity = "";
-              }
-            };
-          });
-        }
-      }
+      if (!spotlightOnCollapse) return;
+      // 聚光灯效果：暗化代码块之外的页面内容，强调当前代码块位置
+      cleanupRef.current?.();
+      requestAnimationFrame(() => {
+        const finish = () => {
+          el.classList.remove("spotlight-highlight");
+          el.removeEventListener("animationend", finish);
+          cleanupRef.current = null;
+        };
+        el.classList.add("spotlight-highlight");
+        el.addEventListener("animationend", finish);
+        cleanupRef.current = finish;
+      });
     });
   }, [spotlightOnCollapse]);
 
@@ -452,11 +546,7 @@ export function CodeBlock({
                 <div
                   key={i}
                   {...getLineProps({ line })}
-                  data-diff={
-                    diff
-                      ? getDiffLineType(rawLines[i] ?? "") || undefined
-                      : undefined
-                  }
+                  data-diff={diffLineTypes?.[i]}
                   data-highlight={highlightLineSet?.has(i + 1) || undefined}
                 >
                   <span className="line-number">{i + 1}</span>
@@ -506,8 +596,10 @@ export function CodeBlock({
         <div
           ref={wrapperRef}
           className={`collapsible-code-block ${isExpanded ? "is-expanded" : "is-collapsed"}`}
+          style={{ scrollMarginTop: collapseScrollOffset }}
         >
           <div
+            ref={contentRef}
             className="collapsible-code-content"
             style={
               !isExpanded
@@ -521,30 +613,38 @@ export function CodeBlock({
           {/* 折叠状态：渐变遮罩 + 展开按钮 */}
           <AnimatePresence>
             {!isExpanded && (
-              <div key="collapsed" className="collapsible-code-overlay">
+              <motion.div
+                key="collapsed"
+                className="collapsible-code-overlay"
+                initial={false}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+              >
                 <button
+                  type="button"
                   className="collapsible-code-btn"
-                  onClick={() => setIsExpanded(true)}
+                  onClick={handleExpand}
                 >
                   <ChevronDown className="h-3.5 w-3.5 -ml-1" />
-                  展开全部 {lineCount} 行
+                  {labels.expand(lineCount)}
                 </button>
-              </div>
+              </motion.div>
             )}
           </AnimatePresence>
 
           {/* 展开状态：悬浮在底部的圆形收起按钮 */}
-          <AnimatePresence>
-            {isExpanded && (
-              <button
-                key="collapse-btn"
-                className="collapsible-code-collapse-btn"
-                onClick={handleCollapse}
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </AnimatePresence>
+          {isExpanded && (
+            <button
+              type="button"
+              className="collapsible-code-collapse-btn"
+              onClick={handleCollapse}
+              aria-label={labels.collapse}
+              title={labels.collapse}
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
         <CodeBlockStyles />
       </div>
@@ -580,14 +680,15 @@ export function CodeBlock({
 }
 
 // ============================================
-// 样式组件（普通 React <style>，全局 CSS）
+// 样式组件（React 19 <style href precedence>：提升到 <head> 并按 href
+// 去重，不依赖 Next.js styled-jsx，Vite 等环境同样可用）
 // 所有配色通过 CSS 自定义属性（--cb-xxx）驱动，
 // 无需 .dark 前缀重复，同一份 CSS 适配任意主题。
 // ============================================
 
 function CodeBlockStyles() {
   return (
-    <style>{`
+    <style href="qiuye-code-block" precedence="default">{`
       /* ============================================
          代码块基础样式
          ============================================ */
@@ -695,13 +796,17 @@ function CodeBlockStyles() {
         white-space: pre;
       }
 
+      /* Prism 的 token 类型可能与全局工具类同名（如 Markdown 的 table）。 */
+      .qiuye-code-block .line-content > span {
+        display: inline;
+      }
+
       /* ============================================
          响应式优化
          ============================================ */
 
       @media (max-width: 640px) {
         .qiuye-code-block pre {
-          margin: 1.5rem 0;
           border-radius: 6px;
           font-size: 0.8rem;
           padding: 0;
@@ -849,6 +954,12 @@ function CodeBlockStyles() {
         box-shadow: 0 2px 8px var(--cb-shadow);
       }
 
+      @starting-style {
+        .qiuye-code-block .collapsible-code-collapse-btn {
+          opacity: 0;
+        }
+      }
+
       .qiuye-code-block .collapsible-code-collapse-btn:hover {
         color: var(--cb-btn-hover-text);
         border-color: var(--cb-btn-hover-border);
@@ -883,7 +994,6 @@ function CodeBlockStyles() {
       /* 可折叠代码块 - 移动端响应式 */
       @media (max-width: 640px) {
         .qiuye-code-block .collapsible-code-block {
-          margin: 1.5rem 0;
           border-radius: 6px;
         }
       }
@@ -979,7 +1089,6 @@ function CodeBlockStyles() {
       /* 滚动模式 - 移动端响应式 */
       @media (max-width: 640px) {
         .qiuye-code-block .scrollable-code-block {
-          margin: 1.5rem 0;
           border-radius: 6px;
         }
 
