@@ -306,7 +306,7 @@
     "retry": "重試",
     "convert_anyway": "仍然轉換",
     "reveal": "在資料夾中顯示",
-    "reveal_missing": "「{{name}}」已不在原來的位置",
+    "reveal_missing": "無法開啟「{{name}}」，請檢查成品是否已移動或變更。",
     "details": "查看詳情",
     "background": "轉換會在背景繼續，回到此頁面即可查看進度",
     "not_started": "{{count}} 個檔案沒有開始：{{reason}}",

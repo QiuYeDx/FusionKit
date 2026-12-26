@@ -1,9 +1,23 @@
 import { useEffect, useRef } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/utils/toast";
+import type { ExportProblem } from "@/media-editing/contract";
 
-export type ExportState = { running: boolean; files?: string[]; failure?: boolean };
+export type ExportState = { running: boolean; files?: string[]; failure?: boolean; problem?: ExportProblem };
+
+/** The notice on another page should explain the same failure as the export panel. */
+export function exportMessage(t: TFunction<"recorder">, problem?: ExportProblem) {
+  const message = {
+    source: t("export.sourceChanged"), space: t("export.noSpace"), directory: t("export.unwritable"),
+    size: t("export.tooLarge"), runtime: t("export.runtime"), encoding: t("export.encoding"),
+    verification: t("export.verification"), publish: t("export.publish"), published: t("export.published"),
+    unknown: t("export.unknown"),
+  }[problem?.reason ?? "unknown"];
+  return problem?.piece ? `${t("export.piece", { number: problem.piece })} · ${message}` : message;
+}
+
 /** The watches of the pages that were left while they saved, by route. */
 const watches = new Map<string, () => void>();
 
@@ -25,8 +39,8 @@ export function useExportNotice(route: string, busy: boolean, status: () => Prom
         if (watches.get(route) !== stop || job?.running) return;
         stop();
         const action = { label: t("editor.export_view"), onClick: () => navigate(route) };
-        if (job?.files?.length) toast.success(t("editor.export_done"), { description: job.files[0], action, duration: 8000 });
-        else if (job?.failure) toast.error(t("editor.export_failed"), { action, duration: 8000 });
+        if (job?.failure) toast.error(t("editor.export_failed"), { description: exportMessage(t, job.problem), action, duration: 8000 });
+        else if (job?.files?.length) toast.success(t("editor.export_done"), { description: job.files[0], action, duration: 8000 });
       }, stop), 1000);
       watches.set(route, stop);
     };

@@ -128,6 +128,13 @@ describe.runIf(enabled)('dual audio capture and linked editing in Electron', () 
       expect(error).toBeLessThanOrEqual(1);
       expect(JSON.parse(await readFile(path.join(dir, 'tracks.json'), 'utf8')).pauses).toHaveLength(1);
       await id('recorder-item-edit').click();
+      await id('editor-export-mix').waitFor();
+      expect(await id('editor-export-mix').getAttribute('data-route')).toBe('both');
+      expect(await id('editor-restore-mix').count()).toBe(0);
+      await id('stem-solo-input').click();
+      expect(await id('editor-export-mix').getAttribute('data-route')).toBe('input');
+      await id('editor-restore-mix').click();
+      expect(await id('editor-export-mix').getAttribute('data-route')).toBe('both');
       await id('stem-solo-input').click();
       await id('editor-export').click();
       await id('editor-output').waitFor();
@@ -139,6 +146,8 @@ describe.runIf(enabled)('dual audio capture and linked editing in Electron', () 
         await id('editor-' + side).press('Enter');
       }
       await id('stem-range-input').click();
+      expect(await id('editor-export-mix').getAttribute('data-route')).toBe('both');
+      expect(await id('editor-export-mix').innerText()).toContain('局部静音');
       await page.locator('[data-sonner-toast]').first().waitFor({ state: 'hidden' });
       await page.getByTestId('audio-editor').evaluate(node => node.scrollIntoView({ block: 'start' }));
       await page.waitForTimeout(400);

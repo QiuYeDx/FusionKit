@@ -2395,6 +2395,12 @@ describeMediaUi('Media converter queue, progress and results in Electron (T-WORK
       const base = snapshot.value.sequence + 1_000;
       await sendQueueEvent(app, { sequence: base, kind: 'items', removed: [], items: reviewItems });
       await uiExpect(page.locator('[data-testid=media-queue-row]')).toHaveCount(30);
+      const tracks = queueRow(page, 'podcast-episode-12.mp4');
+      await uiExpect(tracks.getByTestId('media-row-open')).toHaveCount(0);
+      const second = tracks.locator('[data-testid="media-row-output"][data-output-index="1"]');
+      for (const action of ['play', 'reveal', 'transcribe', 'edit']) {
+        await uiExpect(second.getByTestId('media-row-output-' + action)).toHaveAccessibleName(/podcast-episode-12\.track2\.eng\.m4a/);
+      }
       return base;
     };
     const progressAt = async (sequence: number, frame: number) => {

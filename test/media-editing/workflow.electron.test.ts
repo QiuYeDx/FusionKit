@@ -1,16 +1,56 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, setAppearance, setWindowSize, settle, shellCalls, stubShell } from '../media-converter/helpers/media-ui';
+import { MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, revealedFiles, setAppearance, setWindowSize, settle, shellCalls, stubShell } from '../media-converter/helpers/media-ui';
 import { createTestRun } from '../support/testRun';
 
 /** Longer than Vitest waits by itself. */
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 12000, interval: 50 });
 const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1';
 describe.runIf(enabled)('the way through the editors in Electron', () => {
+  it('hands the second extracted audio track to each action and never substitutes the first', async () => {
+    const run = await createTestRun(path.resolve('test-results/editor-workflow'), 'tracks-');
+    const file = await makeMedia(run, 'dual.mp4', [...lavfi.video(), ...lavfi.tone(), ...lavfi.tone({ frequency: 880 }),
+      '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'mpeg4', '-c:a', 'aac',
+      '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn']);
+    const media = await launchMediaApp({ run, switches: { caps: 'cpu_only', reveal: 'record' } });
+    const { page, app } = media;
+    const route = '/tools/media/converter';
+    const name = 'dual.track2.jpn.m4a';
+    try {
+      await stubShell(app, run);
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await page.locator('[data-testid=media-engine-status][data-state=ready]').waitFor({ timeout: 30000 });
+      await page.getByTestId('media-task-extract-audio').click();
+      await page.locator('#media-all-tracks').click();
+      await dropFiles(page, '[data-testid=media-converter]', [file]);
+      await page.getByTestId('media-start-all').click();
+      const outputs = page.getByTestId('media-row-output');
+      await soon(() => outputs.count()).toBe(2);
+      const second = page.locator('[data-testid=media-row-output][data-output-index="1"]');
+      expect(await second.innerText()).toContain('音轨 2');
+      expect(await second.innerText()).toMatch(/日语|日文|jpn/i);
+      expect(await page.getByTestId('media-row-open').count()).toBe(0);
+      await second.getByTestId('media-row-output-play').click();
+      await soon(async () => (await shellCalls(app)).filter(call => call.kind === 'openPath').map(call => path.basename(call.target))).toEqual([name]);
+      await second.getByTestId('media-row-output-reveal').click();
+      await soon(() => revealedFiles(media)).toEqual([name]);
+      await second.getByTestId('media-row-output-edit').click();
+      await page.waitForURL(/media\/editor/);
+      await page.getByText(name, { exact: true }).first().waitFor();
+      await openRoute(page, route);
+      await second.getByTestId('media-row-output-transcribe').click();
+      await page.waitForURL(/studio.*transcription/);
+      await page.getByText(name, { exact: true }).first().waitFor();
+      expect(await page.getByText('dual.track1.eng.m4a', { exact: true }).count()).toBe(0);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 90000);
+
   it('ends one thing after the other with Escape, keeps the tools in sight and goes on after saving', async () => {
     const run = await createTestRun(path.resolve('test-results/editor-workflow'), 'flow-');
     const file = await makeMedia(run, 'talk.mp4', [...lavfi.video({ size: '640x360', seconds: 12 }), ...lavfi.tone({ seconds: 12 }), '-c:v', 'mpeg4', '-q:v', '5', '-c:a', 'aac', '-shortest']);
-    const upright = await makeMedia(run, 'phone.mp4', [...lavfi.video({ size: '360x640', seconds: 12 }), '-c:v', 'mpeg4', '-q:v', '5']);
+    const upright = await makeMedia(run, 'phone.mp4', [...lavfi.video({ size: '360x640', seconds: 12 }), ...lavfi.tone({ seconds: 12 }),
+      '-c:v', 'mpeg4', '-q:v', '5', '-c:a', 'aac', '-shortest']);
     // The size the application opens with.
     const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
     const { page, app } = media;
@@ -63,6 +103,8 @@ describe.runIf(enabled)('the way through the editors in Electron', () => {
 
       // Saving goes on when the page is left, and says so when it is done.
       await setAppearance(page, { theme: 'light', language: 'zh', route: '/tools/media/trimmer' });
+      await id('trim-audio').click();
+      await page.getByRole('option', { name: '移除音频' }).click();
       await id('trim-export').click();
       await id('trim-cancel').waitFor();
       await page.evaluate(() => { location.hash = '#/tools'; });
@@ -70,6 +112,8 @@ describe.runIf(enabled)('the way through the editors in Electron', () => {
       await notice.waitFor();
       await notice.getByRole('button', { name: '查看' }).click();
       await id('trim-outputs').waitFor();
+      expect(await id('trim-output-transcribe').count()).toBe(0);
+      expect(await page.evaluate(async () => (await window.videoTrimmer!.status())?.transcription)).toBeUndefined();
 
       // The source itself can be transcribed where captions would be.
       await id('caption-transcribe').click();

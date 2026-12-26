@@ -36,18 +36,24 @@ function resourceJob(value: unknown): TranscriptionResourceJob {
 }
 
 /** Both native selection surfaces share authorization, probing and partial results. */
-export async function authorizeTranscriptionMedia(selections: readonly NativeInputSelection[], runtime: TranscriptionRuntime, owner: LocalSubtitleOwnerKey, alive: () => void): Promise<TranscriptionMediaSelection> {
+export async function authorizeTranscriptionMedia(selections: readonly NativeInputSelection[], runtime: TranscriptionRuntime, owner: LocalSubtitleOwnerKey, alive: () => void,
+  preservePositions = false): Promise<TranscriptionMediaSelection> {
   if (selections.length > STUDIO_TRANSCRIPTION_MAX_FILES) throw new StudioError('limit_exceeded');
   const result: TranscriptionMediaSelection = { items: [] };
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   for (const selection of selections) {
     alive();
     const displayName = selection.fileName.replace(/[\u0000-\u001f\u007f]/g, '\ufffd').slice(0, 256);
     if (selection.path === undefined) { result.items.push({ displayName, ok: false, error: selection.error }); continue; }
     const filePath = path.resolve(selection.path);
     const identity = process.platform === 'win32' ? filePath.toLowerCase() : filePath;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
+    const previous = seen.get(identity);
+    if (previous !== undefined) {
+      // Tool handoffs need one outcome per input, but never a second probe or authority for an alias.
+      if (preservePositions) result.items.push(result.items[previous]);
+      continue;
+    }
+    seen.set(identity, result.items.length);
     let media: ReturnType<typeof localSubtitleAuthorizedMediaSchema.parse> | undefined;
     try {
       media = localSubtitleAuthorizedMediaSchema.parse(await runtime.media.authorizeInput(owner, filePath)); alive();
@@ -80,11 +86,11 @@ export async function handleTranscriptionRequest(input: {
     return authorizeTranscriptionMedia(selection.filePaths.map(filePath => ({ path: filePath, fileName: path.basename(filePath) })), runtime, owner, alive);
   }
   if (method === 'authorizeTranscriptionPaths') {
-    const { paths, recursive, offset = 0 } = requestSchemas.authorizeTranscriptionPaths.parse(payload);
-    const found = await collectTranscriptionMediaPaths(paths, { recursive }); alive();
+    const { paths, recursive, filesOnly, offset = 0 } = requestSchemas.authorizeTranscriptionPaths.parse(payload);
+    const found = await collectTranscriptionMediaPaths(paths, { recursive, filesOnly }); alive();
     // One page at a time: a transcription batch takes a bounded number of media files.
     const page = found.slice(offset, offset + STUDIO_TRANSCRIPTION_MAX_FILES);
-    const value = await authorizeTranscriptionMedia(page, runtime, owner, alive);
+    const value = await authorizeTranscriptionMedia(page, runtime, owner, alive, filesOnly);
     return { ...value, matched: found.length, ...(offset + page.length < found.length ? { nextOffset: offset + page.length } : {}) };
   }
   if (method === 'probeTranscriptionMedia') {

@@ -1,12 +1,13 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Captions as Icon, Download, FilePlus2, Mic, Scissors, Search, X } from "lucide-react";
+import { Captions as Icon, ChevronDown, Download, FilePlus2, Mic, Scissors, Search, X } from "lucide-react";
 import { formatTime, MAX_PARTS, withParts, type Edit } from "@/audio-editor/timeline";
-import { cueSelection, fromText, mapCaptions, type Captions, type Cue, type Mapped } from "@/media-editing/timeline";
+import { cueSelection, fromText, mapCaptions, selectMatches, type Captions, type Cue, type Mapped } from "@/media-editing/timeline";
 import type { Tempo } from "@/media-editing/pace";
 import type { Choice, TextApi } from "@/media-editing/contract";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
@@ -38,12 +39,12 @@ const CueRow = memo(function CueRow({ cue: { source, output, index, review }, cu
 });
 
 /** The lines of a caption file, to pick parts of the edit by what is said. Beside the picture (`side`) or as a panel of its own. */
-export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, cue, playing, side = false, tempo }: {
+export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, setCaptions, edit, commit, change, frames, streams, disabled, stop, cue, playing, side = false, tempo, sourceHasAudio = true }: {
   /** For the times in the files that are saved. */
   tempo?: Tempo;
   id: string; api: TextApi; captions?: Captions; setCaptions: (value?: Captions) => void;
   edit: Edit; commit: (edit: Edit) => void; change: (edit: Edit) => void; frames?: Float64Array;
-  streams?: Choice[]; disabled: boolean; stop: () => void;
+  streams?: Choice[]; disabled: boolean; stop: () => void; sourceHasAudio?: boolean;
   /** The line at the playhead: it is marked, and followed while playing. */
   cue?: Cue; playing: boolean; side?: boolean;
 }) {
@@ -68,8 +69,10 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
     const query = search.trim().toLowerCase();
     return query ? mapped.filter(c => c.source.text.toLowerCase().includes(query)) : mapped;
   }, [mapped, search]);
-  const keep = useMemo(() => fromText(edit.parts, Array.from(selected, i => mapped[i].source), frames), [edit.parts, mapped, selected, frames]);
+  const picked = useMemo(() => Array.from(selected, i => mapped[i]).filter(row => row?.output), [mapped, selected]);
+  const keep = useMemo(() => fromText(edit.parts, picked.map(row => row.source), frames), [edit.parts, picked, frames]);
   const locked = working || disabled;
+  const nothingToPick = locked || !rows.some(row => row.output);
   const current = useMemo(() => cue ? captions!.cues.indexOf(cue) : -1, [captions, cue]);
   useEffect(() => {
     if (!playing || current < 0 || search.trim()) return;
@@ -146,8 +149,8 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
       {streams?.map(s => <Button key={s.index} size="sm" variant="outline" data-testid="caption-embedded" className="min-w-0 max-w-full" disabled={locked} onClick={() => void load(s.index)}>
         <span className="truncate">{s.label}</span>
       </Button>)}
-      <Button size="sm" variant="ghost" data-testid="caption-transcribe" disabled={locked} title={t("trim.transcribeHint")}
-        onClick={() => { stop(); void api.sourcePath(id).then(path => transcribe([path])).catch(() => showToast(t("toast.transcribe_busy"), "error")); }}><Mic />{t("trim.transcribe")}</Button>
+      {sourceHasAudio && <Button size="sm" variant="ghost" data-testid="caption-transcribe" disabled={locked} title={t("trim.transcribeHint")}
+        onClick={() => { stop(); void api.sourcePath(id).then(transcribe).catch(() => showToast(t("export.sourceChanged"), "error")); }}><Mic />{t("trim.transcribe")}</Button>}
     </div>
   </div>;
   const body = captions ? <>
@@ -158,7 +161,18 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
         <Input className="h-7 pl-8 text-xs md:text-xs" type="search" data-testid="caption-search" placeholder={t("trim.search")} aria-label={t("trim.search")}
           value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
       </div>
-      <Button size="sm" variant="ghost" onClick={() => setSelected(new Set(rows.filter(r => r.output).map(m => m.index)))}>{t("trim.selectMatches")}</Button>
+      <div className="flex shrink-0 items-center">
+        <Button size="sm" variant="ghost" data-testid="caption-add" disabled={nothingToPick}
+          onClick={() => setSelected(previous => selectMatches(previous, rows))}>{picked.length ? t("trim.addMatches") : t("trim.selectMatches")}</Button>
+        {picked.length > 0 && <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon-sm" variant="ghost" data-testid="caption-match-options" aria-label={t("trim.matchOptions")} disabled={nothingToPick}><ChevronDown /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem data-testid="caption-replace" onSelect={() => setSelected(selectMatches(selected, rows, true))}>{t("trim.onlyMatches")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>}
+      </div>
     </div>
     <div ref={list} className={cn("relative space-y-0.5 overflow-auto border-t px-1.5 py-1.5", side ? "min-h-0 flex-1" : "max-h-64")}>
       {!rows.length && <p className="p-3 text-center text-xs text-muted-foreground">{t("trim.empty")}</p>}
@@ -170,7 +184,8 @@ export const CaptionPanel = settled(function CaptionPanel({ id, api, captions, s
         onClick={() => { commit(withParts(edit, keep)); setSelected(new Set()); }}>
         <Scissors />{t("trim.keepLines")} · <span className="tabular-nums">{keep.length}</span>
       </Button>
-      <Button size="sm" variant="ghost" disabled={!selected.size} onClick={() => setSelected(new Set())}>{t("trim.uncheck")}</Button>
+      {picked.length > 0 && <span data-testid="caption-picked" className="tabular-nums" role="status">{t("trim.picked", { amount: picked.length })}</span>}
+      <Button size="sm" variant="ghost" disabled={locked || !selected.size} onClick={() => setSelected(new Set())}>{t("trim.uncheck")}</Button>
       {!side && <span className="ml-2">{t("trim.mapHint")}</span>}
       {rows.length > PAGE && <span className="ml-auto flex items-center gap-1 tabular-nums">
         <Button variant="ghost" size="icon-sm" aria-label={t("trim.prev_page")} disabled={!page} onClick={() => setPage(page - 1)}>‹</Button>

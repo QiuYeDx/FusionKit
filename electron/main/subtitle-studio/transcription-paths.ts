@@ -8,6 +8,6 @@ export const TRANSCRIPTION_MEDIA_EXTENSIONS = CUE_MEDIA_EXTENSIONS;
 export const TRANSCRIPTION_PATH_SCAN_LIMIT = 2000;
 
 /** Media under paths the user typed: files as they are, folders' audio and video in name order. */
-export function collectTranscriptionMediaPaths(inputs: readonly string[], options: { recursive?: boolean } = {}): Promise<NativeInputSelection[]> {
-  return collectTypedPaths(inputs, { extensions: TRANSCRIPTION_MEDIA_EXTENSIONS, recursive: options.recursive, limit: TRANSCRIPTION_PATH_SCAN_LIMIT });
+export function collectTranscriptionMediaPaths(inputs: readonly string[], options: { recursive?: boolean; filesOnly?: boolean } = {}): Promise<NativeInputSelection[]> {
+  return collectTypedPaths(inputs, { extensions: TRANSCRIPTION_MEDIA_EXTENSIONS, ...options, limit: TRANSCRIPTION_PATH_SCAN_LIMIT });
 }

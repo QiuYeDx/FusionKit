@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, open, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { pieceSuffix, publishGroup } from './publish';
+import { atPiece, checkExportSource, encoderFailure, ExportFailure } from './export-errors';
 import path from 'node:path';
 import { BLOCK, duration, fadesOf, formatTime, initialEdit, length, RATE, timeline, treated, type Edit, type Span } from '../../../src/audio-editor/timeline';
 import type { MediaInfo, VideoStreamInfo } from '../../../src/media-converter/contract';
@@ -30,7 +31,7 @@ async function run(runtime: MediaToolRunner, tool: 'ffprobe' | 'ffmpeg', args: s
   signal.throwIfAborted();
   const result = await runtime.run(tool, args, { signal, timeoutMs, stdoutMaxBytes, stderrMaxBytes: 128 * 1024 });
   if (result.status !== 'closed' || result.exitCode !== 0 || result.outputExceeded || result.aborted || result.timedOut)
-    throw new Error('Video processing failed');
+    throw tool === 'ffmpeg' ? encoderFailure(result.stderr, args) : new ExportFailure('verification');
   return result.stdout;
 }
 
@@ -358,11 +359,15 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
   const staged: { file: string; suffix: string }[] = [];
   const scratch: string[] = [];
   const base = path.parse(source.path).name + '-裁剪';
+  let piece: number | undefined;
+  let stage: 'encoding' | 'verification' | 'publish' = 'encoding';
   try {
     const whole = renders.reduce((sum, render) => sum + duration(render.parts), 0);
     let done = 0;
     for (const [i, render] of renders.entries()) {
-      await verify();
+      piece = renders.length > 1 ? i + 1 : undefined;
+      stage = 'encoding';
+      await checkExportSource(verify);
       signal.throwIfAborted();
       const suffix = renders.length > 1 ? pieceSuffix(base, i, renders.length, render.name ?? '') : '';
       const [file, pcm, script, log] = ['.mp4', '.pcm', '.txt', '.log'].map(extension => path.join(temp, i + extension));
@@ -381,6 +386,7 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
           const stop = watch(log, saved, part => report((draw ? 0.4 : 0) + part * (draw ? 0.56 : 0.4)));
           try { await encode(source, reporting(command, log), script, ['file:' + (draw ? file : palette)], timeout, []); } finally { stop(); }
         }
+        stage = 'verification';
         await verifyGif(source, render, file);
         done += own;
         report(0);
@@ -397,7 +403,9 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
         finally { stop(); }
         await rm(pcm, { force: true });
       }
+      stage = 'verification';
       await verifyOutput(source, render, file, prober);
+      stage = 'publish';
       done += own;
       report(0);
       staged.push({ file, suffix: suffix + '.mp4' });
@@ -412,8 +420,14 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
         }
       }
     }
-    await verify();
+    piece = undefined;
+    await checkExportSource(verify);
+    stage = 'publish';
     return await publishGroup(directory, base, staged, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (stage !== 'publish' && !(error instanceof ExportFailure && error.reason === 'source')) await checkExportSource(verify);
+    throw atPiece(error, piece, stage);
   } finally {
     await Promise.allSettled(scratch.map(file => rm(file, { force: true })));
     await rmdir(temp).catch(() => undefined);

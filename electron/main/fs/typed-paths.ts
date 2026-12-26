@@ -15,7 +15,7 @@ const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric
  * name order. Links are never followed, and a path that cannot be used stays an entry with its reason.
  * Main reads only names here; what a tool does with the files keeps its own checks.
  */
-export async function collectTypedPaths(inputs: readonly string[], options: { extensions: readonly string[]; recursive?: boolean; limit: number }): Promise<TypedPathEntry[]> {
+export async function collectTypedPaths(inputs: readonly string[], options: { extensions: readonly string[]; recursive?: boolean; filesOnly?: boolean; limit: number }): Promise<TypedPathEntry[]> {
   const accepted = new Set(options.extensions.map(extension => extension.toLowerCase()));
   const matches = (name: string) => accepted.has(path.extname(name).slice(1).toLowerCase());
   const found: TypedPathEntry[] = [];
@@ -42,7 +42,7 @@ export async function collectTypedPaths(inputs: readonly string[], options: { ex
     try { stat = await lstat(input); } catch { found.push({ fileName, error: 'document_unavailable' }); continue; }
     if (stat.isSymbolicLink()) found.push({ fileName, error: 'invalid_input' });
     else if (stat.isFile()) found.push(matches(input) ? { fileName, path: path.resolve(input) } : { fileName, error: 'unsupported_feature' });
-    else if (stat.isDirectory()) await walk(path.resolve(input), 0);
+    else if (stat.isDirectory() && !options.filesOnly) await walk(path.resolve(input), 0);
     else found.push({ fileName, error: 'invalid_input' });
   }
   return found;

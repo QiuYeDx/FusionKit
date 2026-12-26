@@ -306,7 +306,7 @@
     "retry": "重试",
     "convert_anyway": "仍然转换",
     "reveal": "在文件夹中显示",
-    "reveal_missing": "「{{name}}」已不在原来的位置",
+    "reveal_missing": "无法打开「{{name}}」，请检查成品是否已移动或更改。",
     "details": "查看详情",
     "background": "转换会在后台继续，回到此页面即可查看进度",
     "not_started": "{{count}} 个文件没有开始：{{reason}}",

@@ -367,9 +367,12 @@ export class MediaQueue {
     return { ...this.#options };
   }
 
-  /** A published output of this tool, for "show in folder"; null for anything else. */
-  outputPath(itemId: string, outputIndex = 0): string | null {
-    return this.#items.get(itemId)?.result?.outputs.find(output => output.index === outputIndex)?.path ?? null;
+  /** Never default to track one of a multi-output plan, even when only one was published. */
+  outputPath(itemId: string, outputIndex?: number, sizeBytes?: number): string | null {
+    const result = this.#items.get(itemId)?.result;
+    if (!result || (outputIndex === undefined && result.outputCount !== 1)) return null;
+    const saved = result.outputs.find(output => output.index === (outputIndex ?? 0));
+    return saved && (sizeBytes === undefined || sizeBytes === saved.sizeBytes) ? saved.path : null;
   }
 
   /** A finished video and its source, while both are still what the conversion read and wrote; null otherwise. */

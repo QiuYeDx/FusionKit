@@ -16,7 +16,7 @@ import { bilingualOptionsSchema, type BilingualPreview } from './bilingual-contr
 import { canRevertBilingual, hasBilingualCandidates, isBilingualRecommended } from './bilingual';
 import { exportOptionsSchema, exportIssueCodeSchema, exportDestinationSchema, type SourceLocationSummary, type ExportPlanSummary, type ExportResult } from './export-contract';
 import { batchRequestSchemas, type BatchImportResult, type DeleteBatchResult, type TranslationBatchPlan, type TranslationBatchResult, type ExportBatchPlan, type ExportBatchResult, type SourceBatchResult, type UnavailableDocument } from './batch-contract';
-import { enqueueTranscriptionRequestSchema, STUDIO_TRANSCRIPTION_MAX_FILES, transcriptionTaskConfigSchema, type TranscriptionTaskSummary, type TranscriptionBatchAdmission, type JapaneseAsmrReviewItem } from './transcription/task-contract';
+import { enqueueTranscriptionRequestSchema, STUDIO_TRANSCRIPTION_MAX_FILES, STUDIO_TRANSCRIPTION_PATH_LIMIT, transcriptionTaskConfigSchema, type TranscriptionTaskSummary, type TranscriptionBatchAdmission, type JapaneseAsmrReviewItem } from './transcription/task-contract';
 import { TRANSCRIPTION_AUDIO_PROFILES } from './transcription-audio-profiles';
 import type { LocalSubtitleAuthorizedMedia, LocalSubtitleMediaProbeSummary, LocalSubtitleManagedResourceSummary } from './transcription/ipc-contract';
 import type { LocalSubtitleResourceJobSummary } from './transcription/domain';
@@ -117,7 +117,8 @@ export const transcriptionRequestSchemas = {
   selectTranscriptionMedia: z.object({}).strict(),
   // Paths the user typed to the assistant; the assistant checks that before asking, main reads only media.
   authorizeTranscriptionPaths: z.object({
-    paths: z.array(z.string().min(1).max(32768).refine(value => !value.includes('\0'))).min(1).max(20),
+    paths: z.array(z.string().min(1).max(32768).refine(value => !value.includes('\0'))).min(1).max(STUDIO_TRANSCRIPTION_PATH_LIMIT),
+    filesOnly: z.literal(true).optional(),
     recursive: z.boolean().optional(),
     offset: z.number().int().min(0).max(100000).optional(),
   }).strict(),

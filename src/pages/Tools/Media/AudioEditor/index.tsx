@@ -14,6 +14,7 @@ import { ToolFilePickerSurface } from "../../_shared/ui/ToolFilePickerSurface";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { Arrive } from "../_shared/controls";
 import { ExportJump } from "../_shared/ExportJump";
+import { relinkExportScope } from "../_shared/ExportScopeNotice";
 import { RecentButton, RecentPanel, useRecentEdits } from "../_shared/RecentEdits";
 import { UnsupportedTool } from "../_shared/UnsupportedTool";
 import { Workspace } from "./Workspace";
@@ -44,6 +45,7 @@ export default function AudioEditor() {
     try {
       const value = file ? await api.drop(file) : await api.pick(relink);
       if (value) {
+        if (relink && project) relinkExportScope("audio", project.id, value.id);
         setProject(value);
         setChoose(false);
         setMissing(false);
@@ -100,7 +102,7 @@ export default function AudioEditor() {
             <AudioLines /><span className="truncate">{i + 1} · {item.label}</span><span className="ml-auto">{formatTime(item.frames)}</span>
           </Button>)}
         </ToolPanel></Arrive> :
-        <Arrive key={project.id + track.index}><Workspace project={project} track={track} busy={busy} setBusy={setBusy}
+        <Arrive key={project.id + track.index}><Workspace project={project} track={track} busy={busy} setBusy={setBusy} relink={() => void open(undefined, true)}
           chooseTrack={(edit, directory, captions) => { setProject({ ...project, edit, directory, captions }); setChoose(true); }} /></Arrive>}
     </ToolDetailLayout>
   </div>;

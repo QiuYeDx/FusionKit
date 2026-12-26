@@ -44,6 +44,7 @@ function resources(): TranscriptionResources {
 function fixture(sharedResources?: import('../../src/speech-resources/events').SpeechResourcesNotifications, options: import('../../src/services/subtitle-studio/transcription-controller').StudioTranscriptionControllerOptions = {}) {
   const api = {
     selectTranscriptionMedia: vi.fn<SubtitleStudioApi['selectTranscriptionMedia']>().mockResolvedValue(ok(null)),
+    authorizeTranscriptionPaths: vi.fn<SubtitleStudioApi['authorizeTranscriptionPaths']>(),
     dropTranscriptionMedia: vi.fn<SubtitleStudioApi['dropTranscriptionMedia']>().mockResolvedValue(ok({ items: [] })),
     probeTranscriptionMedia: vi.fn<SubtitleStudioApi['probeTranscriptionMedia']>().mockResolvedValue(ok(probe())),
     revokeTranscriptionMedia: vi.fn<SubtitleStudioApi['revokeTranscriptionMedia']>().mockResolvedValue(ok({ revoked: true })),
@@ -65,6 +66,50 @@ function fixture(sharedResources?: import('../../src/speech-resources/events').S
   const choose = async (...inputs: LocalSubtitleAuthorizedMedia[]) => { api.selectTranscriptionMedia.mockResolvedValueOnce(ok(selected(...inputs))); await controller.selectMedia(); };
   return { controller, api, choose };
 }
+
+it('counts ready tool drafts, same-token and same-source duplicates, and failed probes separately', async () => {
+  const f = fixture(), first = media('1'), alias = { ...media('2'), sourceKey: first.sourceKey }, bad = media('3');
+  await f.choose(first);
+  const page = selected(first, alias, media('4'));
+  page.items.splice(2, 0, { displayName: bad.displayName, ok: false, error: 'transcription_failed', media: bad });
+  f.api.authorizeTranscriptionPaths.mockResolvedValueOnce(ok({ ...page, matched: 4 }));
+  const paths = ['one.wav', 'alias.wav', 'bad.wav', 'four.wav'];
+  expect(await f.controller.addMediaFiles(paths)).toEqual(['existing', 'existing', 'failed', 'added']);
+  expect(f.api.authorizeTranscriptionPaths).toHaveBeenCalledWith({ paths, filesOnly: true });
+  await tick();
+  expect(f.controller.getState().drafts.map(draft => draft.id)).toEqual([first.fileToken, media('4').fileToken]);
+  expect(f.api.revokeTranscriptionMedia).toHaveBeenCalledWith({ fileToken: alias.fileToken });
+  expect(f.api.revokeTranscriptionMedia).toHaveBeenCalledWith({ fileToken: bad.fileToken });
+  expect(f.api.revokeTranscriptionMedia).not.toHaveBeenCalledWith({ fileToken: first.fileToken });
+  expect(f.api.enqueueTranscription).not.toHaveBeenCalled();
+});
+
+it('admits just the free slots and returns pending without creating more authorities when full', async () => {
+  const f = fixture();
+  await f.choose(...Array.from({ length: STUDIO_TRANSCRIPTION_MAX_FILES - 1 }, (_, i) => media(String(i))));
+  const last = media('last'), extra = media('extra');
+  f.api.authorizeTranscriptionPaths.mockResolvedValueOnce(ok({ ...selected(last, extra), matched: 2 }));
+  expect(await f.controller.addMediaFiles(['last.wav', 'extra.wav'])).toEqual(['added', 'pending']);
+  expect(f.controller.getState().drafts).toHaveLength(STUDIO_TRANSCRIPTION_MAX_FILES);
+  expect(await f.controller.addMediaFiles(['extra.wav'])).toEqual(['pending']);
+  expect(f.api.authorizeTranscriptionPaths).toHaveBeenCalledOnce();
+  expect(f.api.revokeTranscriptionMedia).toHaveBeenCalledWith({ fileToken: extra.fileToken });
+  expect(f.api.enqueueTranscription).not.toHaveBeenCalled();
+});
+
+it('keeps picker ownership, path paging and the tool-specific error result distinct', async () => {
+  const f = fixture();
+  const picking = f.controller.selectMedia();
+  expect(await f.controller.addMediaFiles(['later.wav'])).toBeUndefined();
+  await picking;
+  await expect(f.controller.addMediaFiles(Array(21).fill('later.wav'))).rejects.toThrow();
+  expect(f.api.authorizeTranscriptionPaths).not.toHaveBeenCalled();
+  f.api.authorizeTranscriptionPaths.mockResolvedValueOnce({ ok: false, error: 'access_denied' });
+  expect(await f.controller.addMediaFiles(['bad.wav'])).toEqual(['failed']);
+  f.api.authorizeTranscriptionPaths.mockResolvedValueOnce(ok({ ...selected(media()), matched: 140, nextOffset: 100 }));
+  expect(await f.controller.selectMediaFromPaths({ paths: ['folder'] })).toEqual({ matched: 140, nextOffset: 100 });
+  expect(f.api.authorizeTranscriptionPaths).toHaveBeenLastCalledWith({ paths: ['folder'] });
+});
 
 it('captures native dropped Files synchronously before initialization and shares selection ownership', async () => {
   const f = fixture(), pending = deferred<StudioResult<TranscriptionMediaSelection>>();

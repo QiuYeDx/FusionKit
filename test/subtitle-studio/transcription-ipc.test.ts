@@ -203,6 +203,24 @@ describe('Subtitle Studio transcription application IPC', () => {
     expect(adapter.open).not.toHaveBeenCalled();
   });
 
+  it('keeps export page positions, never expands a substituted directory, and rejects 21 paths', async () => {
+    const client = attach();
+    const folder = path.join(adapter.directory, 'changed.mp4');
+    await mkdir(folder);
+    await writeFile(path.join(folder, 'unrequested.wav'), 'audio');
+    const file = path.join(adapter.directory, 'export.wav');
+    await writeFile(file, 'audio');
+    expect(await client.invoke('authorizeTranscriptionPaths', { paths: [file, folder, file], filesOnly: true }))
+      .toMatchObject({ ok: true, value: { matched: 3, items: [
+        { ok: true, media: { fileToken } }, { ok: false, error: 'invalid_input' }, { ok: true, media: { fileToken } },
+      ] } });
+    expect(await client.invoke('authorizeTranscriptionPaths', { paths: Array(21).fill(file), filesOnly: true }))
+      .toEqual({ ok: false, error: 'invalid_input' });
+    expect(adapter.runtime.media.authorizeInput).toHaveBeenCalledOnce();
+    expect(adapter.runtime.media.probe).toHaveBeenCalledOnce();
+    expect(adapter.runtime.tasks.enqueue).not.toHaveBeenCalled();
+  });
+
   it('pages through the media under typed paths, skipping other files and links', async () => {
     const client = attach();
     const folder = path.join(adapter.directory, 'typed'); await mkdir(path.join(folder, 'Disc 2'), { recursive: true });

@@ -20,6 +20,7 @@ import { StudioIconButton } from "../../Subtitle/SubtitleStudio/StudioControls";
 import { isMacRecorder } from "../AudioRecorder/labels";
 import { Arrive, ShortcutHints } from "../_shared/controls";
 import { ExportJump } from "../_shared/ExportJump";
+import { relinkExportScope } from "../_shared/ExportScopeNotice";
 import { PlayIcon, SelectionBar } from "../_shared/SelectionBar";
 import { RecentButton, RecentPanel, useRecentEdits } from "../_shared/RecentEdits";
 import { UnsupportedTool } from "../_shared/UnsupportedTool";
@@ -61,7 +62,10 @@ export default function VideoTrimmer() {
     setLoading(true);
     try {
       const value = file ? await api.drop(file) : await api.pick(relink);
-      if (value) { setProject(value); setMissing(false); }
+      if (value) {
+        if (relink && project) relinkExportScope("video", project.id, value.id);
+        setProject(value); setMissing(false);
+      }
     } catch { showToast(relink ? t("editor.wrong") : t("trim.openError"), "error"); }
     finally { setLoading(false); }
   }
@@ -102,7 +106,7 @@ export default function VideoTrimmer() {
           description={t("trim.types")} icon={<FilmIcon />} actionLabel={loading ? t("trim.indexing") : t("editor.open")}
           disabled={loading} dragging={dragging} onSelect={() => void open()} />
         <RecentPanel edits={edits} icon={<FilmIcon />} disabled={loading} open={item => void reopen(item)} />
-      </> : <Arrive key={project.id}><Workspace project={project} busy={busy} setBusy={setBusy} /></Arrive>}
+      </> : <Arrive key={project.id}><Workspace project={project} busy={busy} setBusy={setBusy} relink={() => void open(undefined, true)} /></Arrive>}
     </ToolDetailLayout>
   </div>;
 }
@@ -110,7 +114,7 @@ export default function VideoTrimmer() {
 type Step = { edit: Edit; look: Look };
 const readTrack: Reader["peaks"] = ({ id, track, block }) => window.videoTrimmer!.peaks({ id, track, block });
 
-function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: boolean; setBusy: (v: boolean) => void }) {
+function Workspace({ project, busy, setBusy, relink }: { project: VideoProject; busy: boolean; setBusy: (v: boolean) => void; relink: () => void }) {
   const { t } = useTranslation("recorder");
   const api = window.videoTrimmer!;
   const [edit, setEdit] = useState(project.edit);
@@ -298,7 +302,7 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
           {currentCue && !cropping && <div className="pointer-events-none absolute inset-x-3 bottom-9 line-clamp-3 text-center text-sm text-white"><span className="rounded-sm bg-black/75 box-decoration-clone px-1.5 py-0.5">{currentCue.text}</span></div>}
         </div>
         <div inert={cropping} className={cn("relative min-w-0 overflow-hidden transition-opacity md:min-h-[220px]", cropping ? "opacity-0 duration-100 max-md:hidden" : "duration-300")}>
-          <CaptionPanel side id={id} api={api} captions={captions} setCaptions={setCaptions} streams={project.subtitles} cue={currentCue} playing={preview.playing}
+          <CaptionPanel side id={id} api={api} captions={captions} setCaptions={setCaptions} streams={project.subtitles} cue={currentCue} playing={preview.playing} sourceHasAudio={project.audioTracks.length > 0}
             edit={edit} commit={commit} change={change} frames={frames} tempo={look} disabled={busy} stop={preview.stop} />
         </div>
       </div>
@@ -335,6 +339,6 @@ function Workspace({ project, busy, setBusy }: { project: VideoProject; busy: bo
     </ToolPanel>
     {audio !== null && <SoundPanel sound={sound} edit={edit} frames={whole} commit={commit} change={change} stop={preview.stop} disabled={busy} original={original} setOriginal={setComparing} />}
     {audio !== null && <PausePanel pauses={pauses} edit={edit} commit={commit} hear={hearPause} silent={!preview.playable || look.volume === 0} recording={recording} disabled={busy} />}
-    <ExportPanel project={project} draft={draft} commit={commit} setAudio={value => { preview.stop(); pauses.close(); setAudio(value); }} busy={busy} setBusy={setBusy} stop={() => setCropping(false)} captions={captions} />
+    <ExportPanel project={project} draft={draft} commit={commit} setAudio={value => { preview.stop(); pauses.close(); setAudio(value); }} busy={busy} setBusy={setBusy} stop={() => setCropping(false)} captions={captions} relink={relink} />
   </>;
 }

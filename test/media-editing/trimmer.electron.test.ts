@@ -95,6 +95,13 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       await time('end', '6.8');
       await id('trim-scope').click();
       await page.getByRole('option').nth(1).click();
+      await id('editor-clear').click();
+      await id('export-scope-issue').waitFor();
+      expect(await id('trim-export').isDisabled()).toBe(true);
+      expect(await id('trim-scope').innerText()).toContain('只导出选区');
+      await time('start', '5.2');
+      await time('end', '6.8');
+      await id('export-scope-issue').waitFor({ state: 'hidden' });
       await id('trim-copy').click();
       expect(await id('trim-export').isDisabled()).toBe(true);
       expect(await id('trim-bounds').innerText()).toContain('00:04.000 – 00:08.000');
@@ -111,12 +118,28 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       await page.getByText('dialogue.srt', { exact: true }).waitFor();
       await id('caption-search').fill('保留');
       await page.getByRole('button', { name: '勾选匹配项' }).click();
+      expect(await id('caption-picked').innerText()).toContain('已选 2 句');
+      await id('caption-search').fill('切点');
+      await id('caption-add').click();
+      expect(await id('caption-picked').innerText()).toContain('已选 3 句');
+      await id('caption-search').fill('保留');
+      await id('caption-match-options').click();
+      await id('caption-replace').click();
+      expect(await id('caption-picked').innerText()).toContain('已选 2 句');
       await id('caption-keep').click();
       expect(await id('editor-duration').innerText()).toBe('00:04.000');
       await id('trim-scope').click();
       await page.getByRole('option').last().click();
       const split = await save();
       expect(split.filter(f => f.endsWith('.mp4')).map(f => probe(f).streams[0].nb_frames)).toEqual(['50','50']);
+      // One draft per video. SRT sidecars never enter transcription.
+      const batch = await page.evaluate(async () => (await window.videoTrimmer!.status())?.transcription);
+      expect(batch?.count).toBe(2);
+      const files = await page.evaluate(id => window.videoTrimmer!.transcriptionFiles({ id, indices: [1, 0] }), batch!.id);
+      expect(files).toEqual(split.filter(f => f.endsWith('.mp4')).reverse());
+      await id('trim-undo').click();
+      await id('export-scope-issue').waitFor();
+      expect(await id('trim-export').isDisabled()).toBe(true);
       expect((await readFile(file)).equals(original)).toBe(true);
       expect(await readFile(sub, 'utf8')).toBe(srt);
       expect(media.errors).toEqual([]);
@@ -152,11 +175,15 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       await page.waitForFunction(() => !!document.querySelector('[data-testid=trim-cancel]'));
       await page.getByTestId('trim-cancel').evaluate((el: HTMLButtonElement) => el.click());
       await expect.poll(() => page.evaluate(async () => (await window.videoTrimmer!.status())?.cancelled)).toBe(true);
+      expect(await page.evaluate(async () => (await window.videoTrimmer!.status())?.problem)).toBeUndefined();
+      expect(await page.getByTestId('export-problem').count()).toBe(0);
       expect(await readdir(path.dirname(file))).toEqual(['vfr.mp4']);
       await page.getByTestId('trim-export').click();
       await page.getByTestId('trim-outputs').waitFor({ timeout: 30000 });
       const out = probe(path.join(path.dirname(file), 'vfr-裁剪.mp4'));
       expect(out.streams).toHaveLength(1);
+      expect(await page.getByTestId('trim-output-transcribe').count()).toBe(0);
+      expect(await page.getByTestId('caption-transcribe').count()).toBe(0);
       expect(out.streams[0].nb_frames).toBe('166');
       await setWindowSize(media, { width: 790, height: 680 });
       for (const language of ['en', 'ja', 'zh-Hant'] as const) {

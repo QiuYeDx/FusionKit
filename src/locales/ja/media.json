@@ -306,7 +306,7 @@
     "retry": "再試行",
     "convert_anyway": "それでも変換",
     "reveal": "フォルダーで表示",
-    "reveal_missing": "「{{name}}」は保存した場所にありません",
+    "reveal_missing": "「{{name}}」を開けません。移動または変更されていないか確認してください。",
     "details": "詳細を表示",
     "background": "変換はバックグラウンドで続きます。このページに戻ると進行状況を確認できます",
     "not_started": "{{count}} 件は開始されませんでした：{{reason}}",

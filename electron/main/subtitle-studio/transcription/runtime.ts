@@ -137,6 +137,10 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
     const summary = probes.get(ownerKey(owner))?.get(fileToken);
     return summary && audioTrackOfProbe(summary, audioStreamId);
   }
+  function discardProbe(media: LocalSubtitleMediaNormalizer, owner: LocalSubtitleOwnerKey, fileToken: string) {
+    probes.get(ownerKey(owner))?.delete(fileToken);
+    media.releaseDraftProbe(owner, fileToken);
+  }
   function requireReady() {
     if (terminal) throw new TranscriptionRuntimeError('runtime_closed');
     if (phase !== 'initialized' || !services) throw new TranscriptionRuntimeError('not_initialized');
@@ -289,12 +293,18 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
   function enqueue(value: LocalSubtitleOwnerKey, request: EnqueueTranscriptionRequest) {
     const { current, owner, signal } = requireOwner(value);
     if (!current.tasks) throw new TranscriptionRuntimeError('invalid_configuration');
-    if (!dependencies.sharedResources) return completeOwner(owner, current.tasks.enqueue(owner, request, signal));
+    const tasks = current.tasks;
+    const submit = (batch: EnqueueTranscriptionRequest) => completeOwner(owner, tasks.enqueue(owner, batch, signal)).then(admission => {
+      // Admission has copied the selected tracks into task-owned records. Failed submissions keep their drafts.
+      for (const { fileToken } of batch.files) discardProbe(current.media, owner, fileToken);
+      return admission;
+    });
+    if (!dependencies.sharedResources) return submit(request);
     const parsed = enqueueTranscriptionRequestSchema.parse(request), config = parsed.config;
     const use = dependencies.sharedResources.reserveUse([config.modelId,
       ...(config.mode === 'japanese_asmr' ? [JAPANESE_ASMR_VAD_MODEL_ID] : config.vadEnabled ? ['silero-vad-v6.2.0-ggml'] : []),
       ...((environment.platform ?? process.platform) === 'win32' && ['auto', 'cuda'].includes(config.devicePreference) ? [SPEECH_CUDA_RESOURCE_ID] : [])].map(canonicalResourceId));
-    try { return completeOwner(owner, current.tasks.enqueue(owner, parsed, signal)).finally(() => use.release()); }
+    try { return submit(parsed).finally(() => use.release()); }
     catch (error) { use.release(); throw error; }
   }
 
@@ -373,7 +383,9 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
       },
       revokeInput(value: LocalSubtitleOwnerKey, fileToken: string) {
         const { current, owner } = requireOwner(value);
-        return current.inputs.revokeDraft(owner, fileToken);
+        const revoked = current.inputs.revokeDraft(owner, fileToken);
+        if (revoked) discardProbe(current.media, owner, fileToken);
+        return revoked;
       },
       probe(value: LocalSubtitleOwnerKey, fileToken: string, signal?: AbortSignal) {
         const { current, owner, signal: lifetime } = requireOwner(value);
@@ -394,7 +406,10 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
         const { fileToken } = request.files[0]!;
         try {
           return await enqueue(owner, request);
-        } catch (error) { current.inputs.revokeDraft(owner, fileToken); throw error; }
+        } catch (error) {
+          if (current.inputs.revokeDraft(owner, fileToken)) discardProbe(current.media, owner, fileToken);
+          throw error;
+        }
       },
       revealInput(value: LocalSubtitleOwnerKey, taskId: string, action: (inputPath: string) => void, guard: () => void) {
         const { current, owner } = requireOwner(value);

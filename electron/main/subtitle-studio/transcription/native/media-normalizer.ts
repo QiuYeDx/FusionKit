@@ -490,6 +490,13 @@ export class LocalSubtitleMediaNormalizer {
     }
   }
 
+  /** A discarded or committed draft must not evict another draft's stream selection. */
+  releaseDraftProbe(owner: LocalSubtitleOwnerKey, fileToken: string): void {
+    assertOwner(owner);
+    assertOpaqueId(fileToken, "file token");
+    this.#probeRecords.delete(probeKey(owner, fileToken));
+  }
+
   bindTaskMediaSelection(
     options: BindLocalSubtitleTaskMediaSelectionOptions,
   ): void {

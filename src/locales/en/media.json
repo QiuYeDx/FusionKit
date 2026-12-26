@@ -306,7 +306,7 @@
     "retry": "Retry",
     "convert_anyway": "Convert anyway",
     "reveal": "Show in folder",
-    "reveal_missing": "“{{name}}” is no longer where it was saved",
+    "reveal_missing": "Couldn’t open “{{name}}”. Check whether the file was moved or changed.",
     "details": "Details",
     "background": "Conversions continue in the background; come back to this page to see their progress",
     "not_started": "{{count}} files did not start: {{reason}}",

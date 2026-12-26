@@ -39,8 +39,15 @@ export type VideoDraft = VideoState & { id: string };
 export type ExportRequest = VideoDraft & { mode: Mode; scope: Scope; confirmed: Span[][]; quality: "standard" | "high"; size: Size;
   /** Moving pictures instead of videos. */
   gif?: Gif };
-export type VideoJob = { progress: number; total: number; files: string[]; running: boolean; cancelled?: boolean; failure?: boolean; elapsed: number };
-export interface TrimmerApi extends TextApi, RecentApi<VideoProject> {
+export type ExportBatch = { id: string; count: number };
+export type ExportReason = "space" | "directory" | "source" | "size" | "runtime" | "encoding" | "verification" | "publish" | "published" | "unknown";
+export type ExportProblem = { reason: ExportReason; piece?: number };
+export type ExportPage = { id: string; indices: number[] };
+export interface ExportTranscriptionApi {
+  transcriptionFiles(request: ExportPage): Promise<(string | null)[]>;
+}
+export type VideoJob = { progress: number; total: number; files: string[]; running: boolean; cancelled?: boolean; failure?: boolean; elapsed: number; transcription?: ExportBatch; problem?: ExportProblem };
+export interface TrimmerApi extends TextApi, RecentApi<VideoProject>, ExportTranscriptionApi {
   supported: boolean;
   resume(): Promise<VideoProject | "missing" | null>;
   pick(relink: boolean): Promise<VideoProject | null>;
@@ -58,6 +65,5 @@ export interface TrimmerApi extends TextApi, RecentApi<VideoProject> {
   status(): Promise<VideoJob | null>;
   cancel(): Promise<void>;
   reveal(index: number): Promise<void>;
-  /** Plays the first video that was saved, or answers where the videos are. */
-  output(action: "play" | "transcribe"): Promise<string[]>;
+  output(action: "play"): Promise<void>;
 }

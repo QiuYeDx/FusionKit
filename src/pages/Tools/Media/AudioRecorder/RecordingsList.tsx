@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { AUDIO_EDITOR_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { recorderErrorCodeOf, type RecorderController } from "@/services/audio-recorder/controller";
-import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
+import { useTranscribe } from "../_shared/useTranscribe";
 import { showToast, toast } from "@/utils/toast";
 import { isMediaConverterSupported } from "../../_shared/toolMeta";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
@@ -64,11 +64,10 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   };
 
   /** Adds the file to Subtitle Studio's transcription drafts and shows them there; the user starts the transcription. */
+  const addToStudio = useTranscribe();
   const transcribe = async (item: RecordingItem) => {
     try {
-      const added = await getStudioTranscriptionController().selectMediaFromPaths({ paths: [await controller.transcriptionSource(item.id)] });
-      if (!added?.matched) { showToast(t("toast.transcribe_busy"), "error"); return; }
-      navigate("/tools/subtitle/studio?view=transcription");
+      await addToStudio(await controller.transcriptionSource(item.id));
     } catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); }
   };
 

@@ -132,8 +132,9 @@ async function harness(name: string, files: string[] = [], options: HarnessOptio
   });
   const dialog = { showOpenDialog: vi.fn(async (..._args: unknown[]) => ({ canceled: true, filePaths: [] as string[] })) };
   const reveal = vi.fn();
+  const open = vi.fn(async (_filePath: string) => '');
   const agent = new MediaAgentService({ queue, prober, capabilities, wouldReplace: async () => null });
-  const real = createMediaConverterHandlers({ queue, agent, capabilities, dialog: dialog as never, getWindow, reveal, drop: options.drop, log: () => {} });
+  const real = createMediaConverterHandlers({ queue, agent, capabilities, dialog: dialog as never, getWindow, reveal, open, drop: options.drop, log: () => {} });
   /** The real handlers, each wrapped in a spy. */
   const handlers: Record<string, Mock> = Object.fromEntries(Object.entries(real).map(([method, handler]) => [method, vi.fn(handler)]));
   const ipcHandlers = new Map<string, Handler>();
@@ -158,7 +159,7 @@ async function harness(name: string, files: string[] = [], options: HarnessOptio
   };
   /** Every payload sent to the application window. */
   const sent = () => window.webContents.send.mock.calls.map(([channel, payload]) => ({ channel, payload }));
-  return { dir, media, state, file, window, runtime, capabilities, ensure, prober, executor, queue, inputs, dialog, reveal, handlers, ipc, ipcHandlers, registration, trusted, call, api, snapshot, sent };
+  return { dir, media, state, file, window, runtime, capabilities, ensure, prober, executor, queue, inputs, dialog, reveal, open, handlers, ipc, ipcHandlers, registration, trusted, call, api, snapshot, sent };
 }
 type Harness = Awaited<ReturnType<typeof harness>>;
 
@@ -551,6 +552,37 @@ describe('media converter IPC: what reaches the renderer', () => {
     expect(await h.call(C.start, startRequest([a], hevc))).toEqual({
       ok: true, value: { started: [], skipped: [], rejected: [{ itemId: a, code: 'no_encoder_available' }], needsConfirmation: null },
     });
+  });
+
+  it('opens, reveals and hands off exactly the requested extracted track, even if another goes missing', async () => {
+    const h = await harness('multi-output', ['dual.mp4']);
+    const other = { ...MEDIA.audio[0], index: 2, typeIndex: 1, language: 'jpn', default: false };
+    h.prober.probe.mockResolvedValue({ ok: true, info: { ...MEDIA, audio: [...MEDIA.audio, other] } });
+    const [itemId] = await addFiles(h, ['dual.mp4']);
+    const settings: ConversionSettings = { task: 'extract-audio', format: 'copy', allTracks: true, tier: 'balanced' };
+    expect((await h.call(C.start, startRequest([itemId], settings))).ok).toBe(true);
+    await vi.waitFor(async () => expect(await stateOf(h, itemId)).toMatchObject({ status: 'succeeded' }));
+    const outputs = (await h.snapshot()).items[0].result!.outputs;
+    expect(outputs).toHaveLength(2);
+    const [first, second] = outputs.map(output => h.file(output.fileName));
+    expect(second).not.toBe(first);
+    const request = { itemId, outputIndex: 1 };
+    expect(await h.call(C.outputSource, { itemId })).toEqual(INVALID);
+    expect(await h.call(C.revealOutput, { itemId, open: true })).toEqual(INVALID);
+    expect(await h.api().outputSource(request)).toEqual({ ok: true, value: { path: second } });
+    expect(await h.api().revealOutput({ ...request, open: true })).toEqual({ ok: true, value: {} });
+    expect(h.open).toHaveBeenCalledWith(second);
+    expect(await h.api().revealOutput(request)).toEqual({ ok: true, value: {} });
+    expect(h.reveal).toHaveBeenCalledWith(second);
+    for (const outputIndex of [-1, 0.5, 2]) expect(await h.call(C.outputSource, { itemId, outputIndex })).toEqual(INVALID);
+    const missing = { ok: false, error: { code: 'file_unavailable' } };
+    await writeFile(second, 'changed-size');
+    expect(await h.api().outputSource(request)).toEqual(missing);
+    await rm(second);
+    expect(await h.api().outputSource(request)).toEqual(missing);
+    expect(await h.api().revealOutput({ ...request, open: true })).toEqual(missing);
+    expect(h.open).toHaveBeenCalledOnce();
+    expect(await h.api().outputSource({ itemId, outputIndex: 0 })).toEqual({ ok: true, value: { path: first } });
   });
 
   it('shows in its folder only an output this tool published', async () => {

@@ -4,6 +4,7 @@ import { BetweenVerticalStart, FileAudio, Flag, Headphones, Redo2, RotateCcw, Sc
 import type { Project, Track } from "@/audio-editor/contract";
 import { CaptionPanel } from "../VideoTrimmer/CaptionPanel";
 import { StemMixer } from "./StemMixer";
+import { toggleSolo, type Solo } from "@/media-editing/export-plan";
 import { cut, silent as isSilent, duration, formatTime, initialEdit, length, point, RATE, selectionLevel, setLevel, splitAt, treated, untreated, type Cut, type Edit } from "@/audio-editor/timeline";
 import { activeCue, sourceAt } from "@/media-editing/timeline";
 import { SPEEDS } from "@/media-editing/look";
@@ -33,13 +34,23 @@ const CONTENT = Object.keys(initialEdit(1)).filter(key => key !== "selection" &&
 const same = (a: Edit, b: Edit) => a.stems === b.stems && CONTENT.every(key => a[key] === b[key]);
 const FADES = [0, 0.2, 0.5, 1, 2, 3, 5, 10];
 
-export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
+export function Workspace({ project, track, busy, setBusy, chooseTrack, relink }: {
+  relink: () => void;
   project: Project; track: Track; busy: boolean; setBusy: (b: boolean) => void; chooseTrack: (edit: Edit, directory?: string, captions?: Project["captions"]) => void;
 }) {
   const { t } = useTranslation("recorder");
   const recording = !!useRecorderState().snapshot?.activeId;
   const [captions, setCaptions] = useState(project.captions);
   const [edit, setEdit] = useState(project.edit!);
+  // Undo/redo recovers solo provenance within this project. It never leaks into a saved draft.
+  const solos = useRef(new WeakMap<NonNullable<Edit["stems"]>, Solo>()).current;
+  const solo = edit.stems && solos.get(edit.stems);
+  function changeSolo(role: Solo["role"]) {
+    if (!edit.stems) return;
+    const next = toggleSolo(edit.stems, role, solo);
+    if (next.solo) solos.set(next.stems, next.solo);
+    commit({ ...edit, stems: next.stems });
+  }
   const [directory, setDirectory] = useState(project.directory);
   const history = useRef<{ undo: Edit[]; redo: Edit[] }>({ undo: [], redo: [] });
   const [saveFailed, setSaveFailed] = useState(false);
@@ -201,7 +212,11 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
         <Button variant="outline" size="sm" data-testid="editor-keep" disabled={!cut(edit, "keep")} onClick={() => apply("keep")}><Scissors />{t("editor.keep")}</Button>
         <Button variant="outline" size="sm" data-testid="editor-delete" disabled={!canDelete} className="text-destructive hover:text-destructive" onClick={() => apply("delete")}><Trash2 />{t("editor.delete")}</Button>
       </SelectionBar>
-      {edit.stems && <StemMixer edit={edit} commit={commit} stop={playback.stop} />}
+      {edit.stems && <StemMixer edit={edit} stop={playback.stop} soloRole={solo?.role} onSolo={changeSolo} commit={next => {
+        if (solo && next.stems && next.stems.input.muted === edit.stems!.input.muted
+          && next.stems.system.muted === edit.stems!.system.muted) solos.set(next.stems, solo);
+        commit(next);
+      }} />}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t px-4 py-2 text-xs">
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground">{t("editor.master")}</span>
@@ -269,6 +284,7 @@ export function Workspace({ project, track, busy, setBusy, chooseTrack }: {
     }} />
     <CaptionPanel id={project.id} api={window.audioEditor!} captions={captions} setCaptions={setCaptions} cue={captions && activeCue(captions.cues, source)} playing={!!playback.playing}
       edit={edit} commit={commit} change={setEdit} stop={playback.stop} disabled={busy} tempo={edit} />
-    <ExportPanel name={project.name} commit={commit} directory={directory} setDirectory={setDirectory} draft={draft} recording={recording} busy={busy} setBusy={setBusy} stop={playback.stop} />
+    <ExportPanel name={project.name} commit={commit} directory={directory} setDirectory={setDirectory} draft={draft} recording={recording} busy={busy} setBusy={setBusy} stop={playback.stop}
+      relink={relink} stemFrames={project.stemFrames} restoreMix={solo ? () => changeSolo(solo.role) : undefined} />
   </>;
 }

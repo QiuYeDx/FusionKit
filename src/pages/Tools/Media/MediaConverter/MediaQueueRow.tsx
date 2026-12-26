@@ -69,7 +69,7 @@ import {
 } from "./labels";
 import { comparable } from "./CompareDialog";
 import { FORMAT_NAMES } from "./MediaConverterSettings";
-import { PlanSummaryView, lossWarnings, planWarningText } from "./PlanSummaryView";
+import { languageName, PlanSummaryView, lossWarnings, planWarningText } from "./PlanSummaryView";
 
 /**
  * One file of the queue (module-workbench design 队列行): the shared queue row of the transcription
@@ -415,16 +415,29 @@ export const STRETCHED_NAME = "[&>.studio-file-name]:flex-1";
 /** Whether the job writes a picture: its fps means something then. */
 const writesPicture = (plan: PlanSummary | undefined) => !!plan?.outputs.some(output => output.streams.some(stream => stream.kind === "video" && stream.action !== "drop"));
 
-/** One saved output with "show in folder", for an item with several outputs or a partial one. */
-function OutputLine({ output, onReveal }: { output: ItemOutput; onReveal: (output: ItemOutput) => void }) {
+/** The output index belongs to the original plan, even for a sparse partial result. */
+function OutputLine({ item, output, onReveal, children }: {
+  item: ItemSummary; output: ItemOutput; onReveal: (output: ItemOutput) => void; children: ReactNode;
+}) {
   const { t, i18n } = useTranslation("media");
-  return <li data-testid="media-row-output" className="flex min-w-0 items-center gap-2">
-    <span className={cn("flex min-w-0 flex-1 items-center gap-1.5", STRETCHED_NAME)}>
-      <span aria-hidden="true" className="shrink-0 opacity-60">→</span>
-      <StudioFileName name={output.fileName} />
-    </span>
+  const plan = item.job?.plan.outputs[output.index];
+  const stream = plan?.streams.find(s => s.kind === "audio" && s.action !== "drop");
+  const track = stream ? item.media?.audio.find(a => a.index === stream.index) : item.media?.audio[output.index];
+  const info = [
+    t("plan.output_track", { number: plan?.track?.number ?? (track?.typeIndex ?? output.index) + 1 }),
+    languageName(stream?.language ?? track?.language ?? plan?.track?.language ?? null, i18n.language),
+    track?.channels ? t(channelsLabel(track.channels), { count: track.channels }) : null,
+  ].filter(Boolean).join(" · ");
+  return <li data-testid="media-row-output" data-output-index={output.index} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1">
+    <div className="min-w-0 flex-[1_1_10rem]">
+      <span className="block truncate text-foreground" title={info}>{info}</span>
+      <span className={cn("flex min-w-0 items-center", STRETCHED_NAME)}><StudioFileName name={output.fileName} /></span>
+    </div>
     <span className="shrink-0 tabular-nums">{formatBytes(output.sizeBytes, i18n.language)}</span>
-    <StudioIconButton data-testid="media-row-output-reveal" className="size-6" label={`${t("queue.reveal")} · ${output.fileName}`} onClick={() => onReveal(output)}><FolderOpen className="size-3.5" /></StudioIconButton>
+    <span className="ml-auto flex items-center gap-1">
+      {children}
+      <StudioIconButton data-testid="media-row-output-reveal" className="size-6" label={`${t("queue.reveal")} · ${output.fileName}`} onClick={() => onReveal(output)}><FolderOpen className="size-3.5" /></StudioIconButton>
+    </span>
   </li>;
 }
 
@@ -490,7 +503,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   const rowState = notApplicable ? "not_applicable" : partial ? "partial" : status;
   const startable = status === "idle" && item.media !== null && !notApplicable && !noEncoder && answer?.kind !== "error";
 
-  const act = async (action: PendingAction, send: () => Promise<{ affected: number }>) => {
+  const act = async (action: PendingAction, send: () => Promise<{ affected: number }>, selected?: ItemOutput) => {
     if (busy) return;
     const from = item.state;
     setPending({ action, from });
@@ -499,7 +512,8 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
       const { affected } = await send();
       if (!affected) setPending(current => (current?.from === from ? null : current));
     } catch (error) {
-      showToast(t(requestErrorLabel(mediaErrorCodeOf(error))), "error");
+      const code = mediaErrorCodeOf(error);
+      showToast(selected && code === "file_unavailable" ? t("queue.reveal_missing", { name: selected.fileName }) : t(requestErrorLabel(code)), "error");
       setPending(current => (current?.from === from ? null : current));
     }
   };
@@ -607,14 +621,30 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   if (comparable(item)) {
     actions.push(<StudioIconButton key="compare" data-testid="media-row-compare" label={`${t("compare.open")} · ${name}`} onClick={() => onCompare(item.id)}><SquareSplitHorizontal /></StudioIconButton>);
   }
+  const pictures = writesPicture(item.job?.plan);
+  const editor = typeof window === "undefined" ? undefined : pictures ? window.videoTrimmer : window.audioEditor;
+  const editable = !!outputs.length && !!editor?.supported;
+  const canTranscribe = (output: ItemOutput) => item.job?.plan.outputs[output.index]?.streams
+    .some(stream => stream.kind === "audio" && stream.action !== "drop") ?? !!item.media?.audio.length;
+  const goOn = (output: ItemOutput, action: "play" | "edit" | "transcribe") => void act("open", async () => {
+    if (action === "play") await controller.open(item.id, output.index);
+    else {
+      const file = await controller.outputPath(item.id, output.index);
+      if (action === "transcribe") await transcribe(file);
+      else if (editor?.supported) {
+        await editor.open(file);
+        navigate(pictures ? VIDEO_TRIMMER_ROUTE : AUDIO_EDITOR_ROUTE);
+      }
+    }
+    return { affected: 0 };
+  }, output);
+  const single = status === "succeeded" && outputs.length === 1 ? outputs[0] : null;
+  if (single) {
+    actions.push(<StudioIconButton key="open" data-testid="media-row-open" disabled={busy !== null} label={`${t("queue.open")} · ${single.fileName}`}
+      onClick={() => goOn(single, "play")}><CirclePlay /></StudioIconButton>);
+    actions.push(<StudioIconButton key="reveal" data-testid="media-row-reveal" label={`${t("queue.reveal")} · ${single.fileName}`} onClick={() => reveal(single)}><FolderOpen /></StudioIconButton>);
+  }
   if (status === "succeeded" && outputs.length) {
-    actions.push(<StudioIconButton key="open" data-testid="media-row-open" label={`${t("queue.open")} · ${outputs[0].fileName}`}
-      onClick={() => void controller.open(item.id).catch(error => showToast(t(requestErrorLabel(mediaErrorCodeOf(error))), "error"))}><CirclePlay /></StudioIconButton>);
-    actions.push(<StudioIconButton key="reveal" data-testid="media-row-reveal" label={`${t("queue.reveal")} · ${outputs[0].fileName}`} onClick={() => reveal(outputs[0])}><FolderOpen /></StudioIconButton>);
-    const goOn = (work: () => Promise<unknown>) => void act("open", async () => { // Nothing about the file changes.
-      await work(); return { affected: 0 }; });
-    const pictures = writesPicture(item.job?.plan);
-    const editor = pictures ? window.videoTrimmer : window.audioEditor;
     actions.push(<DropdownMenu key="more">
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size="icon-sm" data-testid="media-row-more" aria-label={`${t("queue.more")} · ${name}`} title={t("queue.more")} disabled={busy !== null}>
@@ -622,11 +652,8 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {editor?.supported && <DropdownMenuItem data-testid="media-row-edit" onSelect={() => goOn(async () => {
-          await editor.open(await controller.outputPath(item.id));
-          navigate(pictures ? VIDEO_TRIMMER_ROUTE : AUDIO_EDITOR_ROUTE);
-        })}><Scissors />{t(pictures ? "queue.edit_video" : "queue.edit_audio")}</DropdownMenuItem>}
-        <DropdownMenuItem data-testid="media-row-transcribe" onSelect={() => goOn(async () => transcribe([await controller.outputPath(item.id)]))}><Captions />{t("queue.transcribe")}</DropdownMenuItem>
+        {single && editable && <DropdownMenuItem data-testid="media-row-edit" onSelect={() => goOn(single, "edit")}><Scissors />{t(pictures ? "queue.edit_video" : "queue.edit_audio")}</DropdownMenuItem>}
+        {single && canTranscribe(single) && <DropdownMenuItem data-testid="media-row-transcribe" onSelect={() => goOn(single, "transcribe")}><Captions />{t("queue.transcribe")}</DropdownMenuItem>}
         <DropdownMenuItem data-testid="media-row-again" onSelect={() => void act("again", () => controller.again(item.id))}><RotateCcw />{t("queue.again")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>);
@@ -636,7 +663,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
       onClick={() => void act("remove", () => controller.remove([item.id]))}><X /></StudioIconButton>);
   }
 
-  // Several outputs, or the ones a failure or a cancel left: each can be shown in its folder.
+  // Address each published output independently, including the ones saved before interruption.
   const outputList = outputs.length > 1 || (outputs.length > 0 && status !== "succeeded");
 
   return <TaskRow
@@ -702,7 +729,14 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
     {answer?.kind === "plan" && answer.result.status === "skipped" && status === "idle" ? <p data-testid="media-row-already-target" className={cn(ROW_LINE, "text-muted-foreground")}>{t("queue.already_target")}</p> : null}
 
     {outputList ? <ul data-testid="media-row-outputs" className="mt-1 flex min-w-0 flex-col gap-0.5 pl-[23px] text-[11px] leading-[18px] text-muted-foreground">
-      {outputs.map(output => <OutputLine key={output.index} output={output} onReveal={reveal} />)}
+      {outputs.map(output => <OutputLine key={output.index} item={item} output={output} onReveal={reveal}>
+        <StudioIconButton data-testid="media-row-output-play" className="size-6" disabled={busy !== null}
+          label={`${t("queue.open")} · ${output.fileName}`} onClick={() => goOn(output, "play")}><CirclePlay /></StudioIconButton>
+        {editable && <StudioIconButton data-testid="media-row-output-edit" className="size-6" disabled={busy !== null}
+          label={`${t(pictures ? "queue.edit_video" : "queue.edit_audio")} · ${output.fileName}`} onClick={() => goOn(output, "edit")}><Scissors /></StudioIconButton>}
+        {canTranscribe(output) && <StudioIconButton data-testid="media-row-output-transcribe" className="size-6" disabled={busy !== null}
+          label={`${t("queue.transcribe")} · ${output.fileName}`} onClick={() => goOn(output, "transcribe")}><Captions /></StudioIconButton>}
+      </OutputLine>)}
     </ul> : null}
 
     {shownPlan || pendingPlan ? <div className="mt-1 pl-[19px]">

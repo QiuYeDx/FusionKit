@@ -1,5 +1,5 @@
 import type { RecordingFormat } from "../audio-recorder/contract";
-import type { RecentApi, TextApi } from "../media-editing/contract";
+import type { ExportBatch, ExportProblem, ExportTranscriptionApi, RecentApi, TextApi } from "../media-editing/contract";
 import type { Captions } from "../media-editing/timeline";
 import type { Edit, Span } from "./timeline";
 
@@ -12,11 +12,11 @@ export type Format = RecordingFormat;
 /** The whole edit in one file, the selection, or a file for each clip. */
 export const SCOPES = ["all", "selection", "clips"] as const;
 export type Scope = typeof SCOPES[number];
-export type Job = { progress: number; files?: string[]; failure?: boolean; cancelled?: boolean };
-export type OutputAction = "play" | "reveal" | "transcribe" | "convert";
+export type Job = { progress: number; files?: string[]; failure?: boolean; cancelled?: boolean; transcription?: ExportBatch; problem?: ExportProblem };
+export type OutputAction = "play" | "reveal" | "convert";
 /** The highest sample of every 10 ms, 0 to 1, and the weighted power of every 100 ms (see `loudness.ts`). */
 export interface Measured { peaks: number[]; power: number[] }
-export interface EditorApi extends TextApi, RecentApi<Project> {
+export interface EditorApi extends TextApi, RecentApi<Project>, ExportTranscriptionApi {
   supported: boolean;
   resume(): Promise<Project | "missing" | null>;
   pick(relink: boolean): Promise<Project | null>;
@@ -32,5 +32,5 @@ export interface EditorApi extends TextApi, RecentApi<Project> {
   exportCopy(request: Draft & { scope: Scope; format: Format; bitrate: number }): Promise<void>;
   status(): Promise<Job | null>;
   cancel(): Promise<void>;
-  output(action: OutputAction): Promise<{ paths?: string[]; itemId?: string }>;
+  output(action: OutputAction): Promise<{ itemId?: string }>;
 }

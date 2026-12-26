@@ -10,6 +10,7 @@ import { curveAt, STEP } from '../../../src/audio-editor/loudness';
 import { denoise, LEAD, noiseProfile, TAIL } from './denoise';
 import { encoderArgs } from '../audio-recorder/finalize';
 import { pieceSuffix, publishGroup } from '../media-editing/publish';
+import { atPiece, checkExportSource, encoderFailure, ExportFailure } from '../media-editing/export-errors';
 import { wavHeader } from '../audio-recorder/wav';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
 import type { MediaProber } from '../media-converter/engine/probe';
@@ -352,6 +353,7 @@ async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitr
   const stretcher = isSteady(edit) ? null : new Stretcher(track.channels, stretches(parts, edit));
   const frames = stretcher ? savedLength(parts, edit) : length(range);
   const bytes = frames * track.channels * 2;
+  if (bytes > 0xffff_ffff - 36) throw new ExportFailure('size');
   const header = wavHeader({ sampleRate: RATE, channels: track.channels }, bytes);
   const spool = path.join(directory, '.fusionkit-editor-' + randomUUID() + '.partial');
   const target = format === 'wav' ? spool : spool + '.encoded';
@@ -374,12 +376,13 @@ async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitr
       '-f', 'wav', '-protocol_whitelist', 'file', '-i', 'file:' + spool, '-map_metadata', '-1',
       ...encoderArgs(format, bitrate), '-fs', String(bytes * 2 + 1024 * 1024), 'file:' + target],
       { timeoutMs: Math.max(120000, Math.ceil(frames / RATE * 1000) + 60000), stdoutMaxBytes: 65536, stderrMaxBytes: 65536, signal });
-    if (result.status !== 'closed' || result.exitCode !== 0 || result.timedOut || result.outputExceeded || result.aborted) throw new Error('Encoding failed');
+    if (result.status !== 'closed' || result.exitCode !== 0 || result.timedOut || result.outputExceeded || result.aborted)
+      throw encoderFailure(result.stderr, ['file:' + spool, 'file:' + target]);
     await rm(spool, { force: true });
   }
   const checked = await prober.probe(target);
   if (!checked.ok || checked.info.audio.length !== 1 || !checked.info.durationUs ||
-    Math.abs(checked.info.durationUs / 1e6 - frames / RATE) > (isLossyFormat(format) ? 0.15 : 0.001)) throw new Error('Invalid output');
+    Math.abs(checked.info.durationUs / 1e6 - frames / RATE) > (isLossyFormat(format) ? 0.15 : 0.001)) throw new ExportFailure('verification');
   progress(1);
   return target;
 }
@@ -395,13 +398,17 @@ export async function exportAudio(input: Input, edit: Edit, pieces: Piece[], out
     const staged = [];
     for (const [i, piece] of pieces.entries()) {
       const file = await encodePiece(input, edit, piece, output, directory, prober, scratch,
-        part => progress(Math.floor((done + part * length(piece)) / total * 98)));
+        part => progress(Math.floor((done + part * length(piece)) / total * 98))).catch(async error => {
+          input.signal.throwIfAborted();
+          await checkExportSource(verifySource);
+          throw atPiece(error, pieces.length > 1 ? i + 1 : undefined, 'encoding');
+        });
       done += length(piece);
       staged.push({ file, suffix: (pieces.length > 1 ? pieceSuffix(base, i, pieces.length, piece.name ?? '') : '') + '.' + output.format });
     }
-    await verifySource();
+    await checkExportSource(verifySource);
     input.signal.throwIfAborted();
-    return await publishGroup(directory, base, staged, input.signal);
+    return await publishGroup(directory, base, staged, input.signal).catch(error => { throw atPiece(error, undefined, 'publish'); });
   } finally {
     await Promise.allSettled(scratch.map(file => rm(file, { force: true })));
   }

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { BLOCK, MAX_PARTS, RATE, clips, editSchema, initialEdit, spanSchema, treated, validEdit, validSample, type Edit } from '../../../src/audio-editor/timeline';
 import { audioCoverage } from './timing';
 import { copyIssue, lowerBound, MAX_FILES, planCuts } from '../../../src/media-editing/timeline';
+import { scopeIssue } from '../../../src/media-editing/export-plan';
 import { segment } from '../../../src/media-editing/segments';
 import { isSteady, savedLength } from '../../../src/media-editing/pace';
 import type { VideoDraft, VideoJob, VideoProject } from '../../../src/media-editing/contract';
@@ -20,6 +21,8 @@ import { readTrack } from '../audio-editor/render';
 import { Loudness } from '../audio-editor/leveling';
 import { wavHeader } from '../audio-recorder/wav';
 import { fingerprint, stamp } from './files';
+import { exportPageSchema, readExportPage } from './export-batch';
+import { checkExportSource, exportEndState, ExportFailure } from './export-errors';
 import { serveMedia, type Media } from './stream';
 import { mediaUrl } from '../../../src/media-editing/media-url';
 import { captionRequest, exportText, readCaptions, textRequest } from './captions';
@@ -299,7 +302,7 @@ export function registerVideoTrimmer(options: {
     const { mode, scope, quality, look, size, gif } = request;
     const audio = gif ? null : request.audio;
     const plans = planCuts(request.edit, scope, mode, project.keys, total(project));
-    if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length ||
+    if (!(mode === 'exact' ? project.exact : project.copy) || !plans.length || scopeIssue(scope, request.edit.selection, plans.length) ||
       (gif && (mode === 'copy' || plans.some(plan => savedLength(plan.parts, look) > GIF_SECONDS * RATE))) ||
       (mode === 'copy' && (copyIssue(project, plans, audio) || !isPlain(look) || request.edit.fadeIn || request.edit.fadeOut || (audio !== null && treated(request.edit)) || size !== null)) ||
       JSON.stringify(plans.map(p => p.parts)) !== JSON.stringify(request.confirmed) ||
@@ -314,14 +317,19 @@ export function registerVideoTrimmer(options: {
     const { edit } = request;
     const starts = scope === 'selection' ? [edit.selection.start] : scope === 'split' ? names.map(clip => clip.start) : [0];
     const input = { ...session, project: { ...project }, signal: stop.signal };
-    const heard = treated(edit) && audio !== null ? session.loudness.prepare(soundInput(input, audio, 2), edit) : Promise.resolve(null);
+    const heard = checkExportSource(() => unchanged(session)).then(() =>
+      treated(edit) && audio !== null ? session.loudness.prepare(soundInput(input, audio, 2), edit) : null);
     const done = heard.then(sound => exportVideos(input, prober,
       plans.map(({ parts }, i) => ({ gif, whole: { edit, start: starts[i], curve: sound?.curve }, parts, mode, audio, quality, look, size, glue: request.edit.glue, name: scope === 'split' ? names[i]?.name : undefined })), project.directory ?? path.dirname(session.path), () => unchanged(session), state))
       .then(async files => {
-        outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })));
+        outputs = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })))
+          .catch(() => { throw new ExportFailure('published'); });
         state.files = files.map(file => path.basename(file));
+        if (!gif && audio !== null && (mode === 'copy' || look.volume > 0)) state.transcription = { id: randomUUID(), count: plans.length };
         state.progress = 100;
-      }).catch(() => { if (stop.signal.aborted) state.cancelled = true; else state.failure = true; })
+      }).catch(error => {
+        Object.assign(state, exportEndState(error, stop.signal));
+      })
       .finally(() => { clearInterval(timer); state.elapsed = Math.round((Date.now() - started) / 100) / 10; state.running = false; exporting = undefined; });
     exporting = { stop, done };
   });
@@ -332,13 +340,14 @@ export function registerVideoTrimmer(options: {
     if (!file || await stamp(file.path) !== file.stamp) throw new Error('Missing output');
     shell.showItemInFolder(file.path);
   });
-  handle('output', z.enum(['play', 'transcribe']), async action => {
+  handle('transcription-files', exportPageSchema, request =>
+    readExportPage(request, () => job?.transcription, outputs.filter(file => /\.mp4$/i.test(file.path))));
+  handle('output', z.literal('play'), async () => {
     // Captions are saved beside the videos.
     const videos = outputs.filter(file => /\.(mp4|gif)$/i.test(file.path));
     if (!videos.length) throw new Error('Missing output');
     for (const file of videos) if (await stamp(file.path) !== file.stamp) throw new Error('Missing output');
-    if (action === 'play' && (options.capturing() || await shell.openPath(videos[0].path))) throw new Error('Playback unavailable');
-    return action === 'play' ? [] : videos.map(file => file.path);
+    if (options.capturing() || await shell.openPath(videos[0].path)) throw new Error('Playback unavailable');
   });
   return { async shutdown() {
     closed = true;

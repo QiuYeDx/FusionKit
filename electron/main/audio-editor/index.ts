@@ -4,11 +4,14 @@ import { DraftStore, captionFields, digest } from '../media-editing/drafts';
 import { recentEdits } from '../media-editing/recent';
 import { captionRequest, textRequest, exportText, readCaptions } from '../media-editing/captions';
 import { stamp, fingerprint } from '../media-editing/files';
+import { exportPageSchema, readExportPage } from '../media-editing/export-batch';
+import { checkExportSource, exportEndState, ExportFailure } from '../media-editing/export-errors';
 import { lstat, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { z } from 'zod';
 import { SCOPES, type Draft, type Job, type Project } from '../../../src/audio-editor/contract';
+import { exportMix, scopeIssue } from '../../../src/media-editing/export-plan';
 import { assetPath, assetDirectory } from '../audio-recorder/dual';
 import { BITRATES_KBPS, marksSchema, MAX_MARKS, mixSchema, RECORDING_FORMATS, roles, type Mix } from '../../../src/audio-recorder/contract';
 import { parseWavHeader } from '../audio-recorder/wav';
@@ -76,7 +79,7 @@ export function registerAudioEditor(options: {
   const drafts = new DraftStore(root);
   let current: Session | undefined;
   let restoring: Promise<Project | 'missing' | null> | undefined;
-  let output: { file: string; stamp: string }[] = [];
+  let output: { path: string; stamp: string }[] = [];
   let job: Job | null = null;
   let exporting: { stop: AbortController; done: Promise<void> } | undefined;
   let opening = false;
@@ -262,27 +265,29 @@ export function registerAudioEditor(options: {
     const { session, input, verify } = resolve(request);
     const { edit, scope, format, bitrate } = request;
     const pieces = scope === 'clips' ? clips(edit) : [scope === 'selection' ? edit.selection : { start: 0, end: duration(edit.parts) }];
-    if (pieces.some(piece => length(piece) <= 0) || silent(edit)) throw new Error('Invalid export');
+    if (scopeIssue(scope, edit.selection, pieces.length) || pieces.some(piece => length(piece) <= 0) || silent(edit)
+      || exportMix(edit, scope === 'selection', input.stemFrames)?.route === 'none') throw new Error('Invalid export');
     const stop = new AbortController();
     const folder = current?.project.directory ?? path.dirname(input.path);
     output = [];
     job = { progress: 0 };
-    const done = verify().then(() => session.loudness.prepare({ ...input, signal: stop.signal }, edit)).then(ready => exportAudio(ready, edit, pieces, { format, bitrate }, folder, prober, verify,
+    const done = checkExportSource(verify).then(() => session.loudness.prepare({ ...input, signal: stop.signal }, edit)).then(ready => exportAudio(ready, edit, pieces, { format, bitrate }, folder, prober, verify,
       progress => { job = { progress }; })).then(async files => {
-      output = await Promise.all(files.map(async file => ({ file, stamp: await stamp(file) })));
-      job = { progress: 100, files: files.map(file => path.basename(file)) };
-    }).catch(() => {
-      job = stop.signal.aborted ? { progress: 0, cancelled: true } : { progress: 0, failure: true };
+      output = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })))
+        .catch(() => { throw new ExportFailure('published'); });
+      job = { progress: 100, files: files.map(file => path.basename(file)), transcription: { id: randomUUID(), count: files.length } };
+    }).catch(error => {
+      job = { progress: 0, ...exportEndState(error, stop.signal) };
     }).finally(() => { exporting = undefined; });
     exporting = { stop, done };
   });
   handle('status', z.undefined(), () => job);
   handle('cancel', z.undefined(), () => { exporting?.stop.abort(); return exporting?.done; });
-  handle('output', z.enum(['play', 'reveal', 'transcribe', 'convert']), async action => {
-    const files = output.map(item => item.file);
+  handle('transcription-files', exportPageSchema, request => readExportPage(request, () => job?.transcription, output));
+  handle('output', z.enum(['play', 'reveal', 'convert']), async action => {
+    const files = output.map(item => item.path);
     if (!files.length) throw new Error('Output unavailable');
-    for (const { file, stamp: known } of output) if (known !== await stamp(file)) throw new Error('Output unavailable');
-    if (action === 'transcribe') return { paths: files };
+    for (const { path: file, stamp: known } of output) if (known !== await stamp(file)) throw new Error('Output unavailable');
     if (action === 'convert') {
       let first: string | undefined;
       for (const file of files) {

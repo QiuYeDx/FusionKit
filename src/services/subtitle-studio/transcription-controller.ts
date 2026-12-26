@@ -6,7 +6,7 @@ import type { StudioResult, SubtitleStudioApi, TranscriptionMediaSelection, Tran
 import { LOCAL_SUBTITLE_PRODUCTION_CONTRACT } from '../../subtitle-studio/transcription/domain';
 import { localSubtitleAuthorizedMediaSchema, localSubtitleMediaProbeSummarySchema, type LocalSubtitleAuthorizedMedia,
   type LocalSubtitleMediaProbeSummary, type LocalSubtitleManagedResourceSummary } from '../../subtitle-studio/transcription/ipc-contract';
-import { enqueueTranscriptionRequestSchema, STUDIO_TRANSCRIPTION_MAX_FILES, transcriptionTaskConfigSchema, transcriptionTaskSummarySchema,
+import { enqueueTranscriptionRequestSchema, STUDIO_TRANSCRIPTION_MAX_FILES, STUDIO_TRANSCRIPTION_PATH_LIMIT, transcriptionTaskConfigSchema, transcriptionTaskSummarySchema,
   type EnqueueTranscriptionRequest, type TranscriptionBatchAdmission, type TranscriptionTaskSummary } from '../../subtitle-studio/transcription/task-contract';
 import { automaticTranslationRequestSchema, type AutomaticTranslationRequest } from '../../subtitle-studio/automatic-translation-contract';
 import { DEFAULT_STUDIO_TRANSCRIPTION_CONFIG, DEFAULT_TRANSCRIPTION_PREFERENCES, automaticTranslationPreferencesSchema, readTranscriptionPreferences,
@@ -29,6 +29,7 @@ type Api = Pick<SubtitleStudioApi, 'selectTranscriptionMedia' | 'dropTranscripti
 /** What a one-click retry changes: the audio type or the device; anything else is the task's own settings. */
 export type TranscriptionRetryChoice = Omit<Parameters<Api['retryTranscriptionTask']>[0], 'taskId'>;
 type Timer = () => void;
+export type MediaAdmission = 'added' | 'existing' | 'failed' | 'pending';
 export interface StudioTranscriptionDraft {
   readonly id: string; readonly displayName: string;
   readonly media?: LocalSubtitleAuthorizedMedia; readonly probe?: LocalSubtitleMediaProbeSummary;
@@ -493,7 +494,17 @@ export class StudioTranscriptionController {
     });
     return page;
   };
-  private selectMediaUsing(select: () => ReturnType<Api['selectTranscriptionMedia']>, onResult?: (result: TranscriptionMediaSelection) => void): Promise<void> {
+  /** One page of individual tool outputs. Report what actually entered Studio, never the directory scan count. */
+  addMediaFiles = async (paths: string[]): Promise<MediaAdmission[] | undefined> => {
+    if (this.disposed || this.selection || this.state.submitting || this.state.selecting) return;
+    if (!paths.length || paths.length > STUDIO_TRANSCRIPTION_PATH_LIMIT) throw new StudioError('invalid_input');
+    if (this.state.drafts.length >= STUDIO_TRANSCRIPTION_MAX_FILES) return paths.map(() => 'pending');
+    const admissions: MediaAdmission[] = [];
+    await this.selectMediaUsing(() => this.api().authorizeTranscriptionPaths({ paths, filesOnly: true }), undefined, admissions);
+    return admissions.length === paths.length ? admissions : paths.map(() => 'failed');
+  };
+  private selectMediaUsing(select: () => ReturnType<Api['selectTranscriptionMedia']>, onResult?: (result: TranscriptionMediaSelection) => void,
+    admissions?: MediaAdmission[]): Promise<void> {
     if (this.selection) return this.selection;
     if (this.disposed || this.state.submitting || this.state.selecting) return Promise.resolve();
     let selected!: ReturnType<Api['selectTranscriptionMedia']>;
@@ -502,22 +513,36 @@ export class StudioTranscriptionController {
       await this.start();
       if (!result) return;
       onResult?.(result);
+      if (admissions) this.expireDrafts();
       const drafts = [...this.state.drafts];
+      const accepted: MediaAdmission[] = [];
       let exceeded = false;
       for (const item of result.items) {
         const media = item.media ? localSubtitleAuthorizedMediaSchema.parse(item.media) : undefined;
         if (this.disposed) { if (media) this.queueRevoke(media); continue; }
         // A repeated token is the existing authority; revoking it would invalidate the retained row.
-        if (media && drafts.some(draft => draft.media?.fileToken === media.fileToken)) continue;
-        if (media && drafts.some(draft => draft.media?.sourceKey === media.sourceKey)) { this.queueRevoke(media); continue; }
-        if (drafts.length >= STUDIO_TRANSCRIPTION_MAX_FILES) { exceeded = true; if (media) this.queueRevoke(media); continue; }
+        const retained = media && (drafts.find(draft => draft.media?.fileToken === media.fileToken)
+          ?? drafts.find(draft => draft.media?.sourceKey === media.sourceKey));
+        if (retained) {
+          if (media && retained.media?.fileToken !== media.fileToken) this.queueRevoke(media);
+          accepted.push(retained.status === 'ready' ? 'existing' : 'failed');
+          continue;
+        }
+        // A tool can recheck a failed file on retry. It should not use up a slot or leave an extra error row.
+        if (admissions && (!item.ok || !media || media.expiresAt <= this.now())) {
+          if (media) this.queueRevoke(media);
+          accepted.push('failed'); continue;
+        }
+        if (drafts.length >= STUDIO_TRANSCRIPTION_MAX_FILES) { exceeded = true; if (media) this.queueRevoke(media); accepted.push('pending'); continue; }
         const probe = item.ok ? localSubtitleMediaProbeSummarySchema.parse(item.probe) : undefined;
         if (probe && probe.fileToken !== media?.fileToken) { if (media) this.queueRevoke(media); throw new StudioError('invalid_input'); }
+        accepted.push('added');
         drafts.push(Object.freeze({ id: media?.fileToken ?? `selection-error-${++this.draftSequence}`, displayName: item.displayName,
           ...(media ? { media: Object.freeze(media) } : {}), ...(probe ? { probe: Object.freeze(probe), audioStreamId: probe.autoSelectedStreamId } : {}),
           status: item.ok ? 'ready' : 'error', ...(!item.ok ? { error: item.error } : {}) }));
       }
       this.emit({ drafts: Object.freeze(drafts), ...(exceeded ? { error: 'limit_exceeded' as const } : {}) }); this.expireDrafts();
+      admissions?.push(...accepted);
     }).catch(error => { this.emit({ error: asError(error) }); }).finally(() => {
       this.selection = undefined; this.emit({ selecting: false }); this.armPoll();
     });

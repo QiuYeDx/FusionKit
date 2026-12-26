@@ -11,6 +11,13 @@ export type Captions = z.infer<typeof captionsSchema>;
 export type Cue = Captions["cues"][number];
 export type Mapped = { index: number; source: Cue; output: Span | null; review: boolean };
 
+/** Keep selections from other searches unless the user explicitly replaces them. */
+export function selectMatches(selected: ReadonlySet<number>, rows: readonly Mapped[], replace = false) {
+  const next = replace ? new Set<number>() : new Set(selected);
+  for (const row of rows) if (row.output) next.add(row.index);
+  return next;
+}
+
 export function lowerBound(values: ArrayLike<number>, value: number) {
   let lo = 0, hi = values.length;
   while (lo < hi) {

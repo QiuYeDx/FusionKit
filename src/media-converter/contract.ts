@@ -966,12 +966,12 @@ export const mediaConverterRequestSchemas = {
   remove: itemIdsRequestSchema,
   retry: retryRequestSchema,
   clear: clearRequestSchema,
-  /** "Show in folder": an output this tool published, by its item and its position in the plan (0 by default). */
+  /** Address published files by their original plan index. Only a single-output plan may omit it. */
   revealOutput: z.strictObject({ itemId: itemIdSchema, outputIndex: z.number().int().min(0).max(MAX_STREAMS).optional(),
     /** Opens it in the player of the system instead. */
     open: z.boolean().optional() }),
   /** Where an output this tool published is, to go on with it in an editor or in Subtitle Studio, which take paths. */
-  outputSource: z.strictObject({ itemId: itemIdSchema }),
+  outputSource: z.strictObject({ itemId: itemIdSchema, outputIndex: z.number().int().min(0).max(MAX_STREAMS).optional() }),
   setOptions: queueOptionsPatchSchema,
   redetectCapabilities: z.strictObject({}),
   agentInspect: agentInspectRequestSchema,

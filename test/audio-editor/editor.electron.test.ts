@@ -103,7 +103,12 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       expect(await id('clip').count()).toBe(2);
       await id('clip').last().click();
       expect(await id('start').inputValue()).toBe('00:11.000');
+      await pick(page, 'scope', '按片段分别保存');
       await id('undo').click();
+      await page.getByTestId('export-scope-issue').waitFor();
+      expect(await id('export').isDisabled()).toBe(true);
+      expect(await id('scope').innerText()).toContain('按片段分别保存');
+      await page.getByTestId('export-switch-all').click();
       await id('delete').click();
       await id('undo').click();
       await id('redo').click();
@@ -117,8 +122,27 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await time('start', '1');
       await time('end', '4');
       await pick(page, 'scope', '只导出选区');
+      await id('clear').click();
+      await page.getByTestId('export-scope-issue').waitFor();
+      expect(await id('scope').innerText()).toContain('只导出选区');
+      expect(await id('export').isDisabled()).toBe(true);
+      await time('start', '1');
+      await time('end', '4');
+      expect(await id('export').innerText()).toContain('00:03.000');
+      // The chosen directory has disappeared. Keep the selection and retry into a working one.
+      const gone = path.join(run, 'missing-output-directory');
+      await stubDialogs(app, { directory: gone });
+      await id('directory').click();
+      await expect.poll(() => id('directory').getAttribute('title')).toBe(gone);
       await id('export').click();
-      // The first copy stays listed until this export ends.
+      await page.getByTestId('export-problem').waitFor();
+      expect(await page.getByTestId('export-problem').getAttribute('data-reason')).toBe('directory');
+      expect(await id('start').inputValue()).toBe('00:01.000');
+      expect(await id('end').inputValue()).toBe('00:04.000');
+      await stubDialogs(app, { directory: path.dirname(file) });
+      await page.getByTestId('export-change-folder').click();
+      await expect.poll(() => id('directory').getAttribute('title')).toBe(path.dirname(file));
+      await page.getByTestId('export-retry').click();
       await expect.poll(() => id('output').allTextContents()).toEqual([expect.stringContaining('旁白-剪辑 (1).wav')]);
       expect(await readdir(path.dirname(file))).toHaveLength(3);
       const name = (await readdir(path.dirname(file))).find(name => name.includes('剪辑') && name !== path.basename(copy))!;
@@ -127,6 +151,9 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await id('transcribe').click();
       await page.waitForURL(/studio.*transcription/);
       await openRoute(page, route);
+      await id('scope').waitFor();
+      expect(await id('scope').innerText()).toContain('只导出选区');
+      expect(await id('export').innerText()).toContain('00:03.000');
       await id('convert').click();
       await page.waitForURL(/media\/converter/);
       await setWindowSize(media, { width: 790, height: 640 });
@@ -170,8 +197,12 @@ describe.runIf(enabled)('audio editor in Electron', () => {
         if (audio.readInt16LE(i) > 0 && audio.readInt16LE(i - 2) <= 0) crossings++;
       }
       expect(Math.abs(crossings - 880)).toBeLessThan(4);
+      await page.getByTestId('editor-end').fill('0.5');
+      await page.getByTestId('editor-end').press('Enter');
+      await pick(page, 'scope', '只导出选区');
       await dropFiles(page, '[data-testid=editor-timeline]', [file]);
       await page.getByText('03:00:00.000', { exact: true }).first().waitFor();
+      expect(await page.getByTestId('editor-scope').innerText()).toContain('整段成品');
       await page.waitForSelector('[data-testid=editor-wave] path[d^=M]', { state: 'attached' });
       await pick(page, 'fadeIn', '3 秒');
       const tail = await page.evaluate(async () => {
@@ -258,17 +289,31 @@ describe.runIf(enabled)('audio editor in Electron', () => {
           api.peaks({ ...args, block: 1000 }),
           api.preview({ ...args, start: 0, end: 48000 * 30 }),
           api.exportCopy({ ...args, edit: { ...p.edit, parts: [{ start: 0, end: 48000 * 900 }] }, format: 'wav', bitrate: 192, scope: 'all' }),
+          api.exportCopy({ ...args, edit: { ...p.edit, selection: { start: 0, end: 0 } }, format: 'wav', bitrate: 192, scope: 'selection' }),
+          api.exportCopy({ ...args, edit: { ...p.edit, parts: [{ start: 0, end: 48000 }], cursor: 0, selection: { start: 0, end: 0 } }, format: 'wav', bitrate: 192, scope: 'clips' }),
         ]);
         return results.map(r => r.status);
       });
-      expect(invalid).toEqual(Array(4).fill('rejected'));
+      expect(invalid).toEqual(Array(6).fill('rejected'));
       // Windows cannot rename an input while ffmpeg still has the last waveform block open.
       await page.waitForSelector('[data-testid=editor-wave] path[d^=M]', { state: 'attached' });
       await page.getByText(/正在载入/).waitFor({ state: 'hidden' });
-      await rename(original, original + '.moved');
+      await id('start').fill('1'); await id('start').press('Enter');
+      await id('end').fill('2'); await id('end').press('Enter');
+      await pick(page, 'scope', '只导出选区');
+      const moved = path.join(path.dirname(original), 'relocated.mp3');
+      await rename(original, moved);
       await id('export').click();
       await page.getByRole('alert').filter({ hasText: /导出失败/ }).waitFor();
+      expect(await page.getByTestId('export-problem').getAttribute('data-reason')).toBe('source');
+      expect(await page.getByTestId('export-retry').count()).toBe(0);
       expect((await readdir(path.dirname(original))).some(name => name.includes('partial') || name.endsWith('.wav'))).toBe(false);
+      await stubDialogs(app, { files: [moved] });
+      await page.getByTestId('export-relink').click();
+      await page.getByText('relocated.mp3', { exact: true }).first().waitFor();
+      expect(await id('scope').innerText()).toContain('只导出选区');
+      expect(await id('export').innerText()).toContain('00:01.000');
+      expect(await id('duration').innerText()).toBe(edited);
     } catch (e) {
       console.log(run, (await page.locator('body').innerText()).slice(-800));
       throw e;

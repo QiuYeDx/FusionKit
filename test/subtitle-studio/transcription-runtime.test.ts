@@ -9,6 +9,7 @@ import { LocalSubtitleArtifactRegistry } from '../../electron/main/subtitle-stud
 import { runtimeFixture, eventually } from './helpers/transcription-runtime';
 import { DocumentRepository } from '../../electron/main/subtitle-studio/document-repository';
 import { LocalSubtitleModelManager } from '../../electron/main/subtitle-studio/transcription/native/model-manager';
+import { LocalSubtitleMediaNormalizer } from '../../electron/main/subtitle-studio/transcription/native/media-normalizer';
 
 const OWNER = { webContentsId: 51, ownerSessionId: 'runtime-owner' };
 const OTHER = { webContentsId: 52, ownerSessionId: 'runtime-other' };
@@ -54,6 +55,7 @@ describe('independent transcription runtime composition', () => {
   });
 
   it('issues source-parent authority bound to the input lease and exposes owner-bound idempotent draft revocation', async () => {
+    const release = vi.spyOn(LocalSubtitleMediaNormalizer.prototype, 'releaseDraftProbe');
     const authorization = vi.spyOn(LocalSubtitleInputAuthorizationRegistry.prototype, 'authorize');
     const item = await fixture(); await item.runtime.initialize();
     const token = await item.runtime.media.authorizeInput(OWNER, item.sourcePath);
@@ -63,9 +65,12 @@ describe('independent transcription runtime composition', () => {
     await expect(issuer.resolveDraft(OWNER, token.fileToken, 'derive_source_output')).resolves.toBeDefined();
     await expect(issuer.resolveDraft(OTHER, token.fileToken, 'derive_source_output')).rejects.toBeDefined();
     expect(item.runtime.media.revokeInput(OTHER, token.fileToken)).toBe(false);
+    expect(release).not.toHaveBeenCalled();
     await expect(issuer.resolveDraft(OWNER, token.fileToken, 'probe')).resolves.toBeDefined();
     expect(item.runtime.media.revokeInput(OWNER, token.fileToken)).toBe(true);
     expect(item.runtime.media.revokeInput(OWNER, token.fileToken)).toBe(false);
+    expect(release).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledWith(OWNER, token.fileToken);
     await expect(issuer.resolveDraft(OWNER, token.fileToken, 'probe')).rejects.toBeDefined();
     await expect(issuer.resolveDraft(OWNER, token.fileToken, 'derive_source_output')).rejects.toBeDefined();
 
