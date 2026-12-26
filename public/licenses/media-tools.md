@@ -28,10 +28,12 @@ An unmodified binary from BtbN/FFmpeg-Builds, release `autobuild-2026-06-30-13-3
 - FFmpeg source: <https://github.com/FFmpeg/FFmpeg/tree/ce3c09c101c83add623774d414a9f9498caf5c25>
 - Build recipe with all patches and options: <https://github.com/BtbN/FFmpeg-Builds/tree/7a83528ea3431e9eca982a712bc3a7cd0789d5d0>
 
-**According to its build recipe, this binary contains GPL code.** Its provider labels it LGPL-3.0-or-later, and FFmpeg itself is
-configured without `--enable-gpl`. However, the recipe links Chromaprint against FFTW 3, which is under GPL-2.0-or-later. We therefore treat the Windows
-`ffmpeg.exe` and `ffprobe.exe` as a whole as being under **GPL-3.0-or-later**. The GPL text is in
-[media-tools-licenses.txt](media-tools-licenses.txt), and the complete sources are the two links above and the revisions below.
+The original archive name and the transcription runtime receipts describe the provider's LGPL configuration.
+The [build recipe](https://github.com/BtbN/FFmpeg-Builds/blob/7a83528ea3431e9eca982a712bc3a7cd0789d5d0/scripts.d/50-chromaprint.sh)
+links Chromaprint against [FFTW](https://www.fftw.org/faq/section1.html), licensed under GPL-2.0-or-later.
+Both Windows executables contain FFTW 3.3.11 identifiers. We treat these builds of `ffmpeg.exe` and `ffprobe.exe`
+as **GPL-3.0-or-later** for distribution review. See [media-tools-licenses.txt](media-tools-licenses.txt)
+for the licence texts. The Windows build uses the FFmpeg commit above, 21 commits after the 8.1.2 tag.
 
 The table is taken from that recipe for the `win64-lgpl` variant. It also names build-time parts and libraries used only by other
 libraries. The licence texts, copied from these revisions, are in [media-tools-licenses.txt](media-tools-licenses.txt).

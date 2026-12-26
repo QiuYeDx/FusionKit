@@ -136,6 +136,7 @@ export const marksSchema = z.array(z.number().int().nonnegative()).max(MAX_MARKS
 export const recordingItemSchema = z.object({
   marks: marksSchema.optional(),
   needsMixChoice: z.boolean().optional(),
+  canRename: z.boolean().optional(),
   canTrash: z.boolean().optional(),
   cleanupPending: z.boolean().optional(),
   mix: mixSchema.optional(),

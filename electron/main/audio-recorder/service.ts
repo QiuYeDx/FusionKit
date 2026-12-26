@@ -1,5 +1,6 @@
-import { link, lstat, rename, rm, stat, unlink } from 'node:fs/promises';
+import { lstat, rename, rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { publishExclusive } from '../fs/publish-exclusive';
 import { recordingIdentity } from './ownership';
 import { deliver, resumeDelivery } from './delivery';
 import { Stems, mixBlock, assetDirectory, assetPath, repairPair, recoverMix, clearSpools, type Pair } from './dual';
@@ -120,16 +121,24 @@ const inode = (file: string) => lstat(file, { bigint: true }).then(info => info.
   if (error.code === 'ENOENT') return null;
   throw error;
 });
-/** Never over a file that turned up in the meantime, except on disks without hard links, where the check before has to do. */
-async function move(from: string, to: string) {
-  try { await link(from, to); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
-    await rename(from, to);
-    return;
+/** Creating a link changes ctime. A copy leaves the original identity intact. */
+async function move(from: string, to: string, expected: string) {
+  const stable = await recordingIdentity(from, false, 'link');
+  if (await recordingIdentity(from) !== expected) throw new RecorderError('file_changed', 'Recording changed before rename.');
+  const { method } = await publishExclusive(from, to);
+  const destination = await recordingIdentity(to);
+  const matches = method === 'linked'
+    ? await recordingIdentity(to, false, 'link') === stable
+    : await recordingIdentity(to, false, 'content') === await recordingIdentity(from, false, 'content');
+  if (!matches) throw new RecorderError('file_changed', 'Recording changed while renaming.');
+  try {
+    const original = method === 'linked' ? await recordingIdentity(from, false, 'link') === stable : await recordingIdentity(from) === expected;
+    if (!original || await recordingIdentity(to) !== destination) throw new RecorderError('file_changed', 'Recording changed while renaming.');
+    await unlink(from);
+  } catch (error) {
+    if (await recordingIdentity(to).catch(() => null) === destination) await unlink(to).catch(() => undefined);
+    throw error;
   }
-  try { await unlink(from); }
-  catch (error) { await unlink(to).catch(() => undefined); throw error; }
 }
 const pad2 = (value: number) => String(value).padStart(2, '0');
 
@@ -310,6 +319,7 @@ export class RecorderService {
       marks: journal.marks,
       needsMixChoice: journal.needsMixChoice,
       cleanupPending: journal.cleanupPending,
+      canRename: !!journal.identities?.mix && !journal.cleanupPending && !journal.tracks?.some(role => !journal.identities?.[role]),
       canTrash: !!journal.identities?.mix && !journal.cleanupPending,
       mix: journal.mix, tracks: journal.state === 'published' ? journal.tracks : undefined, gaps: journal.gaps,
       status: STATUS_OF[journal.state],
@@ -957,20 +967,26 @@ export class RecorderService {
     if (target === file) return path.basename(file);
     this.#trashing.add(id);
     try {
-      if (journal.identities?.mix) await this.#verifiedPath(journal);
+      if (!journal.identities?.mix) throw new RecorderError('file_changed', 'Missing original recording identity.');
+      await this.#verifiedPath(journal);
       const folders = journal.tracks?.length ? { from: assetDirectory(file), to: assetDirectory(target) } : null;
       for (const role of journal.tracks ?? []) await this.#verifiedPath(journal, role);
       // Only another way to write the same name: the file finds itself there.
-      const same = (await inode(file)) === (await inode(target));
-      if (!same && (await inode(target) || (folders && await inode(folders.to)))) throw new RecorderError('name_taken', 'The name is taken.');
+      const taken = await inode(target);
+      const same = taken !== null && file.toLowerCase() === target.toLowerCase() && await inode(file) === taken;
+      if (taken && !same) throw new RecorderError('name_taken', 'The name is taken.');
+      if (folders) {
+        const occupied = await inode(folders.to);
+        if (occupied && (!same || await inode(folders.from) !== occupied)) throw new RecorderError('name_taken', 'The track folder name is taken.');
+      }
       if (folders) await rename(folders.from, folders.to);
-      try { await (same ? rename(file, target) : move(file, target)); }
+      try { await (same ? rename(file, target) : move(file, target, journal.identities.mix)); }
       catch (error) {
         if (folders) await rename(folders.to, folders.from).catch(problem => this.#deps.log('The track folder keeps its new name.', problem));
         throw error;
       }
       const renamed: Journal = { ...journal, baseName, publishedPath: target,
-        ...journal.identities?.mix ? { identities: { ...journal.identities, mix: await recordingIdentity(target) } } : {} };
+        identities: { ...journal.identities, mix: await recordingIdentity(target) } };
       this.#journals.set(id, renamed);
       await this.#deps.store.write(renamed);
       return path.basename(target);

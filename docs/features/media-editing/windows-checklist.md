@@ -1,6 +1,6 @@
 # 0.6.0 媒体工具 Windows 测试清单
 
-音视频转换、音频剪辑、视频裁剪和录音这几批改动只在 Apple 芯片的 Mac 上测过。这份清单用来在 Windows 上补测，分四步：
+12 月 21 日 Windows 第三轮验证之后，分支又增加了播放、变速、降噪、分段导出、录音标记、重命名和画质对比等功能。Apple 芯片 Mac 上的验证记录见相应提交。Windows 补测分四步。
 
 1. 准备环境
 2. 跑自动测试
@@ -15,14 +15,14 @@
 
 需要 64 位 Windows 10 或 11、Node.js 18 以上、pnpm 8。
 
-**1.1** 先完全退出已安装的 FusionKit。它和开发版不能同时运行。
+**1.1** 仅检查源码和已准备的构建资源时可以保留正在使用的应用。在启动开发版、回归或安装新版前，先保存工作并退出已安装的 FusionKit。
 
 **1.2** 拉取代码并安装依赖：
 
 ```powershell
 git switch v0.6.0
-git pull
-pnpm install
+git pull --ff-only
+pnpm install --frozen-lockfile
 ```
 
 **1.3** 检查 FFmpeg 是否已经就位：
@@ -48,9 +48,19 @@ robocopy "$env:LOCALAPPDATA\Programs\FusionKit\resources\subtitle-studio\transcr
 
 > 之后如果界面提示“缺少编码组件”，说明 FFmpeg 不在原位，回到 1.3 检查即可，不用重装。
 
-## 2. 自动测试
+**1.5** 只做静态检查时，到这里即可。这些命令不启动 Electron、Vitest 或录音设备。最后一条还需要第 4 节中的经典转写资源。
 
-测试窗口在屏幕外运行，不抢焦点，也不出声。录音测试用合成音源，不会打开真实的麦克风。运行期间不要同时开着 `pnpm dev`，也不要重新构建。
+```powershell
+pnpm exec tsc --noEmit
+pnpm run i18n:check
+node scripts/subtitle-studio/check-boundaries.mjs
+node scripts/translation-knowledge/build-artifacts.mjs --check
+node scripts/media-tools/audit-windows.mjs
+```
+
+## 2. 自动测试（会启动真实窗口）
+
+静默模式会尽量让应用在屏幕外运行，系统弹窗仍可能出现。需要避免打扰时请推迟本节和第 3 节。以下配置使用合成音源，保留真实录音和全局按键测试的关闭状态。运行期间不要同时开着 `pnpm dev`，也不要重新构建。
 
 **2.1** 构建测试包：
 
@@ -61,6 +71,9 @@ pnpm run pretest
 **2.2** 打开测试开关：
 
 ```powershell
+$env:FUSIONKIT_TEST_WINDOW = 'quiet'
+$env:FUSIONKIT_RECORDER_E2E_KEYS = '0'
+$env:FUSIONKIT_RECORDER_STABILITY = '1'
 $env:FUSIONKIT_TRIM_E2E = '1'
 $env:FUSIONKIT_EDITOR_E2E = '1'
 $env:FUSIONKIT_RECORDER_E2E = '1'
@@ -76,16 +89,16 @@ $env:FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic'
 **2.3** 跑四个媒体工具的测试：
 
 ```powershell
-pnpm exec vitest run test/media-editing test/audio-editor test/audio-recorder test/media-converter --minWorkers=1 --maxWorkers=3 --reporter=default --reporter=json --outputFile.json=test-results/windows-media.json
+pnpm exec vitest run test/media-editing test/audio-editor test/audio-recorder test/media-converter --minWorkers=1 --maxWorkers=1 --reporter=default --reporter=json --outputFile.json=test-results/windows-media.json
 ```
 
-**2.4** 跑全部单元测试：
+**2.4** 跑其余测试。这个过滤条件只排除了以 `.electron.test.ts` 结尾的文件，其他名称的界面测试仍可能打开窗口。
 
 ```powershell
 pnpm exec vitest run --exclude "**/*.electron.test.ts" --minWorkers=1 --maxWorkers=4 --reporter=default --reporter=json --outputFile.json=test-results/windows-unit.json
 ```
 
-**怎么看结果**：最后的 `Tests` 一行没有 `failed` 就是通过。有 `skipped` 是正常的，Mac 专用和需要额外开关的测试会跳过。
+记录退出码、通过、失败和跳过的数量。确认四个模块均实际执行，特别检查录音恢复、改名和导出失败后的清理。单独标注 macOS 专用、缺少开关、环境不支持等跳过原因。
 
 **有失败时**，先单独重跑那个文件，排除电脑太忙造成的超时，例如：
 
@@ -148,6 +161,8 @@ pnpm dev
 | ★ R2 | 选输入设备，先“试音 10 秒”，再录一段 | 电平会动，录音清楚 |
 | ★ R3 | 选“同时录制”，边放声音边说话 | 混音里两路都有，另有两个原声 WAV |
 | R4 | 在录音记录里播放、拖动、变速、重命名 | 都在列表里完成，不会跳到其他播放器 |
+| R4a | 在临时目录里用双路样本尝试改成已有文件名，再换成空闲名称并重启 | 同名文件未变，冲突时混音和原轨仍在原位。成功后记录能打开新文件及两条原轨 |
+| R4b | 找一条缺少文件身份的旧测试记录 | 重命名和移到回收站均不可用，仍能只移除历史 |
 | R5 | 切到其他程序，按 Ctrl+Alt+R 开始，Ctrl+Alt+S 停止 | 后台也能控制 |
 | R6 | 录音中途拔掉 USB 麦克风（有的话） | 有明确提示，已录的部分保留 |
 | R7 | 录音时切到其他程序，按两次 Ctrl+Alt+M，停止后在录音记录里播放，点标记；再点剪刀打开音频剪辑，点“按标记分割” | 跳到对应时刻；波形上有两个小旗，分成三段 |
@@ -191,7 +206,13 @@ robocopy "$env:LOCALAPPDATA\Programs\FusionKit\resources\local-subtitle" build\l
 pnpm build
 ```
 
-成品是 `release\0.6.0\FusionKit_0.6.0_x64.exe`。覆盖安装 0.5.2 后检查：
+先对默认输出目录运行以下只读核对。自定义输出目录时相应调整路径。
+
+```powershell
+node scripts/media-tools/audit-windows.mjs --resources release\0.6.0\win-unpacked\resources
+```
+
+成品是 `release\0.6.0\FusionKit_0.6.0_x64.exe`。选用已备份的测试环境，确认允许安装后再覆盖安装 0.5.2 并检查以下项目。
 
 - 原来的设置、录音记录和字幕工作台的内容都还在。
 - 不开 `pnpm dev`，重做 V1、V4、A3、R1、C2。安装版读取 FFmpeg 的位置和开发版不同，所以要再试一次。

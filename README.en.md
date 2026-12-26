@@ -198,13 +198,23 @@ On Windows there is nothing to build: copy it from an installed FusionKit, as st
 
 ### Test
 
+For static checks without launching FusionKit, run these commands.
+
 ```bash
+pnpm exec tsc --noEmit
+pnpm run i18n:check
+```
+
+Run the regression suite when windows can open. Build the test bundle explicitly because pnpm 8 can skip the automatic `pretest` step.
+
+```bash
+pnpm run pretest
 pnpm test
 ```
 
-`pnpm test` builds a test bundle and runs every test with Vitest. To run one file, use for example `pnpm exec vitest run test/subtitle-studio/cue-editing-ui.test.ts`.
+After building, you can also run one file with `pnpm exec vitest run test/subtitle-studio/cue-editing-ui.test.ts`.
 
-Many tests launch a real FusionKit window. So they don't get in your way while you use the computer, these windows run in **quiet mode** by default: rendered off-screen, kept out of the taskbar, never taking focus, never going full screen, posting notifications or playing sound. To watch a run, switch modes:
+UI tests launch real FusionKit windows. The default **quiet mode** renders the app off-screen, hides its taskbar entry and suppresses notifications and sound. System dialogs, startup errors and windows from other processes can still appear. Switch modes to watch a run.
 
 | Command | Windows |
 | --- | --- |

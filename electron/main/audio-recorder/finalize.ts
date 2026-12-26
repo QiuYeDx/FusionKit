@@ -1,6 +1,7 @@
 import { recordingIdentity } from './ownership';
 import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises';
+import { publishExclusive } from '../fs/publish-exclusive';
 import path from 'node:path';
 import type { RecorderErrorCode, RecordingFormat } from '../../../src/audio-recorder/contract';
 import { numberedName } from '../media-converter/engine/output';
@@ -78,24 +79,14 @@ function mapFilesystemError(error: unknown, fallback: RecorderErrorCode): Finali
  * Publishes `partial` as `<baseName>.<ext>` in `directory` under the first free name. A hard link
  * is the no-clobber primitive; a volume without hard links (exFAT) falls back to an exclusive copy.
  */
-export async function publishWithoutOverwrite(partial: string, directory: string, baseName: string, extension: string): Promise<string> {
+export async function publishWithoutOverwrite(partial: string, directory: string, baseName: string, extension: string, signal?: AbortSignal): Promise<string> {
   for (let index = 0; index < 1_000; index++) {
     const target = path.join(directory, numberedName(baseName, extension, index));
     try {
-      await link(partial, target);
+      await publishExclusive(partial, target, signal);
     } catch (error) {
-      const code = errnoOf(error);
-      if (code === 'EEXIST') continue;
-      if (code === 'EPERM' || code === 'ENOSYS' || code === 'EINVAL' || code === 'ENOTSUP' || code === 'EXDEV') {
-        try { await copyFile(partial, target, constants.COPYFILE_EXCL); }
-        catch (copyError) {
-          if (errnoOf(copyError) === 'EEXIST') continue;
-          await rm(target, { force: true }).catch(() => undefined);
-          throw copyError;
-        }
-      } else {
-        throw error;
-      }
+      if (errnoOf(error) === 'EEXIST') continue;
+      throw error;
     }
     await unlink(partial).catch(() => undefined);
     return target;
@@ -146,7 +137,7 @@ export class RecordingFinalizer {
         }
         if (job.signal?.aborted) throw new FinalizeError('busy', 'The save was cancelled.');
       }
-      const target = job.publish ? await job.publish(partial) : await publishWithoutOverwrite(partial, job.outputDirectory, job.baseName, recordingExtension(job.format));
+      const target = job.publish ? await job.publish(partial) : await publishWithoutOverwrite(partial, job.outputDirectory, job.baseName, recordingExtension(job.format), job.signal);
       const published = await stat(target);
       return { filePath: target, sizeBytes: published.size, identity: await recordingIdentity(target).catch(() => undefined) };
     } catch (error) {

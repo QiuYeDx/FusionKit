@@ -224,7 +224,7 @@ function RecordingRow({ item, language, player, quiet, onRename, onTrack, onEdit
           <Button type="button" variant="ghost" size="icon-sm" data-testid="recorder-item-more" aria-label={t("item.more")} title={t("item.more")}><Ellipsis /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (nameField.current) { event.preventDefault(); nameField.current.focus(); } }}>
-          <DropdownMenuItem disabled={item.cleanupPending} data-testid="recorder-item-rename" onSelect={() => setNaming(item.fileName.replace(/\.[^.]+$/, ""))}><Pencil />{t("item.rename")}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!item.canRename} data-testid="recorder-item-rename" onSelect={() => setNaming(item.fileName.replace(/\.[^.]+$/, ""))}><Pencil />{t("item.rename")}</DropdownMenuItem>
           {isMediaConverterSupported() ? <DropdownMenuItem data-testid="recorder-item-convert" onSelect={onConvert}><Shuffle />{t("item.convert")}</DropdownMenuItem> : null}
           <DropdownMenuItem disabled={item.cleanupPending} data-testid="recorder-item-remove" onSelect={onRemove}><X />{t("item.remove")}</DropdownMenuItem>
           <DropdownMenuItem disabled={!item.canTrash} data-testid="recorder-item-trash" variant="destructive" onSelect={onTrash}><Trash2 />{isMacRecorder() ? t("item.trash_mac") : t("item.trash")}</DropdownMenuItem>

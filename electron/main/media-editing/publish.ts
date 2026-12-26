@@ -1,21 +1,9 @@
-import { constants } from 'node:fs';
-import { copyFile, link, lstat, rm } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
+import { lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { clipName } from '../../../src/audio-editor/timeline';
 import { numberedName } from '../media-converter/engine/output';
-
-async function publish(staged: string, destination: string) {
-  try { await link(staged, destination); }
-  catch (error) {
-    if (!['EPERM', 'EXDEV', 'ENOTSUP', 'ENOSYS', 'EINVAL'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-    try { await copyFile(staged, destination, constants.COPYFILE_EXCL); }
-    catch (failure) {
-      // A copy that ran out of space leaves its beginning behind; a name that was taken is not ours.
-      if ((failure as NodeJS.ErrnoException).code !== 'EEXIST') await rm(destination, { force: true }).catch(() => undefined);
-      throw failure;
-    }
-  }
-}
+import { publishExclusive } from '../fs/publish-exclusive';
 
 const exists = (file: string) => lstat(file).then(() => true, error => {
   if (error.code !== 'ENOENT') throw error;
@@ -47,13 +35,13 @@ export async function publishGroup(directory: string, base: string, staged: { fi
     try {
       for (const [index, target] of targets.entries()) {
         signal?.throwIfAborted();
-        await publish(staged[index].file, target);
-        created.set(target, await identity(target));
+        const { saved } = await publishExclusive(staged[index].file, target, signal);
+        if (saved.ino) created.set(target, identity(saved));
       }
       return targets;
     } catch (error) {
       for (const [file, stamp] of created) {
-        if (await identity(file).catch(() => null) === stamp) await rm(file, { force: true });
+        if (await lstat(file, { bigint: true }).then(identity).catch(() => null) === stamp) await rm(file, { force: true });
       }
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
@@ -61,8 +49,7 @@ export async function publishGroup(directory: string, base: string, staged: { fi
   throw new Error('No free output group name');
 }
 
-async function identity(file: string) {
-  const stats = await lstat(file, { bigint: true });
+function identity(stats: BigIntStats) {
   if (!stats.isFile()) throw new Error('Invalid companion');
   return [stats.dev, stats.ino, stats.birthtimeNs, stats.ctimeNs, stats.size].join('/');
 }

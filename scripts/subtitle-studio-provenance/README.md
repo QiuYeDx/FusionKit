@@ -15,6 +15,13 @@ node scripts/subtitle-studio-provenance/generate.mjs --check-worktree
 node node_modules/vitest/vitest.mjs run test/subtitle-studio-provenance
 ```
 
+For current release checks, run `generate.mjs --check` and `copy.mjs --check`.
+The first verifies the historical baseline. The second also applies the reviewed
+changes in the current source, composition and copy audits. The stricter
+`generate.mjs --check-worktree` compares directly with the original snapshot,
+so it will also list already reviewed differences. Keep those differences
+visible and avoid regenerating the baseline to clear this diagnostic.
+
 `--write` requires an explicit output path. `--check` (also the default) rebuilds
 the selected historical commit and compares the entire canonical JSON byte for
 byte; it does not update a baseline. `--check-worktree` performs that historical

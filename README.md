@@ -198,13 +198,23 @@ node scripts/media-tools/build-macos-arm64.mjs --download
 
 ### 测试
 
+需要避免弹窗时，可先运行静态检查。下面两条命令不会启动 FusionKit。
+
 ```bash
+pnpm exec tsc --noEmit
+pnpm run i18n:check
+```
+
+等可以打开测试窗口时，再运行回归。pnpm 8 可能跳过自动的 `pretest`，因此先显式构建测试包。
+
+```bash
+pnpm run pretest
 pnpm test
 ```
 
-`pnpm test` 会先构建测试包，再用 Vitest 运行全部测试；也可以只运行单个文件，例如 `pnpm exec vitest run test/subtitle-studio/cue-editing-ui.test.ts`。
+也可以在构建后只运行单个文件，例如 `pnpm exec vitest run test/subtitle-studio/cue-editing-ui.test.ts`。
 
-许多测试会启动真实的 FusionKit 窗口。为了不打扰正在使用电脑的你，这些窗口默认以**静默模式**运行：在屏幕外渲染、不出现在任务栏、不抢占焦点，也不会全屏、弹出通知或发出声音。需要观看测试画面时可以切换：
+界面测试会启动真实的 FusionKit 窗口。默认的**静默模式**让应用窗口在屏幕外渲染，隐藏任务栏入口，并关闭通知和声音。系统对话框、启动异常和其他进程的窗口仍有可能出现。观看测试时可以切换模式。
 
 | 命令 | 窗口表现 |
 | --- | --- |

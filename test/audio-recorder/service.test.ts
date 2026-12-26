@@ -382,6 +382,46 @@ describe('paired capture uses one timeline and recoverable stereo stems', () => 
     expect(await readFile(mix, 'utf8')).toBe('UNRELATED');
   });
 
+  it('keeps a name-only history entry from renaming an unrelated file', async () => {
+    const { id, service } = await recordPair(false);
+    const mix = service.publishedPath(id)!;
+    await service.shutdown();
+    const journal = (await store.read(id))!;
+    delete journal.identities;
+    await store.write(journal);
+    await rename(mix, mix + '.old');
+    await writeFile(mix, 'UNRELATED');
+    const next = createService();
+    await next.initialize();
+    expect(next.snapshot().recordings[0]).toMatchObject({ canRename: false, canTrash: false });
+    await expect(next.rename(id, 'other')).rejects.toMatchObject({ code: 'file_changed' });
+    expect(await readFile(mix, 'utf8')).toBe('UNRELATED');
+    await next.remove(id);
+    expect(await readFile(mix, 'utf8')).toBe('UNRELATED');
+    await next.shutdown();
+  });
+
+  it('refuses a late name collision without hard links, restores both tracks and can retry', async () => {
+    const { id, service } = await recordPair();
+    const mix = service.publishedPath(id)!;
+    const taken = path.join(path.dirname(mix), 'other' + path.extname(mix));
+    const contents = await readFile(mix);
+    const unsupported = () => Object.assign(new Error('No links'), { code: 'ENOTSUP' });
+    vi.mocked(files.link).mockImplementationOnce(async () => {
+      await writeFile(taken, 'UNRELATED');
+      throw unsupported();
+    });
+    await expect(service.rename(id, 'other')).rejects.toMatchObject({ code: 'name_taken' });
+    expect(await readFile(taken, 'utf8')).toBe('UNRELATED');
+    expect(await readFile(mix)).toEqual(contents);
+    for (const role of ['system', 'input'] as const) expect((await stat(service.publishedPath(id, role)!)).isFile()).toBe(true);
+    vi.mocked(files.link).mockRejectedValueOnce(unsupported());
+    await service.rename(id, 'retry');
+    expect(await readFile(service.publishedPath(id)!)).toEqual(contents);
+    await expect(stat(mix)).rejects.toMatchObject({ code: 'ENOENT' });
+    await service.shutdown();
+  });
+
   it.each([['CON', '_CON'], ['a/b\\c', 'a b c'], ['名'.repeat(200), '名'.repeat(66)], ['...x...', 'x'], ['\u0000 ', '']])('makes a file name of %j', (text, name) => { expect(givenName(text)).toBe(name); });
 
   it('persists each successful move, excludes concurrent operations and retries only what remains', async () => {

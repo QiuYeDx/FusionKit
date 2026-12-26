@@ -29,3 +29,5 @@
 /resources/speech-resources/migration/studio/*.json text eol=lf
 # Long text fixtures are compared as exact bytes (line splitting, encoding detection, export output).
 /test/long-text/fixtures/** text eol=lf
+# Apply against the upstream Bash sources on either platform.
+/scripts/media-tools/*.patch text eol=lf

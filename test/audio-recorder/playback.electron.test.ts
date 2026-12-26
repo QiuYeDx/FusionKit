@@ -1,7 +1,8 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SessionStore } from '../../electron/main/audio-recorder/store';
+import { recordingIdentity } from '../../electron/main/audio-recorder/ownership';
 import { createTestRun } from '../support/testRun';
 import { MEDIA_TOOLS_HOST, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, setAppearance, setWindowSize, settle } from '../media-converter/helpers/media-ui';
 
@@ -16,7 +17,8 @@ describe.runIf(enabled)('listening to recordings where they are listed', () => {
       const file = await makeMedia(run, name + '.m4a', [...lavfi.tone({ seconds: 90 }), '-c:a', 'aac']);
       await store.ensure('done-' + i);
       await store.write({ version: 1, id: 'done-' + i, createdAt: Date.now() - i * 60000, state: 'published', format: 'm4a', bitrateKbps: 192, sampleRate: 48000, channels: 2,
-        durationMs: 90000, baseName: name, outputDirectory: path.dirname(file), publishedPath: file, sizeBytes: 1000, failure: null, warning: null });
+        identities: i === 0 ? { mix: await recordingIdentity(file) } : undefined,
+        durationMs: 90000, baseName: name, outputDirectory: path.dirname(file), publishedPath: file, sizeBytes: (await stat(file)).size, failure: null, warning: null });
     }
     const media = await launchMediaApp({ run, size: { width: 1080, height: 786 } });
     const { page } = media;
@@ -27,6 +29,14 @@ describe.runIf(enabled)('listening to recordings where they are listed', () => {
       await setAppearance(page, { theme: 'light', language: 'zh', route });
       await page.waitForSelector('[data-testid=audio-recorder][data-load=ready]');
       const first = id('recorder-item').filter({ hasText: '访谈' });
+      // The second entry predates identity records. Playback and history removal still work.
+      await id('recorder-item').filter({ hasText: '会议' }).getByTestId('recorder-item-more').click();
+      await id('recorder-item-rename').waitFor();
+      expect(await id('recorder-item-rename').isDisabled()).toBe(true);
+      expect(await id('recorder-item-trash').isDisabled()).toBe(true);
+      expect(await id('recorder-item-remove').isEnabled()).toBe(true);
+      await page.keyboard.press('Escape');
+      await id('recorder-item-rename').waitFor({ state: 'hidden' });
       await first.getByTestId('recorder-item-play').click();
       await expect.poll(async () => (await sound())?.at ?? 0).toBeGreaterThan(0.3);
       expect((await sound())!.length).toBeCloseTo(90, 0);

@@ -449,7 +449,7 @@
     "empty_recording": "No audio reached the disk. Check the free space and record again.",
     "trash_failed": "Some files could not be removed. Check the recording list and output folder before retrying the remaining files.",
     "name_taken": "This folder already has a file with that name. Choose another name.",
-    "file_changed": "Could not verify the original recording. Removal stopped. Open the containing folder to check the files.",
+    "file_changed": "The operation stopped because the original recording could not be verified. Open the containing folder to check the files.",
     "not_found": "That recording was not found; it may have been removed.",
     "unknown": "Something went wrong. Try again.",
     "shortcut_conflict": "These keys are already used for another action.",

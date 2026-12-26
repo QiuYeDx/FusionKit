@@ -1,0 +1,26 @@
+diff --git a/build.sh b/build.sh
+--- a/build.sh
++++ b/build.sh
+@@ -35,2 +35,5 @@
+     git clone --filter=blob:none --branch='$GIT_BRANCH' '$FFMPEG_REPO' ffmpeg
++    if [[ '$TARGET-$VARIANT-$ADDINS_STR' == 'win64-lgpl-8.1' ]]; then
++        git -C ffmpeg checkout --detach ce3c09c101c83add623774d414a9f9498caf5c25
++    fi
+     cd ffmpeg
+diff --git a/scripts.d/25-fftw3.sh b/scripts.d/25-fftw3.sh
+--- a/scripts.d/25-fftw3.sh
++++ b/scripts.d/25-fftw3.sh
+@@ -6,3 +6,4 @@
+ ffbuild_enabled() {
++    [[ "$TARGET-$VARIANT-$ADDINS_STR" == "win64-lgpl-8.1" ]] && return -1
+     return 0
+ }
+diff --git a/scripts.d/50-chromaprint.sh b/scripts.d/50-chromaprint.sh
+--- a/scripts.d/50-chromaprint.sh
++++ b/scripts.d/50-chromaprint.sh
+@@ -11,4 +11,5 @@
+ ffbuild_enabled() {
++    [[ "$TARGET-$VARIANT-$ADDINS_STR" == "win64-lgpl-8.1" ]] && return -1
+     (( $(ffbuild_ffver) >= 600 )) || return -1
+     return 0
+ }
