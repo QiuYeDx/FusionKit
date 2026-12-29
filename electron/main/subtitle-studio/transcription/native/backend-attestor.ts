@@ -181,7 +181,7 @@ async function waitForCudaProcessMemory(
   throw new Error("The exact CUDA process did not expose positive GPU memory.");
 }
 
-function createWindowsCudaProcessMemoryProbe(
+export function createWindowsCudaProcessMemoryProbe(
   sourceEnvironment: Readonly<Record<string, string | undefined>>,
 ): LocalSubtitleCudaProcessMemoryProbe | undefined {
   const systemRoot = safeAbsoluteWindowsPath(

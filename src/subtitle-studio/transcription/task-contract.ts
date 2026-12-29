@@ -81,10 +81,25 @@ export type JapaneseAsmrReviewRange = Readonly<z.infer<typeof japaneseAsmrReview
 export type JapaneseAsmrReviewItem = JapaneseAsmrReviewRange & Readonly<{ cue?: Readonly<{ id: string; index: number; text: string }> }>;
 export const japaneseAsmrPhaseSchema = z.discriminatedUnion('stage', [
   z.object({ stage: z.literal('timing') }).strict(),
+  z.object({ stage: z.literal('waiting_recognition') }).strict(),
   z.object({ stage: z.literal('recognizing'), done: z.number().int().nonnegative().max(LOCAL_SUBTITLE_LIMITS.maxTranscriptSegments),
     total: z.number().int().positive().max(LOCAL_SUBTITLE_LIMITS.maxTranscriptSegments) }).strict(),
 ]);
 export type JapaneseAsmrPhase = z.infer<typeof japaneseAsmrPhaseSchema>;
+
+const elapsed = z.number().int().nonnegative().safe();
+const asmrStage = z.enum(['queue', 'validate', 'media', 'copy', 'probe', 'decode', 'verifyPcm',
+  'timingLoad', 'detect', 'recovery', 'wait', 'modelLoad', 'window', 'first', 'retry', 'confirm', 'cleanup', 'save']);
+export type AsmrStage = z.infer<typeof asmrStage>;
+/** Numeric, in-memory observations only. Never include paths, source contents or process IDs. */
+export const asmrMetricsSchema = z.object({
+  preparedAhead: z.boolean(), overlapMs: elapsed, elapsedMs: elapsed, stagesMs: z.partialRecord(asmrStage, elapsed),
+  requests: z.object({ first: elapsed, retry: elapsed, confirm: elapsed }).strict(),
+  peakMainRssBytes: elapsed, peakTimingRssBytes: elapsed.optional(),
+  peakCudaBytes: elapsed.optional(), cudaSamples: elapsed,
+  peakTemporaryBytes: elapsed, peakConcurrentTemporaryBytes: elapsed,
+}).strict();
+export type AsmrMetrics = z.infer<typeof asmrMetricsSchema>;
 
 export const transcriptionTaskSummarySchema = z.object({
   taskId: opaqueId, batchId: opaqueId, generation: z.literal(1),
@@ -94,6 +109,7 @@ export const transcriptionTaskSummarySchema = z.object({
   createdAt: z.string().datetime(), updatedAt: z.string().datetime(), modelId: opaqueId,
   mode: z.enum(STUDIO_TRANSCRIPTION_MODES).optional(),
   phase: japaneseAsmrPhaseSchema.optional(),
+  asmrMetrics: asmrMetricsSchema.optional(),
   asmrTimingModel: z.object({ id: z.literal(JAPANESE_ASMR_VAD_MODEL_ID), backend: z.literal('cpu'),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u) }).strict().optional(),
   asmrReviewCount: z.number().int().positive().max(LOCAL_SUBTITLE_LIMITS.maxTranscriptSegments).optional(),
@@ -113,6 +129,8 @@ export const transcriptionTaskSummarySchema = z.object({
 }).strict().superRefine((value, context) => {
   if (value.phase?.stage === 'recognizing' && value.phase.done > value.phase.total)
     context.addIssue({ code: 'custom', path: ['phase', 'done'], message: 'Recognized intervals cannot exceed the total.' });
+  if (value.phase?.stage === 'waiting_recognition' && (value.mode !== 'japanese_asmr' || value.status !== 'transcribing'))
+    context.addIssue({ code: 'custom', path: ['phase'], message: 'Only a prepared ASMR task may wait for recognition.' });
   if (value.status !== 'no_content') return;
   if (value.progress !== 100) context.addIssue({ code: 'custom', path: ['progress'], message: 'An empty result is fully processed.' });
   for (const key of ['documentId', 'documentDurability', 'automaticTranslation', 'error'] as const) {

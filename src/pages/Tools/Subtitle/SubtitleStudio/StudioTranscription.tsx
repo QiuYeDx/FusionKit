@@ -1,6 +1,6 @@
 import { DEFAULT_STUDIO_TRANSCRIPTION_MODE, JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID } from '@/subtitle-studio/transcription/japanese-asmr-contract';
 import { StudioRevealSource } from './StudioRevealSource';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import useModelStore from '@/store/useModelStore';
 import { speechResourceIsBusy } from '@/speech-resources/events';
 import type { LocalSubtitleManagedResourceSummary } from '@/subtitle-studio/transcription/ipc-contract';
@@ -165,6 +165,43 @@ function TaskModelLabel({ name, backend, reason }: { name: string; backend: stri
   return <MorphTooltip maxWidth={320} content={text}><span tabIndex={0} className="studio-task-model" data-cpu-reason={reason ? '' : undefined}>{text}</span></MorphTooltip>;
 }
 
+/** Keep the original media duration separate from the time spent in the queue. */
+function AsmrElapsed({ label, metrics }: { label: string; metrics: NonNullable<TranscriptionTaskSummary['asmrMetrics']> }) {
+  const { t } = useTranslation();
+  // Long queues refresh while another file runs. Only format the breakdown
+  // when the shared tooltip mounts it for a pointer or keyboard user.
+  return <MorphTooltip content={<AsmrBreakdown metrics={metrics} />} maxWidth={320}>
+    <span tabIndex={0} role="group" data-testid="studio-asmr-elapsed"
+      aria-label={[label, t('studio:transcription.elapsed_total'), duration(metrics.elapsedMs)].join(' · ')}
+      className="studio-task-usage inline-flex items-center gap-1">{label}<Clock aria-hidden="true" className="size-3" /></span>
+  </MorphTooltip>;
+}
+
+function AsmrBreakdown({ metrics }: { metrics: NonNullable<TranscriptionTaskSummary['asmrMetrics']> }) {
+  const { t, i18n } = useTranslation();
+  const clock = useMemo(() => new Intl.NumberFormat(i18n.language, { style: 'unit', unit: 'second', maximumFractionDigits: 1 }), [i18n.language]);
+  const times = metrics.stagesMs;
+  const time = (...stages: (keyof typeof times)[]) => clock.format(stages.reduce((sum, key) => sum + (times[key] ?? 0), 0) / 1000);
+  const elapsed = clock.format(metrics.elapsedMs / 1000);
+  const lines = [
+    [t('studio:transcription.elapsed_total'), elapsed],
+    [t('studio:transcription.elapsed_queue'), time('queue', 'wait')],
+    [t('studio:transcription.elapsed_prepare'), time('validate', 'media', 'copy', 'probe', 'decode', 'verifyPcm')],
+    [t('studio:transcription.elapsed_timing'), time('timingLoad', 'detect', 'recovery')],
+    [t('studio:transcription.elapsed_load'), time('modelLoad')],
+    [t('studio:transcription.elapsed_recognize'), time('window', 'first')],
+    [t('studio:transcription.elapsed_retry'), time('retry', 'confirm')],
+    [t('studio:transcription.elapsed_finish'), time('cleanup', 'save')],
+  ];
+  if (metrics.preparedAhead && metrics.overlapMs > 0)
+    lines.push([t('studio:transcription.elapsed_ahead'), clock.format(metrics.overlapMs / 1000)]);
+  return <span className="grid gap-1 text-xs tabular-nums" data-testid="studio-asmr-breakdown">
+    {lines.map(([name, value]) => <span className="flex justify-between gap-4" key={name}>
+      <span>{name}</span><span className="whitespace-nowrap">{value}</span>
+    </span>)}
+  </span>;
+}
+
 export function StudioTranscription({ header, onOpenDocument, openResources, onResourcesOpened }: { header: ReactNode; onOpenDocument: (id: string, focusCue?: { cueId: string; index: number }) => Promise<void>;
   /** Open the resource manager once (a link asked for it); onResourcesOpened confirms it. */
   openResources?: boolean; onResourcesOpened?: () => void }) {
@@ -307,7 +344,8 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
   const taskModelName = (modelId: string) => { const used = models.find(resource => resource.resourceId === modelId); return used ? nameOf(used, 'short') : modelId; };
   const cpuReason = cpuFallbackReason({ platform, gpu: system.gpu, cudaReady });
   const vadReady = state.resources.some(resource => resource.resourceId === LOCAL_SUBTITLE_PRODUCTION_CONTRACT.vad.id && resource.status === 'ready');
-  const taskLabel = (task: TranscriptionTaskSummary) => task.phase?.stage === 'timing'
+  const taskLabel = (task: TranscriptionTaskSummary) => task.phase?.stage === 'waiting_recognition'
+    ? t('studio:transcription.asmr_waiting_recognition') : task.phase?.stage === 'timing'
     ? t('studio:transcription.asmr_timing') : task.phase?.stage === 'recognizing'
       ? t('studio:transcription.asmr_recognizing', { done: task.phase.done, total: task.phase.total }) : t(taskStatusKeys[task.status]);
   /** An ASMR task that finished without subtitles: one short note in the meta line and a plain retry among the row buttons. */
@@ -480,7 +518,10 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
             name={task.displayName}
             icon={task.status === 'completed' ? <Check className="text-emerald-600 dark:text-emerald-400" /> : task.status === 'no_content' ? <CircleMinus className="text-muted-foreground" /> : task.status === 'failed' ? <AlertCircle className="text-destructive" /> : terminal(task) ? <Square className="text-muted-foreground" /> : task.status === 'queued' ? <Clock className="text-muted-foreground" /> : <LoaderCircle className="studio-spin text-primary" />}
             actions={<>{reviewButton(task)}{asmrEmpty(task) && transcriptionTaskRetryable(task) && <StudioIconButton label={t('studio:retry')} data-testid="studio-transcription-retry" disabled={!!state.queueAction || state.taskActions.includes(task.taskId)} onClick={() => void controller.retryTask(task.taskId, {})}>{state.taskActions.includes(task.taskId) ? <LoaderCircle className="studio-spin" /> : <RotateCcw />}</StudioIconButton>}<StudioRevealSource kind="transcription" id={task.taskId} />{task.documentId && <StudioIconButton label={t('studio:transcription.open_document')} disabled={opening !== null} onClick={() => void openDocument(task.documentId!)}>{opening === task.documentId ? <LoaderCircle className="studio-spin" /> : <Subtitles />}</StudioIconButton>}{terminal(task) ? <StudioIconButton label={t('studio:transcription.remove_task')} disabled={!!state.queueAction || state.taskActions.includes(task.taskId) || !!task.cleanupPending} onClick={() => void controller.removeTask(task.taskId)}><Trash2 /></StudioIconButton>  : <StudioIconButton className="studio-transcription-stop" label={t('studio:transcription.cancel_task')} disabled={!!state.queueAction || state.taskActions.includes(task.taskId) || state.cancellingTaskIds.includes(task.taskId)} onClick={() => void controller.cancelTask(task.taskId)}>{state.cancellingTaskIds.includes(task.taskId) ? <LoaderCircle className="studio-spin" /> : <Square />}</StudioIconButton>}</>}
-            metadata={<><span>{state.cancellingTaskIds.includes(task.taskId) ? t('studio:transcription.cancelling') : taskLabel(task)}</span><TaskModelLabel name={taskModelName(task.modelId)} backend={task.resolvedBackend}
+            metadata={<>{task.asmrMetrics && terminal(task)
+              ? <AsmrElapsed label={taskLabel(task)} metrics={task.asmrMetrics} />
+              : <span>{state.cancellingTaskIds.includes(task.taskId) ? t('studio:transcription.cancelling') : taskLabel(task)}</span>}
+              <TaskModelLabel name={taskModelName(task.modelId)} backend={task.resolvedBackend}
               reason={!task.error && cpuReason && task.resolvedBackend === 'cpu' && state.autoDeviceTaskIds.includes(task.taskId) ? t(cpuReason) : undefined} />{task.audioProfile && <AudioTypeLabel profile={task.audioProfile} />}{asmrEmpty(task) && <span className={task.asmrNoContent === 'optional' ? undefined : 'studio-task-meta-note'} role="status">{asmrEmptyText(task)}</span>}{task.asmrReviewCount && <span className="studio-task-meta-note" title={task.status === 'completed' && task.asmrAutomationHeld ? t('studio:transcription.asmr_automation_paused') : undefined}>{t('studio:transcription.asmr_review_count', { count: task.asmrReviewCount })}</span>}{task.durationMs !== undefined && <span>{duration(task.durationMs)}</span>}{task.automaticTranslation && <AutomaticTranslationLabel status={task.automaticTranslation.status} />}{!terminal(task) && <span className="studio-task-percentage">{Math.round(task.progress)}%</span>}</>}
             progress={!terminal(task) ? { max: 100, value: task.progress, label: `${taskLabel(task)} · ${task.displayName}` } : undefined}>
             <div className="studio-task-body">
@@ -492,7 +533,10 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
               {transcriptionTaskRetryable(task) && <div className="studio-task-failure-actions">{retryActions(task)}</div>}
             </TranscriptionEmptyResult>}
             {task.error && <TaskFailure task={task} vcRuntimeMissing={vcMissing} onOpenResources={() => setResourcesOpen(true)} retry={transcriptionTaskRetryable(task) ? retryActions(task) : undefined} />}
-            {state.sourceChangedTaskIds.includes(task.taskId) && <p role="status" className="studio-transcription-row-warning" data-testid="studio-transcription-retry-source-changed">{t('studio:transcription.retry_source_changed')}</p>}{task.cleanupPending && <p className="studio-transcription-row-warning">{t('studio:transcription.task_cleanup_pending')}</p>}{task.documentDurability === 'uncertain' && <p className="studio-transcription-row-warning">{t('studio:transcription.durability_uncertain')}</p>}
+            {state.sourceChangedTaskIds.includes(task.taskId) && <p role="status" className="studio-transcription-row-warning" data-testid="studio-transcription-retry-source-changed">{t('studio:transcription.retry_source_changed')}</p>}
+            {task.cleanupPending && <p role="status" className="studio-transcription-row-warning" data-testid="studio-task-cleanup-pending">
+              {t('studio:transcription.task_cleanup_pending')}</p>}
+            {task.documentDurability === 'uncertain' && <p className="studio-transcription-row-warning">{t('studio:transcription.durability_uncertain')}</p>}
             </div>
           </StudioTaskQueueRow>)}</StudioTaskQueue></StudioScrollFade></> : <div className="studio-transcription-empty"><ListOrdered /><p>{t('studio:transcription.queue_empty')}</p><span>{t('studio:transcription.queue_hint')}</span></div>}
         </ToolPanel>

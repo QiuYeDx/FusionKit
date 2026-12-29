@@ -13,6 +13,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import path from "node:path";
+import { endianness } from "node:os";
 import { z } from "zod";
 import {
   LOCAL_SUBTITLE_LIMITS,
@@ -235,6 +236,9 @@ export interface NormalizeLocalSubtitleMediaOptions {
   readonly audioStreamId?: string;
   readonly signal?: AbortSignal;
   readonly onProgress?: (percentage: number) => void;
+  readonly joinPendingCleanup?: boolean;
+  readonly onStage?: (stage: "copy" | "probe" | "decode" | "verifyPcm" | "cleanup") => void;
+  readonly onTemporaryBytes?: (bytes: number) => void;
 }
 
 export interface BindLocalSubtitleTaskMediaSelectionOptions {
@@ -323,6 +327,8 @@ interface NormalizedPcmRecord {
   readonly fileIdentity: LocalSubtitleFileIdentity;
   readonly metadata: LocalSubtitlePcm16WavMetadata;
   readonly windows: Set<LocalSubtitleBrandedPcmWindow>;
+  /** Only a verified foreground file may read its private windows during the next decode. */
+  foregroundWindows?: boolean;
   state: "active" | "cleaning" | "faulted" | "removed";
   cleanupPromise?: Promise<{ readonly removed: boolean }>;
 }
@@ -341,6 +347,7 @@ interface MediaOwnerState {
   status: "active" | "faulted" | "released";
   readonly controllers: Set<AbortController>;
   readonly operationSettlements: Set<Promise<void>>;
+  readonly windowSettlements: Set<Promise<void>>;
   readonly pendingOperationSettlements: Set<Promise<void>>;
   readonly processCloseConfirmations: Set<Promise<void>>;
   readonly pendingSessions: Set<MediaSession>;
@@ -551,6 +558,32 @@ export class LocalSubtitleMediaNormalizer {
     this.#taskTrackSelections.delete(taskSelectionKey(owner, taskId));
   }
 
+  /** No second native slot. Only short window I/O against this existing private
+   * normalization may overlap the regular draft/probe/FFmpeg lane. */
+  async allowAsmrLookahead(owner: LocalSubtitleOwnerKey, foregroundTaskId: string,
+    nextSourceBytes: number, nextDurationMs: number): Promise<boolean> {
+    assertOwner(owner);
+    const key = ownerKey(owner);
+    const state = this.#ownerStates.get(key);
+    const foreground = [...(this.#normalizedByOwner.get(key) ?? [])].find(pcm => pcm.taskId === foregroundTaskId);
+    if (!foreground || state?.status !== "active" || state.processCloseConfirmations.size
+      || state.pendingOperationSettlements.size || state.sessionCleanupPromises.size
+      || !Number.isSafeInteger(nextSourceBytes) || nextSourceBytes <= 0
+      || !Number.isSafeInteger(nextDurationMs) || nextDurationMs <= 0
+      || nextDurationMs > LOCAL_SUBTITLE_LIMITS.maxDurationMs) return false;
+    const record = requireNormalizedRecord(foreground);
+    if (record.state !== "active") return false;
+    const pcmCap = decodeOutputLimitBytes(decodeDurationLimitMs(nextDurationMs) + LOCAL_SUBTITLE_MEDIA_POLICY.decodeLimitSentinelMs);
+    // The current PCM is already on this volume. Leave headroom for its window and
+    // concurrent disk activity. normalizeTask still enforces the fresh private probe.
+    await this.#assertDiskSpace(record.session.root, nextSourceBytes + pcmCap
+      + LOCAL_SUBTITLE_MEDIA_POLICY.diskReserveBytes + 512 * 1024 * 1024);
+    if (record.state !== "active" || state.status !== "active" || this.#terminalFence
+      || state.processCloseConfirmations.size || state.sessionCleanupPromises.size) return false;
+    record.foregroundWindows = true;
+    return true;
+  }
+
   async normalizeTask(
     options: NormalizeLocalSubtitleMediaOptions,
   ): Promise<LocalSubtitleNormalizedPcm> {
@@ -576,6 +609,7 @@ export class LocalSubtitleMediaNormalizer {
       "decode_failed",
     );
     const emitProgress = monotonicProgressReporter(options.onProgress);
+    let pendingCleanup: Promise<void> | undefined;
     try {
       throwIfAborted(operation.signal, "decode_failed");
       const input = await this.#inputAuthorizations.resolveTaskLease(
@@ -602,6 +636,7 @@ export class LocalSubtitleMediaNormalizer {
           session.root,
           input.byteSize + LOCAL_SUBTITLE_MEDIA_POLICY.diskReserveBytes,
         );
+        options.onStage?.("copy");
         const sourceSnapshotIdentity = await copyAuthorizedInputSnapshot({
           input,
           outputPath: sourceSnapshotPath,
@@ -615,6 +650,8 @@ export class LocalSubtitleMediaNormalizer {
           },
         });
 
+        options.onTemporaryBytes?.(input.byteSize);
+        options.onStage?.("probe");
         const parsed = await this.#probePath(
           sourceSnapshotPath,
           tools,
@@ -648,6 +685,7 @@ export class LocalSubtitleMediaNormalizer {
           session.root,
           outputLimitBytes + LOCAL_SUBTITLE_MEDIA_POLICY.diskReserveBytes,
         );
+        options.onStage?.("decode");
         await this.#decodeSnapshot({
           inputPath: sourceSnapshotPath,
           outputPath: normalizedPath,
@@ -660,8 +698,10 @@ export class LocalSubtitleMediaNormalizer {
           inputIdentity: sourceSnapshotIdentity,
           onProgress: emitProgress,
         });
+        options.onStage?.("verifyPcm");
         await assertResolvedInputCurrent(input);
         const metadata = await inspectLocalSubtitlePcm16Wav(normalizedPath);
+        options.onTemporaryBytes?.(input.byteSize + metadata.fileSize);
         if (
           metadata.sampleRateHz !== LOCAL_SUBTITLE_MEDIA_POLICY.sampleRateHz ||
           metadata.channels !== LOCAL_SUBTITLE_MEDIA_POLICY.channels ||
@@ -688,6 +728,7 @@ export class LocalSubtitleMediaNormalizer {
           );
         }
         await rm(sourceSnapshotPath, { force: false });
+        options.onTemporaryBytes?.(metadata.fileSize);
         throwIfAborted(operation.signal, "decode_failed");
 
         const normalizationId = mintOpaqueId("ls-pcm-", this.#tokenFactory);
@@ -752,9 +793,10 @@ export class LocalSubtitleMediaNormalizer {
         );
       } finally {
         if (!completed) {
+          options.onStage?.("cleanup");
           const ownerState = this.#ownerStates.get(ownedBy)!;
           if (operation.hasUnconfirmedClose) {
-            this.#startSessionCleanup(
+            pendingCleanup = this.#startSessionCleanup(
               ownedBy,
               ownerState,
               session,
@@ -766,7 +808,10 @@ export class LocalSubtitleMediaNormalizer {
         }
       }
     } finally {
-      operation.finish();
+      try {
+        if (options.joinPendingCleanup && operation.hasUnconfirmedClose)
+          await joinMediaCleanup(pendingCleanup ?? operation.waitForClose());
+      } finally { operation.finish(); }
     }
   }
 
@@ -794,6 +839,10 @@ export class LocalSubtitleMediaNormalizer {
       if (result.bytesRead !== bytes.length || !sameFileIdentity(await localSubtitleFileIdentityForHandle(handle), record.fileIdentity)) throw mediaChanged();
       await assertPathFileIdentity(record.filePath, record.fileIdentity);
       throwIfAborted(operation.signal, "decode_failed");
+      // Buffer.alloc owns this bounded read. Its little-endian samples can be
+      // viewed directly on our supported hosts, without another copy per window.
+      if (endianness() === "LE" && bytes.byteOffset % 2 === 0)
+        return new Int16Array(bytes.buffer, bytes.byteOffset, frameCount);
       const samples = new Int16Array(frameCount);
       for (let i = 0; i < frameCount; i++) samples[i] = bytes.readInt16LE(i * 2);
       return samples;
@@ -857,6 +906,7 @@ export class LocalSubtitleMediaNormalizer {
       record.ownerKey,
       options.signal,
       "decode_failed",
+      record.foregroundWindows,
     );
     try {
       const descriptor = validateStructuralWindow(
@@ -952,6 +1002,7 @@ export class LocalSubtitleMediaNormalizer {
       normalizedRecord.ownerKey,
       undefined,
       "decode_failed",
+      normalizedRecord.foregroundWindows,
     );
     try {
       if (
@@ -1169,6 +1220,7 @@ export class LocalSubtitleMediaNormalizer {
     key: string,
     externalSignal: AbortSignal | undefined,
     abortFallback: "probe_failed" | "decode_failed" | "runtime_launch_failed",
+    privateWindow = false,
   ): Promise<MediaOwnerOperation> {
     if (
       this.#terminalFence ||
@@ -1180,7 +1232,9 @@ export class LocalSubtitleMediaNormalizer {
     const state = this.#ownerStates.get(key) ?? createMediaOwnerState();
     this.#ownerStates.set(key, state);
     throwIfMediaOwnerUnavailable(state);
+    const lane = privateWindow ? state.windowSettlements : state.operationSettlements;
     if (
+      (!privateWindow || lane.size > 0) &&
       state.pendingOperationSettlements.size >=
       LOCAL_SUBTITLE_MEDIA_POLICY.maxPendingOperationsPerOwner
     ) {
@@ -1206,11 +1260,11 @@ export class LocalSubtitleMediaNormalizer {
 
     try {
       while (
-        state.operationSettlements.size >=
+        lane.size >=
         LOCAL_SUBTITLE_MEDIA_POLICY.maxConcurrentOperationsPerOwner
       ) {
         await waitForOwnerOperationSlot(
-          state.operationSettlements,
+          lane,
           controller.signal,
           abortFallback,
         );
@@ -1225,10 +1279,12 @@ export class LocalSubtitleMediaNormalizer {
         }
         throwIfAborted(controller.signal, abortFallback);
       }
-      if (
+      // A confirmed, immutable foreground PCM is independent of any pending
+      // native session. Faults/revocation still invalidate and abort both lanes.
+      if (!privateWindow && (
         state.processCloseConfirmations.size > 0 ||
         state.sessionCleanupPromises.size > 0
-      ) {
+      )) {
         throw mediaFailure(
           "runtime_launch_failed",
           "media_runtime_launch_failed",
@@ -1241,7 +1297,7 @@ export class LocalSubtitleMediaNormalizer {
       const settlement = new Promise<void>((resolve) => {
         settle = resolve;
       });
-      state.operationSettlements.add(settlement);
+      lane.add(settlement);
       state.pendingOperationSettlements.delete(pendingSettlement);
       settlePending();
       const unconfirmedClose = new Set<Promise<void>>();
@@ -1269,7 +1325,7 @@ export class LocalSubtitleMediaNormalizer {
           finished = true;
           externalSignal?.removeEventListener("abort", forwardAbort);
           state.controllers.delete(controller);
-          state.operationSettlements.delete(settlement);
+          lane.delete(settlement);
           settle();
         },
       };
@@ -1339,6 +1395,7 @@ export class LocalSubtitleMediaNormalizer {
   async #cleanupOwner(key: string, state: MediaOwnerState): Promise<void> {
     await Promise.allSettled([
       ...state.operationSettlements,
+      ...state.windowSettlements,
       ...state.pendingOperationSettlements,
     ]);
     await Promise.all([...state.processCloseConfirmations]);
@@ -2772,6 +2829,21 @@ function throwIfAborted(
   );
 }
 
+/** A late child exit can still release the private snapshot. Until confirmation
+ * the native owner retains the cleanup fence, even after this reporting deadline. */
+async function joinMediaCleanup(cleanup: Promise<void>): Promise<void> {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([cleanup, new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => reject(mediaFailure("cleanup_failed", "cleanup_failed", "cleanup",
+        "The media process or its temporary files are still pending cleanup.")), 5000);
+      deadline.unref?.();
+    })]);
+  } finally {
+    if (deadline) clearTimeout(deadline);
+  }
+}
+
 async function waitForOwnerOperationSlot(
   activeSettlements: ReadonlySet<Promise<void>>,
   signal: AbortSignal,
@@ -2825,6 +2897,7 @@ function createMediaOwnerState(): MediaOwnerState {
     status: "active",
     controllers: new Set(),
     operationSettlements: new Set(),
+    windowSettlements: new Set(),
     pendingOperationSettlements: new Set(),
     processCloseConfirmations: new Set(),
     pendingSessions: new Set(),

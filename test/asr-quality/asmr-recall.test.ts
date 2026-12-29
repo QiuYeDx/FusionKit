@@ -43,6 +43,19 @@ it('reads the audio and shows what each range passed on to recognition', async (
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('keeps the first and last window scores on their own timeline even after read-ahead', async () => {
+  let calls = 0;
+  const result = await probeTiming({ samples: new Int16Array(33 * 16000), ranges: parseRanges('1 - 2\n31 - 32'),
+    infer: async pcm => {
+      const score = ++calls === 1 ? 0.8 : 0.6;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      return new Float32Array(Math.ceil(pcm.length / 320)).fill(score);
+    } });
+  expect(result.ranges[0]!.original).toBeCloseTo(0.8);
+  expect(result.ranges[1]!.original).toBeCloseTo(0.6);
+  expect(result.ranges.every(range => range.amplified === undefined)).toBe(true);
+});
+
 // Explicit real-media runs; see docs/features/studio-japanese-asmr/real-media-test.md.
 it.runIf(env.FUSIONKIT_ASMR_BEFORE && env.FUSIONKIT_ASMR_AFTER)('compares the two exported SRT files', async () => {
   const [before, after] = await Promise.all([env.FUSIONKIT_ASMR_BEFORE!, env.FUSIONKIT_ASMR_AFTER!].map(async file => parseSrt(await readFile(file, 'utf8'))));

@@ -8,6 +8,7 @@ export const CURRENT_COPY_AUDIT_PATH = 'scripts/subtitle-studio-provenance/curre
 const TRANSCRIPT_EXECUTOR_PROVENANCE = 'resources/subtitle-studio/provenance/transcription-executor-fork.json';
 /** Reviewable destinations, each owned by the provenance record whose plan produced it. */
 export const CURRENT_COPY_AUDIT_OWNERS = Object.freeze({
+  'electron/main/subtitle-studio/transcription/native/backend-attestor.ts': FORK_PATH,
   'electron/main/subtitle-studio/transcription/native/filesystem-object-identity.ts': FORK_PATH,
   'electron/main/subtitle-studio/transcription/native/media-normalizer.ts': FORK_PATH,
   'electron/main/subtitle-studio/transcription/native/overlap-group-splice.ts': FORK_PATH,

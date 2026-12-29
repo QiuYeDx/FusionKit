@@ -1,7 +1,7 @@
 // Evidence for the Japanese/ASMR mode on real audio: what a new transcription gained or lost against an older one,
 // and why a stretch still has no subtitle. Steps: docs/features/studio-japanese-asmr/real-media-test.md. Product code never imports this.
 import { readFile } from 'node:fs/promises';
-import { scanJapaneseAsmrTiming } from '../../electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation';
+import { createAsmrTimingReader, scanJapaneseAsmrTiming } from '../../electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation';
 
 export interface Cue { startMs: number; endMs: number; text: string }
 export interface Span { startMs: number; endMs: number }
@@ -65,10 +65,9 @@ export function renderComparison(result: ReturnType<typeof compareTranscripts>):
 export async function probeTiming(input: { samples: Int16Array; ranges: readonly Span[]; infer: (samples: Float32Array) => Promise<Float32Array> }) {
   const heard = input.ranges.map(() => ({ original: 0, amplified: undefined as number | undefined }));
   const seen = new Set<number>();
-  let windowStart = 0;
   const plan = await scanJapaneseAsmrTiming({ totalFrames: input.samples.length, signal: new AbortController().signal, progress: () => undefined,
-    read: async (start, end) => { windowStart = start; return Float32Array.from(input.samples.subarray(start, end), sample => sample / 32768); },
-    infer: async samples => {
+    read: createAsmrTimingReader(async (start, end) => input.samples.subarray(start, end)),
+    infer: async (samples, windowStart) => {
       const probabilities = await input.infer(samples);
       const pass = seen.has(windowStart) ? 'amplified' : 'original';
       seen.add(windowStart);

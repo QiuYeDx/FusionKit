@@ -1,6 +1,7 @@
-import { scanJapaneseAsmrTiming, type JapaneseAsmrDecodeInterval, type JapaneseAsmrTimingPlan } from './native/japanese-asmr-segmentation';
+import { createAsmrTimingReader, scanJapaneseAsmrTiming, type JapaneseAsmrDecodeInterval, type JapaneseAsmrTimingPlan } from './native/japanese-asmr-segmentation';
 import { canDeferAsmrReview, isAsmrPlaceholder, japaneseAsmrReadingsAgree, judgeJapaneseAsmrReading } from './native/japanese-asmr-recovery';
 import type { JapaneseAsmrHost } from './native/japanese-asmr-host';
+import type { AsmrPerformance } from './performance';
 import { JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID } from '../../../../src/subtitle-studio/transcription/japanese-asmr-contract';
 import type { JapaneseAsmrPhase, JapaneseAsmrReviewRange } from '../../../../src/subtitle-studio/transcription/task-contract';
 import { hasVariantOverlapBudget, planVariantOverlapReview } from "./native/cue-variant-overlap-resolver";
@@ -186,6 +187,12 @@ export type TranscriptionTaskExecutionContext = Omit<NativeTaskExecutionContext,
   readonly config: TranscriptionBatchExecutionContext["config"];
   readonly asmrVad?: TranscriptionBatchExecutionContext["asmrVad"];
   readonly updateAsmr?: (phase: JapaneseAsmrPhase, progress: number) => void;
+  readonly stats?: AsmrPerformance;
+  readonly onRecognitionStarted?: () => void;
+  readonly preparation?: {
+    inBackground(): boolean;
+    takeTurn(stage: "media" | "recognition"): Promise<void>;
+  };
 };
 export type TranscriptExecutionResult =
   | Readonly<{ status: "transcript_ready"; transcript: LocalSubtitleTranscript; durationMs?: number; cueSummary: LocalSubtitleCueSummary; asmrReview?: readonly JapaneseAsmrReviewRange[];
@@ -209,13 +216,15 @@ export interface TranscriptionExecutorOptions {
   ) => boolean;
   readonly rootPlanIdFactory?: () => string;
   readonly cpuThreads?: number;
-  readonly openAsmrHost?: (modelPath: string, signal: AbortSignal) => Promise<JapaneseAsmrHost>;
+  readonly openAsmrHost?: (modelPath: string, signal: AbortSignal, background?: boolean, observeMemory?: (bytes: number) => void) => Promise<JapaneseAsmrHost>;
+  readonly observeCuda?: (signal: AbortSignal, stats: AsmrPerformance) => (() => Promise<void>) | undefined;
   readonly retainedRawBudget?: LocalSubtitleRetainedRawBudget;
 }
 
 export class TranscriptionExecutor {
   readonly #media: ProductionMedia;
   readonly #openAsmrHost: TranscriptionExecutorOptions["openAsmrHost"];
+  readonly #observeCuda: TranscriptionExecutorOptions["observeCuda"];
   readonly #rootWindowStrategy: "fixed_v1" | "acoustic_quiet_v1" | undefined;
   readonly #supervisor: ProductionSupervisor;
   readonly #verifyServerRuntime: () => Promise<LocalSubtitleVerifiedRuntimeBundle>;
@@ -296,6 +305,7 @@ export class TranscriptionExecutor {
     }
     this.#media = options.media;
     this.#openAsmrHost = options.openAsmrHost;
+    this.#observeCuda = options.observeCuda;
     this.#rootWindowStrategy = options.rootWindowStrategy;
     this.#supervisor = options.supervisor;
     this.#verifyServerRuntime = options.verifyServerRuntime ?? (() =>
@@ -368,6 +378,7 @@ export class TranscriptionExecutor {
     }
 
     let stage: LocalSubtitleOperationStage = "preparing_media";
+    const stats = context.stats;
     let normalized: LocalSubtitleNormalizedPcm | undefined;
     let lease: LocalSubtitleServerLease | undefined;
     let transcript:
@@ -383,11 +394,18 @@ export class TranscriptionExecutor {
       throwIfCancelled(context.signal);
       const audioProfile = taskAudioProfile(context);
       const quietAudioMode = audioProfile?.quietAudioMode;
-      normalized = await this.#media.normalizeTask({
+      stats?.enter("media");
+      let preparation = context.preparation;
+      const prepareMedia = () => this.#media.normalizeTask({
         owner: context.owner,
         fileToken: context.fileToken,
         taskId: context.taskId,
         taskGeneration: context.generation,
+        ...(context.asmrVad ? { joinPendingCleanup: true } : {}),
+        ...(stats ? {
+          onStage: (stage: "copy" | "probe" | "decode" | "verifyPcm" | "cleanup") => stats.enter(stage),
+          onTemporaryBytes: (bytes: number) => stats.mediaBytes(bytes),
+        } : {}),
         ...(context.audioStreamId === undefined
           ? {}
           : { audioStreamId: context.audioStreamId }),
@@ -404,6 +422,22 @@ export class TranscriptionExecutor {
           });
         },
       });
+      const startedAhead = preparation?.inBackground();
+      if (startedAhead) stats?.startOverlap();
+      try { normalized = await prepareMedia(); }
+      catch (error) {
+        // These two admission checks precede FFmpeg. Its private session, if
+        // any, has already been cleaned. Never replay an actual decode failure.
+        const reason = publicErrorCode(error, "preparing_media");
+        if (!preparation || !startedAhead || context.signal.aborted ||
+            (reason !== "insufficient_disk" && reason !== "resource_busy")) throw error;
+        stats?.mediaBytes(0);
+        await preparation.takeTurn("media");
+        preparation = undefined;
+        throwIfCancelled(context.signal);
+        stats?.enter("media");
+        normalized = await prepareMedia();
+      }
       durationMs = normalized.durationMs;
       throwIfCancelled(context.signal);
 
@@ -415,16 +449,41 @@ export class TranscriptionExecutor {
         const openHost = this.#openAsmrHost, readSamples = this.#media.readTimingSamples?.bind(this.#media);
         if (!openHost || !readSamples) throw createLocalSubtitleError("media_runtime_launch_failed", "ASMR CPU runtime is unavailable.", { stage: "loading_model" });
         context.updateAsmr?.({ stage: "timing" }, 20);
-        const host = await openHost(context.asmrVad.absolutePath, context.signal);
+        stats?.enter("timingLoad");
+        const host = await openHost(context.asmrVad.absolutePath, context.signal, preparation?.inBackground(),
+          bytes => stats?.observeWorker(bytes));
         try {
+          stats?.enter("detect");
           asmrPlan = await scanJapaneseAsmrTiming({ totalFrames: normalized.totalFrames, signal: context.signal,
-            read: async (start, end) => Float32Array.from(await readSamples(normalized!, start, end, context.signal), sample => sample / 32768),
+            read: createAsmrTimingReader((start, end) => readSamples(normalized!, start, end, context.signal)),
+            onRecovery: () => stats?.enter("recovery"),
             infer: host.run, progress: fraction => context.updateAsmr?.({ stage: "timing" }, 20 + fraction * 35),
           });
-        } finally { await host.close(); }
+        } finally {
+          stats?.enter("cleanup");
+          try { await host.close(); }
+          catch (error) { throw cleanupFailure(error, context.signal.aborted); }
+        }
+        throwIfCancelled(context.signal);
         if (!asmrPlan.intervals.length) {
+          // An empty file has no clips to extract. Drop its entire PCM before
+          // waiting, but keep the input lease until we can settle it in order.
+          if (preparation) {
+            const cleanupError = await this.#cleanupPipeline(undefined, normalized);
+            normalized = undefined;
+            if (cleanupError !== undefined) throw cleanupFailure(cleanupError, context.signal.aborted);
+            stats?.mediaBytes(0);
+            throwIfCancelled(context.signal);
+            await preparation.takeTurn("recognition");
+          }
           asmrResult = { segments: [], review: [] };
           break execution;
+        }
+        // The VAD process is gone. Only this task retains its PCM and timing plan.
+        if (preparation) {
+          stage = "loading_model";
+          await preparation.takeTurn("recognition");
+          throwIfCancelled(context.signal);
         }
       } else {
         // Keep the unvalidated >24h and VAD-off routes on their existing policy.
@@ -442,6 +501,7 @@ export class TranscriptionExecutor {
         });
       }
       stage = "loading_model";
+      stats?.enter("modelLoad");
       context.update({
         status: "loading_model",
         progress: {
@@ -527,7 +587,9 @@ export class TranscriptionExecutor {
 
       stage = "transcribing";
       if (asmrPlan) {
-        asmrResult = await this.#recognizeAsmr(context, normalized, lease, asmrPlan);
+        const stop = stats && context.config.resolvedBackend === "cuda" ? this.#observeCuda?.(context.signal, stats) : undefined;
+        try { asmrResult = await this.#recognizeAsmr(context, normalized, lease, asmrPlan); }
+        finally { await stop?.(); }
         if (asmrResult.segments.length) {
           transcript = Object.freeze({ schemaVersion: context.config.schemaVersion,
             source: { displayName: normalized.displayName, durationMs },
@@ -1310,7 +1372,9 @@ export class TranscriptionExecutor {
       pipelineError = error;
     }
 
+    stats?.enter("cleanup");
     const cleanupError = await this.#cleanupPipeline(lease, normalized);
+    if (!cleanupError) stats?.mediaBytes(0);
     lease = undefined;
     normalized = undefined;
     if (cleanupError !== undefined) {
@@ -1377,25 +1441,36 @@ export class TranscriptionExecutor {
     let bytes = 0;
 
     const decode = async (interval: JapaneseAsmrDecodeInterval, windowKey: string, attempt: "first" | "retry" | "confirm") => {
+      throwIfCancelled(context.signal);
       const { startFrame, endFrame } = interval;
       const decodeStartFrame = attempt === "retry" ? interval.retryStartFrame : interval.decodeStartFrame;
       const decodeEndFrame = attempt === "retry" ? interval.retryEndFrame : interval.decodeEndFrame;
       const descriptor = { rootPlanId, windowKey, rootWindowKey: windowKey, retryDepth: 0,
         startFrame: decodeStartFrame, endFrame: decodeEndFrame, coreStartFrame: startFrame, coreEndFrame: endFrame,
         startMs: asmrMs(decodeStartFrame), endMs: asmrMs(decodeEndFrame), coreStartMs: asmrMs(startFrame), coreEndMs: asmrMs(endFrame) };
+      context.stats?.enter("window");
       const window = await this.#media.materializeWindow({ normalized, descriptor, signal: context.signal,
         ...(attempt === "retry" ? { conditionQuietAudio: true, quietAudioMode: "gated_v1" as const } : {}) });
       try {
+        context.stats?.windowBytes(window.byteSize);
         assertWindowBrand(window, descriptor, context, normalized.normalizationId, consumed, this.#validateWindowBrand);
+        throwIfCancelled(context.signal);
         const resolved = await this.#media.resolveWindow(window, { taskId: context.taskId, taskGeneration: context.generation, descriptor });
+        throwIfCancelled(context.signal);
         assertResolvedWindowMatchesBrand(window, resolved);
         const request = createInferenceRequest(context, resolved, this.#claimRequestGeneration());
         // whisper.cpp discards text it is unsure of once its own no-speech estimate passes this
         // threshold (0.6 by default). Later attempts keep that text, so it can be judged here instead.
+        context.stats?.enter(attempt);
         const { response } = await this.#runInference(lease, { ...request, language: "ja", vadEnabled: false,
           noTimestamps: true, beamSize: 5, temperature: 0, ...(attempt === "first" ? {} : { noSpeechThreshold: 0.95 }) }, context.signal);
         return { text: response.result.text.trim().replace(/\r\n?/gu, "\n"), segments: response.result.segments };
-      } finally { await this.#media.disposeWindow(window); }
+      } finally {
+        // Cleanup failure must remain visible even when the user just cancelled this batch.
+        context.stats?.enter("cleanup");
+        try { await this.#media.disposeWindow(window); context.stats?.windowBytes(0); }
+        catch (error) { throw cleanupFailure(error, context.signal.aborted); }
+      }
     };
 
     const finish = (index: number, text: string) => {
@@ -1413,6 +1488,7 @@ export class TranscriptionExecutor {
     const pending: number[] = [];
     const placeholders = new Set<number>();
     context.updateAsmr?.({ stage: "recognizing", done, total }, 60);
+    context.onRecognitionStarted?.();
     for (const [index, interval] of plan.intervals.entries()) {
       throwIfCancelled(context.signal);
       if (interval.evidence === "detected") {

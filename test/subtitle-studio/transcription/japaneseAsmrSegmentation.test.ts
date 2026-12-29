@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planJapaneseAsmrDecoding, scanJapaneseAsmrTiming, type JapaneseAsmrFrameTrack } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation';
+import { createAsmrTimingReader, planJapaneseAsmrDecoding, scanJapaneseAsmrTiming, type JapaneseAsmrFrameTrack } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-segmentation';
 import { containsJapaneseWords, japaneseAsmrReadingsAgree, judgeJapaneseAsmrReading } from '../../../electron/main/subtitle-studio/transcription/native/japanese-asmr-recovery';
 
 const samples = (ms: number) => 16 * ms;
@@ -16,12 +16,10 @@ function speechTrack(totalMs: number, pauses: readonly Span[] = [], probability 
 
 /** Runs the scan with audio of a given amplitude and a model that scores each frame from what it hears. */
 async function scan(totalMs: number, amplitude: (position: number) => number, score: (amplitude: number, position: number) => number) {
-  let windowStart = 0;
   const read = vi.fn(async (start: number, end: number) => {
-    windowStart = start;
     return Float32Array.from({ length: end - start }, (_, i) => amplitude(start + i));
   });
-  const infer = vi.fn(async (pcm: Float32Array) => Float32Array.from({ length: Math.ceil(pcm.length / 320) },
+  const infer = vi.fn(async (pcm: Float32Array, windowStart: number) => Float32Array.from({ length: Math.ceil(pcm.length / 320) },
     (_, frame) => score(pcm[Math.min(pcm.length - 1, frame * 320 + 160)]!, windowStart + frame * 320)));
   const progress = vi.fn();
   const plan = await scanJapaneseAsmrTiming({ totalFrames: samples(totalMs), read, infer, progress, signal: new AbortController().signal });
@@ -29,11 +27,101 @@ async function scan(totalMs: number, amplitude: (position: number) => number, sc
 }
 
 describe('Japanese ASMR segmentation', () => {
+  it('reads only fresh PCM, preserves exact signed samples, and reuses just two buffers', async () => {
+    const input = Int16Array.from({ length: samples(81_000) + 17 }, (_, index) => (index * 127) % 65536 - 32768);
+    const read = vi.fn(async (start: number, end: number) => input.subarray(start, end));
+    const window = createAsmrTimingReader(read);
+    const buffers = new Set<ArrayBufferLike>();
+    for (const ms of [0, 25_000, 50_000, 75_000]) {
+      const start = samples(ms), end = Math.min(input.length, start + samples(30_000));
+      const pcm = await window(start, end);
+      buffers.add(pcm.buffer);
+      expect(pcm.length).toBe(end - start);
+      expect(pcm.every((value, i) => value === input[start + i]! / 32768)).toBe(true);
+    }
+    expect(buffers.size).toBe(2);
+    expect(read.mock.calls).toEqual([[0, 480_000], [480_000, 880_000], [880_000, 1_280_000], [1_280_000, input.length]]);
+    await window(0, 480_000);
+    await window(800_000, 1_280_000);
+    expect(read.mock.calls.slice(-2)).toEqual([[0, 480_000], [800_000, 1_280_000]]);
+    await expect(createAsmrTimingReader(async () => new Int16Array(1))(0, 320)).rejects.toMatchObject({ code: 'media_decode_failed' });
+  });
+
+  it('overlaps only the next read with inference and never issues concurrent model calls', async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    let active = false;
+    const result = await scanJapaneseAsmrTiming({ totalFrames: samples(56_000), signal: new AbortController().signal, progress: vi.fn(),
+      read: async (start, end) => {
+        order.push('read-' + start);
+        if (start === 400_000) { expect(active).toBe(true); release(); }
+        return new Float32Array(end - start);
+      },
+      infer: async pcm => {
+        expect(active).toBe(false);
+        active = true; order.push('infer');
+        if (order.length === 2) await blocked;
+        else await new Promise<void>(resolve => setImmediate(resolve));
+        active = false; order.push('done');
+        return new Float32Array(Math.ceil(pcm.length / 320));
+      } });
+    expect(order).toEqual(['read-0', 'infer', 'read-400000', 'done', 'infer', 'read-800000', 'done', 'infer', 'done']);
+    expect(result.intervals).toEqual([]);
+  });
+
+  it.each(['read', 'infer', 'cancel'] as const)('joins the sibling work before cleaning up a failed first pass (%s)', async cause => {
+    const cancel = new AbortController();
+    let reads = 0, readEnded = false, inferEnded = false;
+    const scan = scanJapaneseAsmrTiming({ totalFrames: samples(35_000), signal: cancel.signal, progress: vi.fn(),
+      read: async (start, end) => {
+        if (++reads === 2) {
+          if (cause === 'cancel') cancel.abort();
+          if (cause !== 'read') await new Promise<void>(resolve => setImmediate(resolve));
+          readEnded = true;
+          if (cause === 'read') throw new Error('read failed');
+        }
+        return new Float32Array(end - start);
+      },
+      infer: async () => {
+        if (cause !== 'infer') await new Promise<void>(resolve => setImmediate(resolve));
+        inferEnded = true;
+        if (cause === 'infer') throw new Error('inference failed');
+        return new Float32Array(1500);
+      } });
+    await expect(scan).rejects.toBeDefined();
+    expect([reads, readEnded, inferEnded]).toEqual([2, true, true]);
+  });
+
+  it('does not call the timing model after a cancelled PCM read', async () => {
+    const controller = new AbortController();
+    const infer = vi.fn(async () => new Float32Array(1));
+    await expect(scanJapaneseAsmrTiming({ totalFrames: 320, signal: controller.signal, progress: vi.fn(),
+      read: async () => { controller.abort(); return new Float32Array(320); }, infer })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(infer).not.toHaveBeenCalled();
+  });
+
+  it('can receive an asynchronous cancel in the silent second pass without more reads', async () => {
+    const controller = new AbortController();
+    // The virtual recording reuses one small buffer, with no audio files and no model process.
+    const silence = new Float32Array(samples(30_000));
+    let queued = false;
+    let last = 0;
+    const scan = scanJapaneseAsmrTiming({ totalFrames: samples(2 * 60 * 60 * 1000), signal: controller.signal,
+      read: async (start, end) => silence.subarray(0, end - start),
+      infer: async samples => new Float32Array(Math.ceil(samples.length / 320)),
+      progress(fraction) {
+        last = fraction;
+        if (!queued && fraction > 0.6) { queued = true; setImmediate(() => controller.abort()); }
+      } });
+    await expect(scan).rejects.toMatchObject({ name: 'AbortError' });
+    expect(last).toBeLessThan(1);
+  });
+
   it('joins a speech interval across overlapped windows and trims the padded final frame', async () => {
     const totalFrames = samples(31_000) + 17;
-    let windowStart = 0;
-    const read = vi.fn(async (start: number, end: number) => { windowStart = start; return new Float32Array(end - start); });
-    const infer = async (pcm: Float32Array) => Float32Array.from({ length: Math.ceil(pcm.length / 320) }, (_, frame) => {
+    const read = vi.fn(async (start: number, end: number) => new Float32Array(end - start));
+    const infer = async (pcm: Float32Array, windowStart: number) => Float32Array.from({ length: Math.ceil(pcm.length / 320) }, (_, frame) => {
       const position = windowStart + frame * 320;
       return position >= samples(27_000) ? 0.9 : 0;
     });
@@ -47,10 +135,9 @@ describe('Japanese ASMR segmentation', () => {
   });
 
   it('takes overlap predictions from the window whose interior contains that frame', async () => {
-    let windowStart = 0;
     const totalFrames = samples(32_000);
-    const read = async (start: number, end: number) => { windowStart = start; return new Float32Array(end - start); };
-    const infer = async (pcm: Float32Array) => Float32Array.from({ length: Math.ceil(pcm.length / 320) }, (_, frame) => {
+    const read = async (start: number, end: number) => new Float32Array(end - start);
+    const infer = async (pcm: Float32Array, windowStart: number) => Float32Array.from({ length: Math.ceil(pcm.length / 320) }, (_, frame) => {
       const position = windowStart + frame * 320;
       return windowStart === 0 && position >= samples(28_000) ? 0.99 : 0;
     });

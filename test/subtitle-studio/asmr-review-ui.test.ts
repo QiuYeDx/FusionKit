@@ -4,6 +4,7 @@ import path from 'node:path';
 import { it, expect } from 'vitest';
 import { _electron as electron, expect as ui, type ElectronApplication } from 'playwright/test';
 import { buildTranscriptionUiApp } from './helpers/transcription-ui-build';
+import { desktopEnvironment } from '../support/desktopEnvironment';
 
 // Opt-in local acceptance. Provide one recording with only review ranges and one
 // with both cues and review ranges. The model files and profile stay isolated.
@@ -18,7 +19,7 @@ it.runIf(empty && partial && resources)('plays an ASMR review range with and wit
     for (const item of files) {
       await cp(path.join(resources!, item), path.join(fixture.profile, 'speech-resources', item), { recursive: true });
     }
-    const env = { ...process.env, NODE_ENV: 'test', VITE_DEV_SERVER_URL: '', FUSIONKIT_TEST_WINDOW: 'quiet' };
+    const env = desktopEnvironment({ FUSIONKIT_TEST_WINDOW: 'quiet' });
     app = await electron.launch({ args: [fixture.appRoot, `--user-data-dir=${fixture.profile}`], cwd: fixture.appRoot, env });
     const page = await app.firstWindow();
     page.setDefaultTimeout(20_000);
@@ -48,6 +49,17 @@ it.runIf(empty && partial && resources)('plays an ASMR review range with and wit
       const rows = page.getByTestId('studio-transcription-task-row');
       await ui(rows).toHaveCount(2, { timeout: 60_000 });
       await ui(page.getByTestId('studio-transcription-review')).toHaveCount(2, { timeout: 600_000 });
+      const elapsed = page.getByTestId('studio-asmr-elapsed');
+      await ui(elapsed).toHaveCount(2);
+      await elapsed.first().focus();
+      await ui(elapsed.first()).toBeFocused();
+      await ui(elapsed.first()).toHaveAttribute('aria-label', new RegExp(locale.transcription.elapsed_total));
+      await elapsed.first().hover();
+      const breakdown = page.getByTestId('studio-asmr-breakdown').filter({ visible: true }).first();
+      await ui(breakdown).toContainText(locale.transcription.elapsed_timing);
+      await ui(breakdown).toContainText(locale.transcription.elapsed_queue);
+      await page.keyboard.press('Escape');
+      await ui(page.getByTestId('studio-task-cleanup-pending')).toHaveCount(0);
       const win = await app.browserWindow(page);
       for (const status of ['no_content', 'completed']) {
         const dark = status === 'completed';

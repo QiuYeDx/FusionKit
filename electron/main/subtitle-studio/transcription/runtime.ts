@@ -1,4 +1,5 @@
 import { openJapaneseAsmrHost } from './native/japanese-asmr-host';
+import { canPrepareAsmrAhead } from './lookahead';
 import { JAPANESE_ASMR_VAD_MODEL_ID } from '../../../../src/subtitle-studio/transcription/japanese-asmr-contract';
 import path from 'node:path';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
@@ -9,7 +10,8 @@ import {
   type LocalSubtitleOwnerKey,
 } from './native/authorizations';
 import { LocalSubtitleArtifactHandoffService, type LocalSubtitleTranslationImportTokenRegistry } from './native/artifact-handoff';
-import { createLocalSubtitleProductionBackendAttestor } from './native/backend-attestor';
+import { createLocalSubtitleProductionBackendAttestor, createWindowsCudaProcessMemoryProbe } from './native/backend-attestor';
+import { createCudaObservations } from './performance';
 import { LocalSubtitleBackendResolver } from './native/backend-resolver';
 import { LOCAL_SUBTITLE_WINDOWS_CUDA_PACK_DEFINITION } from './native/accelerator-manager';
 import { LocalSubtitleJobManager } from './native/job-manager';
@@ -171,7 +173,11 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
     const handoffs = new LocalSubtitleArtifactHandoffService(artifacts, importTokens);
     const media = partial.media = new LocalSubtitleMediaNormalizer({ ...dependencies.media, environment, managedResourceRoot,
       inputAuthorizations: inputs, signatureVerifier: dependencies.signatureVerifier });
-    const attestor = createLocalSubtitleProductionBackendAttestor({ platform: environment.platform, arch: environment.arch });
+    const cudaProbe = (environment.platform ?? process.platform) === 'win32' && (environment.arch ?? process.arch) === 'x64'
+      ? createWindowsCudaProcessMemoryProbe(process.env) : undefined;
+    const cuda = cudaProbe && createCudaObservations(cudaProbe, process.env.FUSIONKIT_ASMR_PROFILE === '1');
+    const attestor = createLocalSubtitleProductionBackendAttestor({ platform: environment.platform, arch: environment.arch,
+      cudaProcessMemoryProbe: cuda?.verify });
     const server = partial.server = new LocalSubtitleServerSupervisor({ ...dependencies.server,
       managedResourceRoot: dependencies.sharedResources?.managedResourceRoot ?? managedResourceRoot,
       dependencies: { verifyBackend: attestor.verifyBackend, ...dependencies.server?.dependencies,
@@ -196,8 +202,14 @@ export function createTranscriptionRuntime(options: TranscriptionRuntimeOptions,
       verifyServerRuntime: () => verifyRuntime('server'), resolveCudaAccelerator,
       metalAttestationAvailable: attestor.supportedBackends.includes('metal'), cudaAttestationAvailable: attestor.supportedBackends.includes('cuda') });
     if (repository) {
-      const executor = new TranscriptionExecutor({ media, supervisor: server, runtimeEnvironment: environment, resolveCudaAccelerator, openAsmrHost: openJapaneseAsmrHost });
+      const executor = new TranscriptionExecutor({ media, supervisor: server, runtimeEnvironment: environment, resolveCudaAccelerator,
+        openAsmrHost: openJapaneseAsmrHost, observeCuda: (signal, stats) => cuda?.watch(server.snapshot.processId, signal, stats) });
       tasks = createTranscriptionTaskService({ repository, inputs, leases, media, modelResolver: models, backendResolver, executor,
+        lookahead: {
+          durationMs: (owner, token) => probes.get(ownerKey(owner))?.get(token)?.durationMs,
+          allow: async (owner, taskId, next) => process.env.FUSIONKIT_ASMR_LOOKAHEAD !== '0' && canPrepareAsmrAhead(next)
+            && media.allowAsmrLookahead(owner, taskId, next.sourceBytes, next.durationMs!),
+        },
         automaticTranslation: dependencies.automaticTranslation, automaticKnowledge: dependencies.automaticKnowledge, automaticExport: dependencies.automaticExport,
         describeAudioTrack, probeRetry: async (owner, fileToken, signal) =>
           rememberProbe(owner, await media.probeDraft({ owner, fileToken, signal })).audioTracks });

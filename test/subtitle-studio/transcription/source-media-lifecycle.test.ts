@@ -13,7 +13,8 @@ const owner = { webContentsId: 91, ownerSessionId: 'source-metadata-test' };
 const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposals.splice(0).reverse()) await dispose(); });
 
-async function fixture(options: { mutateSnapshot?: boolean; mutateSource?: boolean } = {}) {
+async function fixture(options: { mutateSnapshot?: boolean; mutateSource?: boolean; lateClose?: Promise<void>;
+  availableBytes?: () => Promise<number>; onDecode?: (index: number) => Promise<void> } = {}) {
   const runtime = await createRuntimeFixture({ platform: process.platform === 'win32' ? 'win32' : 'darwin' });
   disposals.push(runtime.cleanup);
   const inputPath = path.join(runtime.tempRoot, '用户 视频.wav');
@@ -23,7 +24,7 @@ async function fixture(options: { mutateSnapshot?: boolean; mutateSource?: boole
   const decoded: Buffer[] = [];
   const normalizer = new LocalSubtitleMediaNormalizer({
     environment: runtime.environment, managedResourceRoot: path.join(runtime.tempRoot, 'managed'),
-    inputAuthorizations: inputs, signatureVerifier: async () => true, availableBytes: async () => Number.MAX_SAFE_INTEGER,
+    inputAuthorizations: inputs, signatureVerifier: async () => true, availableBytes: options.availableBytes ?? (async () => Number.MAX_SAFE_INTEGER),
     processRunner: async request => {
       let stdout = Buffer.alloc(0);
       if (request.args.includes('-version')) {
@@ -37,14 +38,17 @@ async function fixture(options: { mutateSnapshot?: boolean; mutateSource?: boole
           sample_rate: '16000', duration: '1.000', disposition: { default: 1 }, tags: {} }], format: { duration: '1.000' } }));
       } else if (request.args.includes('-progress')) {
         decoded.push(await readFile(request.args[request.args.indexOf('-i') + 1]));
+        await options.onDecode?.(decoded.length);
         const pcm = Buffer.alloc(32_000, 0x2a);
         await writeFile(request.args.at(-1)!, Buffer.concat([createLocalSubtitlePcm16WavHeader(pcm.length), pcm]), { mode: 0o600 });
         if (options.mutateSource) await writeFile(inputPath, 'actually edited source');
         else touchSourceMetadata(inputPath);
         request.onStdoutChunk?.(Buffer.from('progress=end\n'));
       } else throw new Error('Unexpected process request');
-      return { status: 'closed', spawned: true, exitCode: 0, signalCode: null, stdout, stderr: Buffer.alloc(0),
-        aborted: false, timedOut: false, outputExceeded: false, closeConfirmed: Promise.resolve() };
+      const pending = request.args.includes('-progress') && options.lateClose;
+      return { status: pending ? 'close_unconfirmed' : 'closed', spawned: true, exitCode: pending ? null : 0,
+        signalCode: null, stdout, stderr: Buffer.alloc(0), aborted: !!pending, timedOut: false,
+        outputExceeded: false, closeConfirmed: pending || Promise.resolve() };
     },
   });
   disposals.push(() => normalizer.shutdown('app_quit'));
@@ -55,6 +59,84 @@ async function fixture(options: { mutateSnapshot?: boolean; mutateSource?: boole
   };
   return { inputPath, inputs, input, normalizer, commit, bytes, decoded };
 }
+
+it('holds an aborted ASMR normalization through a late child exit and private session cleanup', async () => {
+  const controller = new AbortController();
+  let close!: () => void, started!: () => void;
+  const lateClose = new Promise<void>(resolve => { close = resolve; });
+  const pending = new Promise<void>(resolve => { started = resolve; });
+  const f = await fixture({ lateClose, onDecode: async () => { controller.abort(); } });
+  await f.commit();
+  let finished = false;
+  const result = f.normalizer.normalizeTask({ owner, fileToken: f.input.fileToken, taskId: 'task-metadata',
+    taskGeneration: 1, signal: controller.signal, joinPendingCleanup: true, onStage: phase => { if (phase === 'cleanup') started(); } })
+    .then(() => 'unexpected', error => error.code).finally(() => { finished = true; });
+  try {
+    await Promise.race([pending, result]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(finished).toBe(false);
+  } finally { close(); }
+  expect(await result).toBe('aborted');
+  await expect(f.normalizer.verifyRuntime({ owner })).resolves.toHaveProperty('runtimeGeneration');
+});
+
+it('allows only branded foreground windows through during a second native decode', async () => {
+  let release!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const decoding = new Promise<void>(resolve => { started = resolve; });
+  const f = await fixture({ onDecode: async index => { if (index === 2) { started(); await gate; } } });
+  await f.commit();
+  const phases: string[] = [], sizes: number[] = [];
+  const pcm = await f.normalizer.normalizeTask({ owner, taskId: 'task-metadata', taskGeneration: 1, fileToken: f.input.fileToken,
+    onStage: phase => phases.push(phase), onTemporaryBytes: bytes => sizes.push(bytes) });
+  expect(phases).toEqual(['copy', 'probe', 'decode', 'verifyPcm']);
+  expect(sizes).toEqual([f.bytes.length, f.bytes.length + 32_044, 32_044]);
+  expect(await f.normalizer.readTimingSamples(pcm, 0, 2)).toEqual(new Int16Array([0x2a2a, 0x2a2a]));
+  const file = path.join(path.dirname(f.inputPath), 'second.wav');
+  await writeFile(file, 'the second recording');
+  const next = await f.inputs.authorize(owner, file, ['probe', 'transcribe', 'derive_source_output']);
+  const lease = await new LocalSubtitleCapabilityLeaseCoordinator(f.inputs, new LocalSubtitleOutputDirectoryAuthorizationRegistry())
+    .reserveBatch({ owner, batchId: 'next-batch', inputs: [{ fileToken: next.fileToken, taskId: 'second' }] });
+  lease.commit();
+  expect(await f.normalizer.allowAsmrLookahead(owner, 'other-task', next.byteSize, 1000)).toBe(false);
+  expect(await f.normalizer.allowAsmrLookahead({ ...owner, ownerSessionId: 'another' }, pcm.taskId, next.byteSize, 1000)).toBe(false);
+  expect(await f.normalizer.allowAsmrLookahead(owner, pcm.taskId, next.byteSize, 1000)).toBe(true);
+  const background = f.normalizer.normalizeTask({ owner, fileToken: next.fileToken, taskId: 'second', taskGeneration: 1 });
+  const descriptor = { windowKey: 'clip', rootWindowKey: 'clip', rootPlanId: 'plan', retryDepth: 0,
+    startFrame: 0, coreStartFrame: 0, endFrame: 16000, coreEndFrame: 16000, startMs: 0, coreStartMs: 0, endMs: 1000, coreEndMs: 1000 };
+  let draftFinished = false;
+  const timeout = setTimeout(release, 3000);
+  try {
+    await Promise.race([decoding, background.then(() => { throw new Error('Decode was not held'); })]);
+    const draft = f.normalizer.verifyRuntime({ owner }).then(() => { draftFinished = true; });
+    const window = await f.normalizer.materializeWindow({ normalized: pcm, descriptor });
+    await expect(f.normalizer.resolveWindow(window, { taskId: 'second', taskGeneration: 1, descriptor }))
+      .rejects.toMatchObject({ code: 'invalid_configuration' });
+    expect((await f.normalizer.resolveWindow(window, { taskId: pcm.taskId, taskGeneration: 1, descriptor })).byteSize)
+      .toBe(window.byteSize);
+    await f.normalizer.disposeWindow(window);
+    expect(draftFinished).toBe(false);
+    release();
+    const other = await background;
+    await draft;
+    expect(draftFinished).toBe(true);
+    await f.normalizer.disposeNormalized(other);
+    await f.normalizer.disposeNormalized(pcm);
+  } finally { clearTimeout(timeout); release(); await background.catch(() => undefined); }
+});
+
+it('checks the whole copy and bounded PCM on top of the existing file before enabling overlap', async () => {
+  let available = Number.MAX_SAFE_INTEGER;
+  const f = await fixture({ availableBytes: async () => available });
+  await f.commit();
+  const pcm = await f.normalizer.normalizeTask({ owner, taskId: 'task-metadata', taskGeneration: 1, fileToken: f.input.fileToken });
+  const size = 128 * 1024 ** 2;
+  available = 800 * 1024 ** 2;
+  await expect(f.normalizer.allowAsmrLookahead(owner, pcm.taskId, size, 3_600_000)).rejects.toMatchObject({ code: 'insufficient_disk' });
+  expect(await f.normalizer.allowAsmrLookahead(owner, pcm.taskId, size, 1000)).toBe(true);
+  await f.normalizer.disposeNormalized(pcm);
+  expect(await f.normalizer.allowAsmrLookahead(owner, pcm.taskId, size, 1000)).toBe(false);
+});
 
 it('keeps a selected audio stream and private copy valid when source metadata changes before and during normalization', async () => {
   const f = await fixture();

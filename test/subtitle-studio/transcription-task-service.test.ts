@@ -13,6 +13,9 @@ import type { LocalSubtitleJobBatchRuntime } from '../../electron/main/subtitle-
 import type { TranscriptionTaskExecutionContext, TranscriptExecutionResult } from '../../electron/main/subtitle-studio/transcription/transcript-executor';
 import type { EnqueueTranscriptionRequest } from '../../src/subtitle-studio/transcription/task-contract';
 import { createRuntimeFixture } from './transcription/runtimeFixture';
+import { createAcceleratorFixture } from './transcription/acceleratorFixture';
+import { ASMR_VAD_DEFINITION } from '../../electron/main/speech-resources/engine/asmr-vad-definition';
+import { JAPANESE_ASMR_MODEL_ID } from '../../src/subtitle-studio/transcription/japanese-asmr-contract';
 import { StudioError } from '../../src/subtitle-studio/domain';
 import { LOCAL_SUBTITLE_PRODUCTION_CONTRACT, createLocalSubtitleError } from '../../src/subtitle-studio/transcription/domain';
 import { TranslationService } from '../../electron/main/subtitle-studio/translation-service';
@@ -35,16 +38,18 @@ async function eventually(predicate: () => boolean) {
   throw new Error('Condition did not occur.');
 }
 
-async function fixture(extra: Partial<TranscriptionTaskServiceOptions> = {}) {
-  const bundle = await createRuntimeFixture();
+async function fixture(extra: Partial<TranscriptionTaskServiceOptions> = {}, cuda = false) {
+  const bundle = await createRuntimeFixture(cuda ? { platform: 'win32' } : {});
   const verified = await verifyLocalSubtitleRuntimeBundle({ environment: bundle.environment, scope: 'server', signatureVerifier: async () => true });
   const inputs = new LocalSubtitleInputAuthorizationRegistry();
   const outputs = new LocalSubtitleOutputDirectoryAuthorizationRegistry();
   const leases = new LocalSubtitleCapabilityLeaseCoordinator(inputs, outputs);
   const repository = new DocumentRepository(path.join(bundle.tempRoot, 'documents'));
   const model = { storage: 'managed' as const, id: config.modelId, absolutePath: path.join(bundle.tempRoot, 'model.bin'), byteSize: 42, sha256: 'a'.repeat(64) };
-  const modelResolver = { resolveManagedModel: vi.fn(async () => model), resolveManagedVad: vi.fn(async (): Promise<typeof model> => { throw new Error('Unexpected VAD.'); }) };
-  const backendResolver = new LocalSubtitleBackendResolver({ verifyServerRuntime: async () => verified });
+  const modelResolver = { resolveManagedModel: vi.fn(async (_id: string) => model), resolveManagedVad: vi.fn(async (): Promise<typeof model> => { throw new Error('Unexpected VAD.'); }) };
+  const accelerator = cuda ? await createAcceleratorFixture() : undefined;
+  const backendResolver = new LocalSubtitleBackendResolver({ verifyServerRuntime: async () => verified,
+    ...(accelerator ? { cudaAttestationAvailable: true, resolveCudaAccelerator: async () => accelerator.proof } : {}) });
   const media = { verifyRuntime: vi.fn(async () => ({ runtimeGeneration: verified.runtimeGeneration })),
     bindTaskMediaSelection: vi.fn(), releaseTaskMediaSelection: vi.fn() };
   const transcript = { schemaVersion: 1 as const, source: { displayName: 'speech.wav', durationMs: 5000 },
@@ -69,8 +74,175 @@ async function fixture(extra: Partial<TranscriptionTaskServiceOptions> = {}) {
     return { files, config: structuredClone(config) };
   };
   disposals.push(async () => { await service.shutdown(); service.confirmCleanup(); await bundle.cleanup(); });
+  if (accelerator) disposals.push(accelerator.cleanup);
   return { service, inputs, leases, repository, model, modelResolver, backendResolver, media, executor, request, timers, options, transcript };
 }
+
+async function asmrQueue(allow = vi.fn(async () => true), extra: Partial<TranscriptionTaskServiceOptions> = {}) {
+  const f = await fixture({ lookahead: { durationMs: () => 120_000, allow }, ...extra }, true);
+  const vad = { ...f.model, id: ASMR_VAD_DEFINITION.resourceId, byteSize: ASMR_VAD_DEFINITION.byteSize, sha256: ASMR_VAD_DEFINITION.sha256 };
+  f.modelResolver.resolveManagedModel.mockResolvedValue({ ...f.model, id: JAPANESE_ASMR_MODEL_ID });
+  f.modelResolver.resolveManagedVad.mockResolvedValue(vad);
+  const batch = async (count: number, devicePreference: 'cuda' | 'cpu' = 'cuda', owner = ownerA) => {
+    const request = await f.request(owner, count, true);
+    request.config = { ...request.config, devicePreference, mode: 'japanese_asmr', modelId: JAPANESE_ASMR_MODEL_ID, language: 'ja', vadEnabled: true };
+    return request;
+  };
+  const ready = (): TranscriptExecutionResult => ({ status: 'transcript_ready', durationMs: 5000, cueSummary: { cueCount: 1, exceedsTargetCount: 0 },
+    transcript: { ...f.transcript, detectedLanguage: 'ja', model: { ...f.transcript.model, modelId: JAPANESE_ASMR_MODEL_ID, backend: 'cuda' } } });
+  return { ...f, allow, batch, ready };
+}
+
+it('prepares one adjacent file and preserves FIFO inference, task-owned tracks and document/automation order', async () => {
+  const exports: string[] = [];
+  const f = await asmrQueue(undefined, { automaticExport: { exportDocument: vi.fn(async (id: string) => { exports.push(id); }) } });
+  const first = deferred(), second = deferred();
+  const inference: string[] = [];
+  f.executor.execute.mockImplementation(async context => {
+    context.updateAsmr?.({ stage: 'timing' }, 25);
+    await context.preparation?.takeTurn('recognition');
+    inference.push(context.taskId);
+    context.updateAsmr?.({ stage: 'recognizing', total: 1, done: 0 }, 60);
+    context.onRecognitionStarted?.();
+    if (inference.length === 1) await first.promise;
+    else if (inference.length === 2) await second.promise;
+    return f.ready();
+  });
+  const request = await f.batch(3);
+  const { tasks } = await f.service.enqueue(ownerA, { ...request, autoExport: { mode: 'source', format: 'srt',
+    order: 'source-first', conflictPolicy: 'indexed' } });
+  const ids = tasks.map(task => task.taskId);
+  try {
+    await eventually(() => f.service.list(ownerA)[1]?.phase?.stage === 'waiting_recognition');
+    expect(f.service.list(ownerA).map(task => task.phase?.stage ?? task.status)).toEqual(['recognizing', 'waiting_recognition', 'queued']);
+    expect(f.executor.execute).toHaveBeenCalledTimes(2);
+    expect(inference).toEqual(ids.slice(0, 1));
+    expect(exports).toEqual([]);
+    expect(await f.repository.list()).toHaveLength(0);
+    expect(f.service.isResourceBusy(ASMR_VAD_DEFINITION.resourceId)).toBe(true);
+    expect(f.allow).toHaveBeenCalledWith(ownerA, ids[0], expect.objectContaining({ durationMs: 120_000, backend: 'cuda' }));
+    first.resolve();
+    await eventually(() => f.service.list(ownerA)[2]?.phase?.stage === 'waiting_recognition');
+    expect(inference).toEqual(ids.slice(0, 2));
+    expect(exports).toEqual([f.service.list(ownerA)[0]!.documentId]);
+    expect(f.executor.execute.mock.calls.map(([c]) => c.audioStreamId)).toEqual(['audio-0', 'audio-1', 'audio-2']);
+  } finally { first.resolve(); second.resolve(); }
+  await f.service.waitForIdle();
+  const completed = f.service.list(ownerA);
+  expect(inference).toEqual(ids);
+  expect(exports).toEqual(completed.map(task => task.documentId));
+  expect(completed.map(task => task.status)).toEqual(['completed', 'completed', 'completed']);
+  expect(completed.map(task => task.asmrMetrics?.preparedAhead)).toEqual([false, true, true]);
+  expect(f.executor.endBatchSlice).toHaveBeenCalledTimes(3);
+  expect(f.media.releaseTaskMediaSelection).toHaveBeenCalledTimes(3);
+});
+
+it('promotes an in-flight decode without starting the same task twice', async () => {
+  const f = await asmrQueue(), release = deferred(), preparing = deferred();
+  f.executor.execute.mockImplementation(async context => {
+    if (!context.preparation) { context.onRecognitionStarted?.(); await release.promise; }
+    else { await preparing.promise; await context.preparation.takeTurn('recognition'); }
+    return { status: 'no_content' };
+  });
+  await f.service.enqueue(ownerA, await f.batch(2));
+  try {
+    await eventually(() => f.executor.execute.mock.calls.length === 2);
+    const context = f.executor.execute.mock.calls[1]![0];
+    expect(context.preparation?.inBackground()).toBe(true);
+    release.resolve();
+    await eventually(() => context.preparation?.inBackground() === false);
+    expect(f.service.list(ownerA)[1]!.status).toBe('preparing_media');
+  } finally { release.resolve(); preparing.resolve(); }
+  await f.service.waitForIdle();
+  expect(f.executor.execute).toHaveBeenCalledTimes(2);
+  expect(f.service.list(ownerA).map(item => item.status)).toEqual(['no_content', 'no_content']);
+});
+
+it.each(['cancel-a', 'cancel-b', 'change-source', 'change-model', 'release', 'shutdown'] as const)(
+  'joins both sides of an ASMR handoff on %s', async scenario => {
+    const first = deferred(), f = await asmrQueue();
+    const recognized: string[] = [];
+    f.executor.execute.mockImplementation(async context => {
+      if (context.preparation) {
+        context.updateAsmr?.({ stage: 'timing' }, 50);
+        await context.preparation.takeTurn('recognition');
+      } else {
+        context.onRecognitionStarted?.();
+        await first.promise;
+      }
+      if (context.signal.aborted) return { status: 'cancelled' };
+      recognized.push(context.taskId);
+      return { status: 'no_content' };
+    });
+    const request = await f.batch(2);
+    const { tasks } = await f.service.enqueue(ownerA, request);
+    const a = tasks[0]!.taskId, b = tasks[1]!.taskId;
+    let closing: Promise<void> | undefined;
+    try {
+      await eventually(() => f.service.list(ownerA)[1]?.phase?.stage === 'waiting_recognition');
+      expect(() => f.service.cancel(ownerB, b)).toThrow('access_denied');
+      if (scenario === 'cancel-a') f.service.cancel(ownerA, a);
+      if (scenario === 'cancel-b') {
+        f.service.cancel(ownerA, b);
+        await eventually(() => f.service.list(ownerA)[1]?.status === 'cancelled');
+        expect(f.executor.execute.mock.calls[0]![0].signal.aborted).toBe(false);
+        await expect(f.inputs.resolveTaskLease(ownerA, b, 'transcribe')).rejects.toBeDefined();
+      }
+      if (scenario === 'change-source') {
+        const input = await f.inputs.resolveTaskLease(ownerA, b, 'transcribe');
+        await writeFile(input.filePath, 'replaced after timing');
+      }
+      if (scenario === 'change-model') f.modelResolver.resolveManagedModel.mockResolvedValue({ ...f.model,
+        id: JAPANESE_ASMR_MODEL_ID, sha256: 'b'.repeat(64) });
+      if (scenario === 'release' || scenario === 'shutdown') {
+        closing = scenario === 'release' ? f.service.releaseOwner(ownerA) : f.service.shutdown();
+        expect(f.executor.execute.mock.calls.map(([context]) => context.signal.aborted)).toEqual([true, true]);
+      }
+    } finally { first.resolve(); }
+    await closing;
+    await f.service.waitForIdle();
+    expect(recognized).toEqual(closing ? [] : [scenario === 'cancel-a' ? b : a]);
+    if (!closing) {
+      const summaries = f.service.list(ownerA);
+      expect(summaries.map(task => task.status)).toEqual(scenario === 'cancel-a' ? ['cancelled', 'no_content']
+        : ['no_content', scenario === 'cancel-b' ? 'cancelled' : 'failed']);
+      if (scenario === 'change-model') expect(summaries[1]?.error?.code).toBe('model_corrupt');
+    }
+    expect(f.executor.endBatchSlice).toHaveBeenCalledTimes(2);
+    expect(f.media.releaseTaskMediaSelection).toHaveBeenCalledTimes(2);
+    expect(await f.repository.list()).toHaveLength(0);
+  });
+
+it.each(['cpu', 'separate-batches', 'denied', 'budget-failed', 'late-budget'] as const)(
+  'leaves the next task serial when lookahead is unavailable (%s)', async scenario => {
+    const gate = deferred(), budget = deferred();
+    const f = await asmrQueue(vi.fn(async () => {
+      if (scenario === 'budget-failed') throw new Error('volume unavailable');
+      if (scenario === 'late-budget') { await budget.promise; return true; }
+      return scenario !== 'denied';
+    }));
+    f.executor.execute.mockImplementation(async context => {
+      if (context.audioStreamId === 'audio-0') {
+        context.onRecognitionStarted?.();
+        await gate.promise;
+      }
+      return { status: 'no_content' };
+    });
+    const split = scenario === 'separate-batches';
+    await f.service.enqueue(ownerA, await f.batch(split ? 1 : 2, scenario === 'cpu' ? 'cpu' : 'cuda'));
+    try {
+      if (split) await f.service.enqueue(ownerB, await f.batch(1, 'cuda', ownerB));
+      await eventually(() => f.executor.execute.mock.calls.length > 0);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(f.executor.execute).toHaveBeenCalledOnce();
+      expect(f.allow).toHaveBeenCalledTimes(split || scenario === 'cpu' ? 0 : 1);
+      gate.resolve();
+      await eventually(() => f.executor.execute.mock.calls.length === 2);
+    } finally { gate.resolve(); budget.resolve(); }
+    await f.service.waitForIdle();
+    expect(f.executor.execute).toHaveBeenCalledTimes(2);
+    expect(f.executor.execute.mock.calls[1]![0].preparation).toBeUndefined();
+  });
 
 it('keeps queued leases, renewals and document source bindings valid after external metadata changes', async () => {
   const f = await fixture(), request = await f.request(ownerA, 2);
@@ -316,13 +488,14 @@ it('captures once before native admission and holds the batch reference until ev
   f.modelResolver.resolveManagedModel.mockImplementationOnce(async () => {
     expect(capture).toHaveBeenCalledOnce(); expect(release).not.toHaveBeenCalled(); return f.model;
   });
-  f.executor.execute.mockImplementationOnce(async () => ({ status: 'transcript_ready', transcript: f.transcript }))
-    .mockImplementationOnce(async () => { await gate.promise; return { status: 'transcript_ready', transcript: f.transcript }; });
+  const transcriptResult = { status: 'transcript_ready' as const, transcript: f.transcript, cueSummary: { cueCount: 1, exceedsTargetCount: 0 } };
+  f.executor.execute.mockImplementationOnce(async () => transcriptResult)
+    .mockImplementationOnce(async () => { await gate.promise; return transcriptResult; });
   const admission = await f.service.enqueue(ownerA, { ...await f.request(ownerA, 2), autoTranslation: automaticKnowledgeRequest() });
   await eventually(() => f.executor.execute.mock.calls.length === 2);
   expect(release).not.toHaveBeenCalled(); expect(handoff).toHaveBeenCalledOnce();
   const first = f.service.list(ownerA)[0];
-  expect((await f.repository.readSnapshot(first.documentId!)).automaticTranslation?.knowledge?.digest).toBe(snapshot.digest);
+  expect((await f.repository.readSnapshot(first.documentId!)).automaticTranslation?.knowledge).toMatchObject({ digest: snapshot.digest });
   gate.resolve(); await f.service.waitForIdle();
   expect(release).toHaveBeenCalledOnce(); expect(capture).toHaveBeenCalledOnce(); expect(handoff).toHaveBeenCalledTimes(2);
   for (const task of f.service.list(ownerA)) {

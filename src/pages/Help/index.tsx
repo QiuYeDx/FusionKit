@@ -181,6 +181,7 @@ const Help: React.FC = () => {
     },
     "transcription-failed": {
       items: [
+        { titleKey: "help:sections.transcription_failed.schedule_title", bodyKeys: ["help:sections.transcription_failed.schedule_body"] },
         { titleKey: "help:sections.transcription_failed.vc_title", bodyKeys: ["help:sections.transcription_failed.vc_body"] },
         { titleKey: "help:sections.transcription_failed.disk_title", bodyKeys: ["help:sections.transcription_failed.disk_body"] },
         { titleKey: "help:sections.transcription_failed.gpu_title", bodyKeys: ["help:sections.transcription_failed.gpu_body"] },

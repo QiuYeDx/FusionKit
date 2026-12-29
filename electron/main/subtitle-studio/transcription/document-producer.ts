@@ -74,6 +74,7 @@ export function createTranscriptionDocumentProducer(options: {
     // receipt wins over late cancellation; no after-commit guard reverses it.
     assertActive();
     const hold = options.holdAutomationOnReview && ready.asmrReview?.some(range => !range.optional);
+    task.stats?.enter('save');
     const receipt = await sink.publish(ready.transcript, hold ? { signal, suppressAutomation: true } : { signal });
     return Object.freeze({ ...receipt, ...(ready.durationMs === undefined ? {} : { durationMs: ready.durationMs }),
       cueSummary: ready.cueSummary, ...(ready.asmrReview ? { asmrReview: ready.asmrReview } : {}) });

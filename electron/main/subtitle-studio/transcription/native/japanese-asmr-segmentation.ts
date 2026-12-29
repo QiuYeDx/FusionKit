@@ -55,20 +55,46 @@ export interface JapaneseAsmrFrameTrack { readonly probability: Uint8Array; read
 
 type Line = JapaneseAsmrSpeechInterval & Pick<JapaneseAsmrDecodeInterval, 'evidence'>;
 
+/** One reader per normalized file. The caller holds at most the current window and its successor. */
+export function createAsmrTimingReader(readPcm: (start: number, end: number) => Promise<Int16Array>) {
+  let previous: { start: number; end: number; buffer: Float32Array } | undefined;
+  let spare: Float32Array | undefined;
+  return async (start: number, end: number) => {
+    const length = end - start;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || length < 1 || length > WINDOW)
+      throw new RangeError('Invalid timing window.');
+    // Reuse only the shared edge of adjacent windows. A recovery pass can seek backwards
+    // or skip quiet windows. In either case go back to the branded, unmodified PCM.
+    const carry = previous && start === previous.start + STEP && previous.end === start + OVERLAP
+      && end > previous.end ? OVERLAP : 0;
+    const pcm = await readPcm(start + carry, end);
+    if (pcm.length !== length - carry) throw createLocalSubtitleError('media_decode_failed', 'Incomplete timing window.', { stage: 'preparing_media' });
+    const buffer = spare && spare.length >= length ? spare : new Float32Array(length);
+    if (carry) buffer.set(previous!.buffer.subarray(STEP, WINDOW));
+    for (let i = 0; i < pcm.length; i++) buffer[carry + i] = pcm[i]! / 32768;
+    spare = previous?.buffer;
+    previous = { start, end, buffer };
+    return buffer.length === length ? buffer : buffer.subarray(0, length);
+  };
+}
+
 /** All returned boundaries are integer PCM samples on the normalized playback timeline. */
 export async function scanJapaneseAsmrTiming(input: {
   totalFrames: number;
   read: (start: number, end: number) => Promise<Float32Array>;
-  infer: (samples: Float32Array) => Promise<Float32Array>;
+  infer: (samples: Float32Array, windowStart: number) => Promise<Float32Array>;
   signal: AbortSignal;
   progress: (fraction: number) => void;
+  onRecovery?: () => void;
 }): Promise<JapaneseAsmrTimingPlan> {
   const { totalFrames, signal } = input;
+  signal.throwIfAborted();
   const frameCount = Math.ceil(totalFrames / SAMPLES_PER_FRAME);
   const track: JapaneseAsmrFrameTrack = { probability: new Uint8Array(frameCount), levelDb: new Int8Array(frameCount).fill(-128) };
 
-  async function infer(samples: Float32Array) {
-    const probabilities = await input.infer(samples);
+  async function infer(samples: Float32Array, windowStart: number) {
+    signal.throwIfAborted();
+    const probabilities = await input.infer(samples, windowStart);
     signal.throwIfAborted();
     if (probabilities.length !== Math.ceil(samples.length / SAMPLES_PER_FRAME))
       throw createLocalSubtitleError('transcription_failed', 'Unexpected ASMR timing response.', { stage: 'transcribing' });
@@ -76,10 +102,25 @@ export async function scanJapaneseAsmrTiming(input: {
   }
 
   const detector = createDetector(DETECTED, totalFrames);
+  let prefetched: Float32Array | undefined;
   for (const window of timingWindows(totalFrames)) {
     signal.throwIfAborted();
-    const samples = await input.read(window.start, window.end);
-    const probabilities = await infer(samples);
+    const samples = prefetched ?? await input.read(window.start, window.end);
+    signal.throwIfAborted();
+    // Start the worker first. Join the one outstanding read even if inference fails:
+    // disposing the normalized file while its handle is still open can fail on Windows.
+    const [prediction, next] = await Promise.allSettled([
+      infer(samples, window.start),
+      window.end === totalFrames ? undefined : Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return input.read(window.start + STEP, Math.min(totalFrames, window.start + STEP + WINDOW));
+      }),
+    ]);
+    if (next.status === 'rejected') throw next.reason;
+    if (prediction.status === 'rejected') throw prediction.reason;
+    signal.throwIfAborted();
+    prefetched = next.value;
+    const probabilities = prediction.value;
     for (let i = window.begin; i < window.stop; i++) {
       const frame = window.start / SAMPLES_PER_FRAME + i;
       detector.push(frame, probabilities[i]!);
@@ -90,14 +131,22 @@ export async function scanJapaneseAsmrTiming(input: {
   }
   const detected = detector.finish();
 
+  input.onRecovery?.();
   const gaps = uncoveredGaps(detected, totalFrames);
+  let firstGap = 0;
+  let windows = 0;
   for (const window of timingWindows(totalFrames)) {
+    // Quiet stretches may need no extra I/O. Let the main process receive cancellation even then.
+    if (++windows % 12 === 0) await new Promise<void>(resolve => setImmediate(resolve));
     signal.throwIfAborted();
-    const boosts = planBoosts(gaps, track, window.start, window.end).filter(({ startFrame, endFrame }) =>
+    while (firstGap < gaps.length && gaps[firstGap]!.endFrame <= window.start) firstGap++;
+    const boosts = planBoosts(gaps, firstGap, track, window.start, window.end).filter(({ startFrame, endFrame }) =>
       endFrame > window.start + window.begin * SAMPLES_PER_FRAME && startFrame < window.start + window.stop * SAMPLES_PER_FRAME);
     if (boosts.length) {
-      const samples = applyBoosts(await input.read(window.start, window.end), boosts, window.start);
-      const probabilities = await infer(samples);
+      const original = await input.read(window.start, window.end);
+      signal.throwIfAborted();
+      const samples = applyBoosts(original, boosts, window.start);
+      const probabilities = await infer(samples, window.start);
       for (const { startFrame, endFrame } of boosts) {
         const first = Math.max(window.begin, (startFrame - window.start) / SAMPLES_PER_FRAME);
         const last = Math.min(window.stop, Math.ceil((endFrame - window.start) / SAMPLES_PER_FRAME));
@@ -111,11 +160,18 @@ export async function scanJapaneseAsmrTiming(input: {
   }
 
   const possible: JapaneseAsmrSpeechInterval[] = [];
+  signal.throwIfAborted();
+  let processed = 0;
   for (const gap of gaps) {
     const search = createDetector(POSSIBLE, gap.endFrame);
-    for (let frame = gap.startFrame / SAMPLES_PER_FRAME; frame * SAMPLES_PER_FRAME < gap.endFrame; frame++)
+    for (let frame = gap.startFrame / SAMPLES_PER_FRAME; frame * SAMPLES_PER_FRAME < gap.endFrame; frame++) {
+      if (++processed % 65536 === 0) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        signal.throwIfAborted();
+      }
       search.push(frame, track.probability[frame]! / 255);
-    possible.push(...search.finish());
+    }
+    for (const interval of search.finish()) possible.push(interval);
   }
   return planJapaneseAsmrDecoding({ detected, possible, totalFrames, track });
 }
@@ -213,9 +269,10 @@ function uncoveredGaps(detected: readonly JapaneseAsmrSpeechInterval[], totalFra
 
 type Boost = JapaneseAsmrSpeechInterval & { readonly gain: number };
 
-function planBoosts(gaps: readonly JapaneseAsmrSpeechInterval[], track: JapaneseAsmrFrameTrack, windowStart: number, windowEnd: number): Boost[] {
+function planBoosts(gaps: readonly JapaneseAsmrSpeechInterval[], firstGap: number, track: JapaneseAsmrFrameTrack, windowStart: number, windowEnd: number): Boost[] {
   const boosts: Boost[] = [];
-  for (const gap of gaps) {
+  for (let index = firstGap; index < gaps.length; index++) {
+    const gap = gaps[index]!;
     if (gap.startFrame >= windowEnd) break;
     const end = Math.min(gap.endFrame, windowEnd);
     for (let startFrame = Math.max(gap.startFrame, windowStart); startFrame < end; startFrame += BOOST.chunk) {
@@ -229,7 +286,7 @@ function planBoosts(gaps: readonly JapaneseAsmrSpeechInterval[], track: Japanese
 }
 
 function applyBoosts(samples: Float32Array, boosts: readonly Boost[], windowStart: number): Float32Array {
-  const boosted = Float32Array.from(samples);
+  const boosted = samples.slice();
   for (const { startFrame, endFrame, gain } of boosts) {
     for (let frame = startFrame; frame < endFrame; frame++) {
       // Short ramps keep the gain steps from sounding like clicks to the model.

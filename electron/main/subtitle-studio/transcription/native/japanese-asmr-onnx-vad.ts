@@ -15,8 +15,9 @@ export interface JapaneseAsmrOnnxVad {
   readonly release: () => Promise<void>;
 }
 
-export async function createJapaneseAsmrOnnxVad(modelPath: string): Promise<JapaneseAsmrOnnxVad> {
-  const session = await ort.InferenceSession.create(modelPath, { executionProviders: ['cpu'], intraOpNumThreads: 4 });
+export async function createJapaneseAsmrOnnxVad(modelPath: string, threads = 4): Promise<JapaneseAsmrOnnxVad> {
+  if (!Number.isInteger(threads) || threads < 1 || threads > 4) throw new RangeError('Invalid ASMR timing thread count.');
+  const session = await ort.InferenceSession.create(modelPath, { executionProviders: ['cpu'], intraOpNumThreads: threads });
   if (session.inputNames.length !== 1 || session.inputNames[0] !== INPUT
     || session.outputNames.length !== 1 || session.outputNames[0] !== OUTPUT) {
     await session.release();

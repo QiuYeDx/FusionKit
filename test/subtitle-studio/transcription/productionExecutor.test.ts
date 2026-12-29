@@ -40,6 +40,7 @@ import type {
 } from "../../../electron/main/subtitle-studio/transcription/native/media-normalizer";
 import { LocalSubtitleProductionExecutor } from "../../../electron/main/subtitle-studio/transcription/native/production-executor";
 import { TranscriptionExecutor } from "../../../electron/main/subtitle-studio/transcription/transcript-executor";
+import { AsmrPerformance, TemporaryMediaUsage } from "../../../electron/main/subtitle-studio/transcription/performance";
 import type { LocalSubtitleVerifiedRuntimeBundle } from "../../../electron/main/subtitle-studio/transcription/native/resource-path";
 import type {
   LocalSubtitleServerInferenceRequest,
@@ -50,6 +51,7 @@ import type {
   LocalSubtitleServerLease,
   LocalSubtitleServerRequestTicket,
   LocalSubtitleServerRuntimePin,
+  LocalSubtitleServerSupervisor,
   LocalSubtitleServerSupervisorInferenceResponse,
 } from "../../../electron/main/subtitle-studio/transcription/native/server-supervisor";
 import { LocalSubtitleArtifactRegistry } from "../../../electron/main/subtitle-studio/transcription/native/subtitle-artifact-registry";
@@ -2502,27 +2504,31 @@ describe("Studio Japanese/ASMR recognition", () => {
   const heard = (text: string, averageLogProbability = -0.3, noSpeechProbability = 0.1) => ({ text, averageLogProbability, noSpeechProbability });
 
   async function run(totalMs: number, spans: readonly ReturnType<typeof speech>[],
-    answer: (window: LocalSubtitleMediaStructuralWindow, retry: boolean, attempt: number) => ReturnType<typeof heard> | undefined) {
+    answer: (window: LocalSubtitleMediaStructuralWindow, retry: boolean, attempt: number) => ReturnType<typeof heard> | undefined,
+    cancelAt?: "timing" | "recognizing" | "waiting", cleanupError?: "host" | "window",
+    onTurn?: (stage: "media" | "recognition") => Promise<void>, preflightError?: string) {
     const attempts = new Map<number, number>();
     const harness = await createHarness({ totalFrames: totalMs * 16, modelId: JAPANESE_ASMR_MODEL_ID,
       inference: ({ request, window }) => {
         const attempt = (attempts.get(window.coreStartMs) ?? 0) + 1;
         attempts.set(window.coreStartMs, attempt);
         const result = answer(window, request.noSpeechThreshold !== undefined, attempt);
+        if (cancelAt === "recognizing") harness.controller.abort();
         const response = serverResponse(request, window.endMs - window.startMs, result ? [{ ...rawSegment(0, 0, 100, result.text),
           averageLogProbability: result.averageLogProbability, noSpeechProbability: result.noSpeechProbability }] : []);
         return { processEpoch: 1, response };
       } });
     harness.executor.endBatchSlice(harness.context.batchRuntime);
-    let windowStart = 0;
     const media = { ...harness.media, readTimingSamples: vi.fn(async (_normalized: LocalSubtitleNormalizedPcm, start: number, end: number) => {
-      windowStart = start;
+      if (cancelAt === "timing") harness.controller.abort();
       return new Int16Array(end - start).fill(6_000);
     }) };
-    const close = vi.fn(async () => undefined);
+    if (preflightError) media.normalizeTask.mockRejectedValueOnce(Object.assign(new Error("preparation failed"), { localSubtitleCode: preflightError }));
+    if (cleanupError === "window") media.disposeWindow.mockRejectedValueOnce(new Error("private window removal failed"));
+    const close = vi.fn(async () => { if (cleanupError === "host") throw new Error("worker shutdown failed"); });
     const executor = new TranscriptionExecutor({ media, supervisor: harness.supervisor,
       verifyServerRuntime: async () => harness.serverRuntime, validateWindowBrand: () => true, rootPlanIdFactory: () => "root-plan-1", cpuThreads: 2,
-      openAsmrHost: async () => ({ close, run: async (pcm: Float32Array) => Float32Array.from({ length: Math.ceil(pcm.length / 320) }, (_, frame) => {
+      openAsmrHost: async () => ({ close, run: async (pcm: Float32Array, windowStart = 0) => Float32Array.from({ length: Math.ceil(pcm.length / 320) }, (_, frame) => {
         const at = (windowStart + frame * 320) / 16;
         return spans.find(span => at >= span.fromMs && at < span.toMs)?.probability ?? 0.01;
       }) }) });
@@ -2531,10 +2537,66 @@ describe("Studio Japanese/ASMR recognition", () => {
     const asmrVad = { storage: "managed" as const, id: JAPANESE_ASMR_VAD_MODEL_ID, absolutePath: "/models/asmr-vad.onnx", byteSize: 1, sha256: "d".repeat(64) };
     const updateAsmr = vi.fn();
     const batchRuntime = executor.beginBatchSlice({ ...harness.context, config, asmrVad, signal: harness.sliceController.signal });
-    const result = await executor.execute({ ...harness.context, config, asmrVad, batchRuntime, updateAsmr });
+    const stats = new AsmrPerformance(new TemporaryMediaUsage());
+    const onRecognitionStarted = vi.fn();
+    const result = await executor.execute({ ...harness.context, config, asmrVad, batchRuntime, updateAsmr, stats, onRecognitionStarted,
+      ...(onTurn ? { preparation: { inBackground: () => true, async takeTurn(stage: "media" | "recognition") {
+        expect(close).toHaveBeenCalledTimes(stage === "recognition" ? 1 : 0);
+        expect(harness.supervisor.acquireBatchRuntimePin).not.toHaveBeenCalled();
+        expect(harness.supervisor.acquirePinnedTaskLease).not.toHaveBeenCalled();
+        expect(harness.media.disposeNormalized).toHaveBeenCalledTimes(stage === "recognition" && !spans.length ? 1 : 0);
+        if (cancelAt === "waiting") harness.controller.abort();
+        await onTurn(stage);
+      } } } : {}) });
     executor.endBatchSlice(batchRuntime);
-    return { result, harness, updateAsmr, requests: harness.supervisor.beginInference.mock.calls.map(call => call[1]) };
+    return { result, harness, close, updateAsmr, onRecognitionStarted, metrics: stats.finish(), media,
+      requests: harness.supervisor.beginInference.mock.calls.map(call => call[1]) };
   }
+  it.each(["speech", "empty", "cancel"] as const)("releases the timing host and waits before model admission or an empty result (%s)", async kind => {
+    const gate = vi.fn(async () => {});
+    const { result, harness, onRecognitionStarted, metrics, media } = await run(6_000,
+      kind === "empty" ? [] : [speech(500, 3500, 0.95)], () => heard("こんばんは"), kind === "cancel" ? "waiting" : undefined, undefined, gate);
+    expect(gate).toHaveBeenCalledOnce();
+    expect(result.status).toBe(kind === "cancel" ? "cancelled" : kind === "empty" ? "no_content" : "transcript_ready");
+    const count = kind === "speech" ? 1 : 0;
+    expect(onRecognitionStarted).toHaveBeenCalledTimes(count);
+    expect(harness.supervisor.acquirePinnedTaskLease).toHaveBeenCalledTimes(count);
+    expect(harness.media.normalizeTask).toHaveBeenCalledOnce();
+    expect(harness.media.disposeNormalized).toHaveBeenCalledOnce();
+    expect(media.readTimingSamples.mock.calls[0]?.slice(1, 3)).toEqual([0, 96_000]);
+    expect(metrics.requests).toEqual({ first: count, retry: 0, confirm: 0 });
+  });
+  it.each(["insufficient_disk", "resource_busy", "media_changed", "media_decode_failed", "cleanup_failed"])(
+    "only defers recoverable admission failures to the foreground (%s)", async code => {
+      const onTurn = vi.fn(async () => {});
+      const { result, harness, close } = await run(6_000, [speech(500, 3_500, 0.95)],
+        () => heard("こんばんは"), undefined, undefined, onTurn, code);
+      const retryable = code === "insufficient_disk" || code === "resource_busy";
+      expect(onTurn.mock.calls).toEqual(retryable ? [["media"]] : []);
+      expect(harness.media.normalizeTask).toHaveBeenCalledTimes(retryable ? 2 : 1);
+      expect(close).toHaveBeenCalledTimes(retryable ? 1 : 0);
+      expect(result.status).toBe(retryable ? "transcript_ready" : "failed");
+    });
+  it("counts retry and confirmation requests separately without changing their order", async () => {
+    const { metrics, requests } = await run(6000, [speech(500, 3500, 0.95)],
+      (_window, _retry, attempt) => heard(attempt === 1 ? "…" : "こんばんは"));
+    expect(requests.map(request => request.noSpeechThreshold)).toEqual([undefined, 0.95, 0.95]);
+    expect(metrics.requests).toEqual({ first: 1, retry: 1, confirm: 1 });
+  });
+  it.each(["host", "window"] as const)("reports %s cleanup failure even if cancellation came first", async cleanupError => {
+    const stage = cleanupError === "host" ? "timing" : "recognizing";
+    const { result, harness } = await run(6_000, [speech(500, 3_500, 0.95)], () => heard("こんばんは"), stage, cleanupError);
+    expect(result).toMatchObject({ status: "failed", error: { code: "cancel_failed" } });
+    expect(harness.media.disposeNormalized).toHaveBeenCalledOnce();
+  });
+  it.each(["timing", "recognizing"] as const)("joins the ASMR host and releases private files when cancelled during %s", async stage => {
+    const { result, harness, close } = await run(6_000, [speech(500, 3_500, 0.95)], () => heard("こんばんは"), stage);
+    expect(result.status).toBe("cancelled");
+    expect(close).toHaveBeenCalledOnce();
+    expect(harness.media.disposeNormalized).toHaveBeenCalledOnce();
+    expect(harness.media.disposeWindow).toHaveBeenCalledTimes(stage === "timing" ? 0 : 1);
+    expect(harness.supervisor.release).toHaveBeenCalledTimes(stage === "timing" ? 0 : 1);
+  });
   const cues = (result: Awaited<ReturnType<typeof run>>["result"]) =>
     result.status === "transcript_ready" ? result.transcript.segments.map(({ startMs, endMs, text }) => [startMs, endMs, text]) : result;
   const review = (result: Awaited<ReturnType<typeof run>>["result"]) => "asmrReview" in result ? result.asmrReview : undefined;
@@ -2777,7 +2839,7 @@ async function createHarness(options: HarnessOptions = {}) {
             : brand.sha256,
       }) as LocalSubtitleResolvedPcmWindow;
     }),
-    disposeWindow: vi.fn(async () => ({ removed: true })),
+    disposeWindow: vi.fn(async (_brand: LocalSubtitleBrandedPcmWindow) => ({ removed: true })),
     disposeNormalized: vi.fn(async () => {
       if (options.disposeNormalizedFailure) throw new Error("cleanup failed");
       return { removed: true };
@@ -2787,11 +2849,11 @@ async function createHarness(options: HarnessOptions = {}) {
   const lease = Object.freeze({}) as LocalSubtitleServerLease;
   const runtimePin = Object.freeze({}) as LocalSubtitleServerRuntimePin;
   const supervisor = {
-    acquireBatchRuntimePin: vi.fn(
+    acquireBatchRuntimePin: vi.fn<LocalSubtitleServerSupervisor["acquireBatchRuntimePin"]>(
       options.acquireBatchRuntimePin ?? (async () => runtimePin),
     ),
     acquirePinnedTaskLease: vi.fn(async () => lease),
-    acquirePinnedSeparatorLease: vi.fn(async () => lease),
+    acquirePinnedSeparatorLease: vi.fn<LocalSubtitleServerSupervisor["acquirePinnedSeparatorLease"]>(async () => lease),
     beginInference: vi.fn((
       _lease: LocalSubtitleServerLease,
       request: LocalSubtitleServerInferenceRequest,
@@ -2852,7 +2914,7 @@ async function createHarness(options: HarnessOptions = {}) {
     resolveBatchLease: vi.fn(async () => resolvedOutputDirectory(outputRoot)),
   };
   const inputs = {
-    resolveTaskSourceOutputDirectory: vi.fn(async () =>
+    resolveTaskSourceOutputDirectory: vi.fn(async (_owner: typeof OWNER, _taskId: string, _fileToken: string) =>
       resolvedOutputDirectory(outputRoot),
     ),
   };
@@ -3048,7 +3110,7 @@ function fakeVerifiedServerRuntime(
     evidenceFileCount: 1,
     noPathFallback: true as const,
     ready: true as const,
-  }) as LocalSubtitleVerifiedRuntimeBundle;
+  }) as unknown as LocalSubtitleVerifiedRuntimeBundle;
 }
 
 function createContext(
@@ -3064,7 +3126,7 @@ function createContext(
   }> = { taskId: "task-1", fileToken: "file-token-1" },
   managedVad?: LocalSubtitleJobTaskExecutionContext["managedVad"],
 ) {
-  const update = vi.fn(() => ({} as LocalSubtitleTaskSummary));
+  const update = vi.fn<LocalSubtitleJobTaskExecutionContext["update"]>(() => ({} as LocalSubtitleTaskSummary));
   return Object.freeze({
     owner: OWNER,
     batchId: "batch-1",

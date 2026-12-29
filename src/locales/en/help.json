@@ -62,6 +62,8 @@
     },
     "transcription_failed": {
       "title": "Transcription fails",
+      "schedule_title": "Why are two transcription tasks making progress at once?",
+      "schedule_body": "For Japanese / ASMR batches using CUDA, FusionKit can decode and time the next file during recognition when resources allow. Once timing is ready, the file waits for the previous task to finish. You can cancel either task individually. Hover over the clock on a finished task for a time breakdown.",
       "vc_title": "Windows says the Microsoft runtime is missing",
       "vc_body": "The transcription program needs the Microsoft Visual C++ runtime. The FusionKit installer sets it up; if a notice says it is missing or too old, click \"Fix it\" in the notice and choose \"Yes\" when Windows asks. FusionKit checks again when it is done.",
       "disk_title": "Disk space",

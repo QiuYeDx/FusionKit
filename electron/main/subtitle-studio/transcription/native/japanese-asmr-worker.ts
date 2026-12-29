@@ -5,7 +5,7 @@ const modelPath = process.argv[2];
 if (!port || !modelPath) process.exit(1);
 
 async function main() {
-  const session = await createJapaneseAsmrOnnxVad(modelPath!);
+  const session = await createJapaneseAsmrOnnxVad(modelPath!, Number(process.argv[3] ?? 4));
   port!.on('message', async ({ data }: { data: unknown }) => {
     try {
       if (data === 'close') {
@@ -13,7 +13,8 @@ async function main() {
         process.exit(0);
       }
       if (!(data instanceof Float32Array)) throw new Error('Expected a PCM window.');
-      port!.postMessage(await session.run(data));
+      const probabilities = await session.run(data);
+      port!.postMessage({ probabilities, rss: process.memoryUsage.rss() });
     } catch { process.exit(1); }
   });
   port!.postMessage('ready');

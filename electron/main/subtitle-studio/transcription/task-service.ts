@@ -26,6 +26,8 @@ import { isLocalSubtitleVerifiedBackendResolution } from './native/backend-resol
 import { sameLocalSubtitleInputFileIdentity } from './native/filesystem-object-identity';
 import type { LocalSubtitleJobBackendResolver, LocalSubtitleJobModelResolver, LocalSubtitleJobTaskUpdate } from './native/job-manager';
 import type { LocalSubtitleMediaNormalizer } from './native/media-normalizer';
+import type { AsmrPreparationCandidate } from './lookahead';
+import { AsmrPerformance, TemporaryMediaUsage } from './performance';
 import type { LocalSubtitleServerManagedResourceIdentity } from './native/server-process-contract';
 import { LOCAL_SUBTITLE_WINDOWS_CUDA_PACK_DEFINITION } from './native/accelerator-manager';
 import type { AutomaticExporter } from '../automatic-export';
@@ -41,6 +43,8 @@ interface Record {
   readonly audioTrack?: AudioTrack;
   /** The settings its batch was requested with, so a failed or empty task can be submitted again. */
   readonly requestedConfig: EnqueueTranscriptionRequest['config'];
+  readonly probedDurationMs?: number;
+  stats?: AsmrPerformance;
   readonly execution: Execution; readonly controller: AbortController;
   summary: TranscriptionTaskSummary; running: boolean; leased: boolean; selectionBound: boolean; cleanupPending: boolean;
   leaseFailure?: unknown;
@@ -70,6 +74,11 @@ export interface TranscriptionTaskServiceOptions {
   readonly modelResolver: LocalSubtitleJobModelResolver;
   readonly backendResolver: LocalSubtitleJobBackendResolver;
   readonly executor: Pick<TranscriptionExecutor, 'beginBatchSlice' | 'execute' | 'endBatchSlice'>;
+  /** Main-only. The renderer cannot opt into speculative work or provide resource budgets. */
+  readonly lookahead?: {
+    durationMs(owner: LocalSubtitleOwnerKey, token: string): number | undefined;
+    allow(owner: LocalSubtitleOwnerKey, currentTaskId: string, candidate: AsmrPreparationCandidate): Promise<boolean>;
+  };
   readonly leaseRenewalIntervalMs?: number;
   readonly scheduleLeaseRenewal?: (operation: () => void, delayMs: number) => () => void;
   readonly automaticTranslation?: Pick<AutomaticTranslationCoordinator, 'handoff'>;
@@ -92,6 +101,7 @@ const timestamp = () => new Date().toISOString();
 /** Ephemeral document-producing queue. Native proofs and capabilities never cross this boundary. */
 export function createTranscriptionTaskService(options: TranscriptionTaskServiceOptions) {
   const records = new Map<string, Record>();
+  const temporary = new TemporaryMediaUsage();
   const owners = new Map<string, Owner>();
   const admissions = new Set<Admission>();
   const tickets: Admission[] = [];
@@ -99,6 +109,7 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
   const operations = new Map<Promise<unknown>, string>();
   const waiters = new Set<{ ownerKey?: string; resolve: () => void }>();
   let active: Record | undefined;
+  let preparing: { record: Record; promote: () => void } | undefined;
   let closed = false;
   let scheduled = false;
   let shutdownOperation: Promise<void> | undefined;
@@ -162,7 +173,9 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
     return failures;
   }
   function finish(record: Record, change: Partial<TranscriptionTaskSummary>) {
-    update(record, { phase: undefined, ...change, ...(record.automatic && change.status !== 'completed' ? { automaticTranslation: undefined } : {}) });
+    update(record, { phase: undefined, ...change, ...(record.stats ? { asmrMetrics: record.stats.finish() } : {}),
+      ...(record.automatic && change.status !== 'completed' ? { automaticTranslation: undefined } : {}) });
+    record.stats = undefined;
     record.automatic = undefined;
     // Completion is reported only after the document and intent commit together.
     // Failed/cancelled records can no longer publish; each returns its batch share once.
@@ -176,11 +189,55 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
     if (!record.cleanupPending) sourceClaims.delete(sourceClaim(record.ownerKey, record.sourceKey));
     flushWaiters();
   }
+  function launch(record: Record, turn?: Promise<void>) {
+    record.running = true;
+    const work = execute(record, turn).finally(() => {
+      record.running = false;
+      if (active === record) active = undefined;
+      if (preparing?.record === record) preparing = undefined;
+      schedulePump();
+      flushWaiters();
+    });
+    tracked(work, record.ownerKey);
+  }
+  async function prepareNext(current: Record) {
+    const policy = options.lookahead;
+    if (!policy || closed || active !== current || preparing || !current.execution.asmrVad
+      || current.execution.config.resolvedBackend !== 'cuda') return;
+    const ticket = tickets[0];
+    if (ticket?.state !== 'ready') return;
+    const next = ticket.records.find(item => !terminal(item));
+    // Execution identity is unique to one admitted batch (including owner, track
+    // authorities, device and models). Never jump a pending admission or a different batch.
+    if (!next || next.execution !== current.execution || next.controller.signal.aborted) return;
+    try {
+      if (!await policy.allow(current.owner, current.taskId, { backend: next.execution.config.resolvedBackend,
+        sourcePath: next.inputPath, sourceBytes: next.inputIdentity.size, durationMs: next.probedDurationMs })) return;
+    } catch { return; } // An inconclusive disk/memory check leaves the real task queued.
+    if (closed || active !== current || current.controller.signal.aborted || terminal(current) || preparing
+      || tickets[0] !== ticket || next.controller.signal.aborted || terminal(next)
+      || ticket.records.find(item => !terminal(item)) !== next) return;
+    ticket.records.splice(ticket.records.indexOf(next), 1);
+    let promote!: () => void;
+    const turn = new Promise<void>(resolve => { promote = resolve; });
+    preparing = { record: next, promote };
+    launch(next, turn);
+  }
   function schedulePump() {
     if (scheduled) return; scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
       if (active || closed) return;
+      if (preparing) {
+        // Promote the existing execution, even when it is still decoding. Its own
+        // finally block also joins cancellation, so no third file can slip past it.
+        active = preparing.record;
+        active.stats?.endOverlap();
+        const { promote } = preparing;
+        preparing = undefined;
+        promote();
+        return;
+      }
       while (tickets.length) {
         const ticket = tickets[0]!;
         if (ticket.state === 'pending') return;
@@ -188,9 +245,8 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
         const record = ticket.records.shift();
         if (!record) { tickets.shift(); continue; }
         if (terminal(record) || owners.get(record.ownerKey)?.released) continue;
-        active = record; record.running = true;
-        const work = execute(record).finally(() => { record.running = false; active = undefined; schedulePump(); flushWaiters(); });
-        tracked(work, record.ownerKey);
+        active = record;
+        launch(record);
         return;
       }
       flushWaiters();
@@ -227,30 +283,66 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       }
     }
   }
-  async function execute(record: Record) {
+  async function validateResources(record: Record, timingOnly: boolean) {
+    record.stats?.enter('validate');
+    const renewal = owners.get(record.ownerKey)?.renewal;
+    if (renewal) await waitWhileActive(renewal, record.controller.signal);
+    assertActive(record);
+    await renew(record);
+    const [model, vad] = await joined([
+      timingOnly ? undefined : options.modelResolver.resolveManagedModel(record.execution.managedModel.id, record.controller.signal),
+      resolveTaskVad(options.modelResolver, record.execution.asmrVad?.id ?? record.execution.managedVad?.id, record.controller.signal),
+    ] as const);
+    assertActive(record);
+    if ((!timingOnly && !sameResource(model, record.execution.managedModel)) || !sameResource(vad, record.execution.asmrVad ?? record.execution.managedVad))
+      throw createLocalSubtitleError('model_corrupt', 'Managed transcription resources changed.', { stage: 'loading_model' });
+  }
+  async function execute(record: Record, turn?: Promise<void>) {
     try {
-      if (owners.get(record.ownerKey)?.renewal) await waitWhileActive(owners.get(record.ownerKey)!.renewal!, record.controller.signal);
+      if (record.stats) record.stats.preparedAhead = !!turn;
+      await validateResources(record, !!turn);
       assertActive(record);
-      await renew(record);
-      const [model, vad] = await joined([
-        options.modelResolver.resolveManagedModel(record.execution.managedModel.id, record.controller.signal),
-        resolveTaskVad(options.modelResolver, record.execution.asmrVad?.id ?? record.execution.managedVad?.id, record.controller.signal),
-      ] as const);
-      assertActive(record);
-      if (!sameResource(model, record.execution.managedModel) || !sameResource(vad, record.execution.asmrVad ?? record.execution.managedVad))
-        throw createLocalSubtitleError('model_corrupt', 'Managed transcription resources changed.', { stage: 'loading_model' });
       update(record, { status: 'preparing_media' });
       const batch: TranscriptionBatchExecutionContext = Object.freeze({ ...record.execution, signal: record.controller.signal });
       const task: Omit<TranscriptionTaskExecutionContext, 'batchRuntime'> = Object.freeze({ ...batch,
         taskId: record.taskId, generation: 1, fileToken: record.fileToken,
+        ...(record.stats ? { stats: record.stats } : {}),
         ...(record.audioStreamId ? { audioStreamId: record.audioStreamId } : {}),
+        ...(turn ? { preparation: {
+          inBackground: () => active !== record,
+          async takeTurn(stage: 'media' | 'recognition') {
+            assertActive(record);
+            record.stats?.endOverlap();
+            if (stage === 'media' && record.stats) record.stats.preparedAhead = false;
+            if (active !== record) {
+              record.stats?.enter('wait');
+              update(record, stage === 'media' ? { status: 'queued', phase: undefined } :
+                { status: 'transcribing', phase: { stage: 'waiting_recognition' }, progress: Math.max(55, record.summary.progress) });
+              await waitWhileActive(turn, record.controller.signal);
+            }
+            assertActive(record);
+            if (active !== record) throw new StudioError('interrupted');
+            await validateResources(record, false);
+            const source = await options.inputs.resolveTaskLease(record.owner, record.taskId, 'transcribe', record.fileToken);
+            assertActive(record);
+            if (!sameLocalSubtitleInputFileIdentity(source.identity, record.inputIdentity))
+              throw createLocalSubtitleError('media_changed', 'Prepared input changed.', { stage: 'preparing_media' });
+            if (stage === 'media') update(record, { status: 'preparing_media' });
+          },
+        } } : {}),
+        ...(record.execution.asmrVad && options.lookahead ? { onRecognitionStarted() {
+          assertActive(record);
+          tracked(prepareNext(record), record.ownerKey);
+        } } : {}),
         ...(record.execution.asmrVad ? { updateAsmr(phase: NonNullable<TranscriptionTaskSummary['phase']>, progress: number) {
           assertActive(record);
+          record.stats?.sampleMemory();
           update(record, { status: 'transcribing', phase, progress: Math.max(record.summary.progress, progress) });
         } } : {}),
         update(value: LocalSubtitleJobTaskUpdate) {
           assertActive(record);
           if (value.status === 'exporting') throw new StudioError('unsupported_feature');
+          record.stats?.sampleMemory();
           update(record, { status: value.status, phase: undefined, progress: record.execution.asmrVad ? Math.max(record.summary.progress, Math.min(100, value.progress.overallProgress))
               : Math.max(0, Math.min(100, value.progress.overallProgress)),
             ...(validDuration(value.durationMs) ? { durationMs: value.durationMs } : {}) });
@@ -259,7 +351,10 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
         },
       });
       const sink = createTranscriptionDocumentSink({ repository: options.repository, owner: record.owner,
-        taskId: record.taskId, generation: 1, assertActive: () => assertActive(record),
+        taskId: record.taskId, generation: 1, assertActive: () => {
+          assertActive(record);
+          if (active !== record) throw new StudioError('interrupted');
+        },
         ...(record.automatic ? { automaticTranslation: record.automatic.intent } : {}),
         ...(record.autoExport ? { automaticExport: record.autoExport } : {}),
         ...withAudioTrack(record.audioTrack),
@@ -319,7 +414,9 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       else finish(record, { status: record.leaseFailure ? 'failed' : 'cancelled',
         ...(record.leaseFailure ? { error: publicError(record.leaseFailure) } : {}), ...duration });
     } catch (error) {
-      const code = publicError(record.leaseFailure ?? error);
+      const direct = publicError(error);
+      const code = direct.code === 'cleanup_failed' || direct.code === 'cancel_failed' || !record.leaseFailure
+        ? direct : publicError(record.leaseFailure);
       const cleanup = code.code === 'cleanup_failed' || code.code === 'cancel_failed';
       finish(record, { status: !cleanup && !record.leaseFailure && record.controller.signal.aborted ? 'cancelled' : 'failed',
         ...(!cleanup && !record.leaseFailure && record.controller.signal.aborted ? {} : { error: code }) });
@@ -404,6 +501,7 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
         const input = inputs[index]!, file = request.files[index]!, taskId = randomUUID(), now = timestamp();
         created.push({ owner: owner.owner, ownerKey: owner.key, taskId, fileToken: file.fileToken, sourceKey: input.sourceKey,
           inputPath: input.filePath, inputIdentity: input.identity, ...(file.audioStreamId ? { audioStreamId: file.audioStreamId } : {}), requestedConfig, execution,
+          ...(asmrMode && options.lookahead ? { probedDurationMs: options.lookahead.durationMs(owner.owner, file.fileToken) } : {}),
           ...withAudioTrack(options.describeAudioTrack?.(owner.owner, file.fileToken, file.audioStreamId)),
           controller: new AbortController(), running: false, leased: false, selectionBound: false, cleanupPending: false,
           ...(request.autoTranslation ? { automatic: { apiKey: request.autoTranslation.apiKey,
@@ -428,7 +526,11 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       }
       transaction.commitAndRun(() => {
         assertLive(owner, signal);
-        for (const record of created) { record.leased = true; records.set(record.taskId, record); }
+        for (const record of created) {
+          record.leased = true;
+          if (record.execution.asmrVad) record.stats = new AsmrPerformance(temporary);
+          records.set(record.taskId, record);
+        }
       });
       transaction = undefined; published = true;
       admission.records = created; admission.state = 'ready';

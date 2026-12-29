@@ -48,7 +48,7 @@ export async function createAcceleratorFixture(): Promise<
       sha256: sha256(library),
     },
   ];
-  const pack: LocalSubtitleAcceleratorPackDefinition = Object.freeze({
+  const pack = Object.freeze<LocalSubtitleAcceleratorPackDefinition>({
     resourceId,
     displayName: "CUDA test accelerator",
     version: "v1.9.1+cuda-test",
