@@ -1,8 +1,25 @@
-import { duration, length, slice, type Edit, type Span } from "../audio-editor/timeline";
-import { mergeSpans } from "./timeline";
+import { duration, length, RATE, slice, type Edit, type Span } from "../audio-editor/timeline";
+import { lowerBound, mergeSpans } from "./timeline";
+import { calculateBudget, type SizeResult } from "../media-converter/size-target";
+import { outputSize, type Look, type Size } from "./look";
+import { savedLength } from "./pace";
+import type { VideoProject } from "./contract";
 
-export function scopeIssue(scope: "all" | "selection" | "clips" | "split", selection: Span, pieces: number) {
+/** Budget just the one MP4 being rendered, including its tempo changes and final crop. */
+export function cutBudget(project: Pick<VideoProject, "frames" | "width" | "height" | "aspect" | "hdr" | "exact">,
+  plans: { parts: Span[] }[], look: Look, size: Size, audio: number | null, bytes: number): SizeResult {
+  if (!project.exact || project.hdr !== "none" || plans.length !== 1 || audio === null) return { ok: false, reason: "unsupported" };
+  const { parts } = plans[0];
+  const seconds = savedLength(parts, look) / RATE;
+  const frames = parts.reduce((n, p) => n + lowerBound(project.frames, p.end) - lowerBound(project.frames, p.start), 0);
+  const { width, height } = outputSize(look, project, size);
+  // Exact cuts retain the existing 192 kb/s AAC track, without a second lossy handoff.
+  return calculateBudget(bytes, seconds, width * height * frames / seconds, 192_000);
+}
+
+export function scopeIssue(scope: "all" | "selection" | "clips" | "split" | "favorites", selection: Span, pieces: number) {
   if (scope === "selection" && length(selection) <= 0) return "selection";
+  if (scope === "favorites" && pieces < 1) return "favorites";
   if ((scope === "clips" || scope === "split") && pieces < 2) return "pieces";
   return null;
 }

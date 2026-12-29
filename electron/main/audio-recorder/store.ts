@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { marksSchema, mixSchema, gapSchema, roles, RECORDING_FORMATS, autoStopSchema, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
+import { marksSchema, markLabelsSchema, mixSchema, gapSchema, roles, RECORDING_FORMATS, autoStopSchema, recorderErrorCodeSchema } from '../../../src/audio-recorder/contract';
 
 /**
  * One folder per recording under `<userData>/audio-recorder/sessions/<id>/`: `audio.wav` (the spool)
@@ -18,6 +18,8 @@ export const journalSchema = z.object({
   version: z.literal(1),
   mix: mixSchema.optional(),
   needsMixChoice: z.boolean().optional(),
+  /** Exclusive empty spools being prepared for the next volume, before a live handover. */
+  reservedPart: z.literal(true).optional(),
   cleanupPending: z.boolean().optional(),
   delivery: z.object({
     index: z.number().int().min(0).max(999),
@@ -32,6 +34,7 @@ export const journalSchema = z.object({
   gaps: z.array(gapSchema).optional(),
   tracks: z.array(z.enum(roles)).optional(),
   marks: marksSchema.optional(),
+  markLabels: markLabelsSchema.optional(),
   pauses: z.array(z.number().int().nonnegative()).optional(),
   trackFrames: z.object({ system: z.number(), input: z.number() }).optional(),
   inputLabel: z.string().max(256).optional(),
@@ -72,6 +75,7 @@ export class SessionStore {
   }
 
   get root(): string { return this.#root; }
+  async reserve(id: string) { await mkdir(this.directory(id)); }
   directory(id: string): string { return path.join(this.#root, assertId(id)); }
   audioPath(id: string): string { return path.join(this.directory(id), 'audio.wav'); }
   journalPath(id: string): string { return path.join(this.directory(id), 'journal.json'); }

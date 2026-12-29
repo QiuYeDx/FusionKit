@@ -19,7 +19,7 @@ const KEPT = 12;
 
 export class FrameComparison {
   private frames = new Map<string, Promise<Buffer>>();
-  constructor(private options: { runtime: MediaToolRunner; find: (itemId: string, output: number) => Promise<ComparedFiles | null> }) {}
+  constructor(private options: { runtime: MediaToolRunner; find: (itemId: string, output: number) => Promise<ComparedFiles | null>; signal?: AbortSignal }) {}
 
   /** `/<item>/<output>/<source|output>/<milliseconds>` */
   async read(itemId: string, [output, side, at]: string[]): Promise<Media> {
@@ -43,11 +43,15 @@ export class FrameComparison {
     // Half a frame after the start of one: containers round times differently, and both must land on the same picture.
     const rate = fps && fps > 0 ? Math.min(fps, 240) : 30;
     const seconds = Math.max(0, Math.floor(at / 1000 * rate) - 0.5) / rate;
+    // These are SDR display copies. Even if the RGB bytes match, the PNG encoder would otherwise
+    // pass through a colour profile on only the tagged side (e.g. SMPTE 170M after NVENC).
+    // Give both images the same browser interpretation after the shared matrix conversion.
+    const display = 'format=rgb24,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=gbr';
     const result = await this.options.runtime.run('ffmpeg', ['-hide_banner', '-nostdin', '-v', 'error', '-ss', seconds.toFixed(6), '-protocol_whitelist', 'file',
       '-i', 'file:' + (side === 'source' ? source : output), '-map', side === 'source' ? '0:' + stream : '0:V:0', '-an', '-sn', '-dn', '-frames:v', '1',
-      '-vf', `scale=w='trunc(min(${WIDEST},iw*max(sar,1))/2)*2':h=-2:in_color_matrix=${matrix}:flags=lanczos,setsar=1,format=rgb24`, '-c:v', 'png', '-compression_level', '1', '-f', 'image2pipe', 'pipe:1'],
-    { timeoutMs: 30_000, stdoutMaxBytes: 64 * 1024 * 1024, stderrMaxBytes: 64 * 1024 });
-    if (result.status !== 'closed' || result.exitCode !== 0 || result.outputExceeded || result.timedOut || !result.stdout.length) throw new Error('No frame there');
+      '-vf', `scale=w='trunc(min(${WIDEST},iw*max(sar,1))/2)*2':h=-2:in_color_matrix=${matrix}:flags=lanczos,setsar=1,${display}`, '-c:v', 'png', '-compression_level', '1', '-f', 'image2pipe', 'pipe:1'],
+    { signal: this.options.signal, timeoutMs: 30_000, stdoutMaxBytes: 64 * 1024 * 1024, stderrMaxBytes: 64 * 1024 });
+    if (this.options.signal?.aborted || result.status !== 'closed' || result.exitCode !== 0 || result.outputExceeded || result.timedOut || !result.stdout.length) throw new Error('No frame there');
     return result.stdout;
   }
 }

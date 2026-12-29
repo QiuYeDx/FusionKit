@@ -2,8 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
 
-/** Right below the title bar, and about how far down it reaches. */
-const TOP = 44, BOTTOM = 200;
+/** The title bar covers the top 44px. Selection controls below it must stay clickable. */
+const TOP = 44;
 /** In a lower window it would take the place of what it is there to help with. */
 const LEAST = 600;
 
@@ -37,9 +37,9 @@ export function Docked({ children }: { children: (docked: boolean, back: () => v
     };
     // Not before the panel it is part of has gone as well: it would cover what else is in there.
     const seen = new IntersectionObserver(([entry]) => {
-      away = !entry.isIntersecting && entry.boundingClientRect.bottom <= BOTTOM;
+      away = !entry.isIntersecting && entry.boundingClientRect.bottom <= TOP;
       place();
-    }, { rootMargin: `-${BOTTOM}px 0px 0px 0px` });
+    }, { rootMargin: `-${TOP}px 0px 0px 0px` });
     seen.observe(element.closest("[data-slot=tool-panel]") ?? element);
     const sized = new ResizeObserver(place);
     sized.observe(element);

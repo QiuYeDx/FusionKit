@@ -4,8 +4,10 @@ import { DraftStore, captionFields, digest } from '../media-editing/drafts';
 import { recentEdits } from '../media-editing/recent';
 import { captionRequest, textRequest, exportText, readCaptions } from '../media-editing/captions';
 import { stamp, fingerprint } from '../media-editing/files';
-import { exportPageSchema, readExportPage } from '../media-editing/export-batch';
-import { checkExportSource, exportEndState, ExportFailure } from '../media-editing/export-errors';
+import { exportPageSchema } from '../media-editing/export-batch';
+import { StudioReturn, acceptTranscript, prepareTranscript, type StudioReader } from '../media-editing/studio-return';
+import { ExportHistory, fileAction } from '../media-editing/history';
+import { checkExportSource, exportEndState } from '../media-editing/export-errors';
 import { lstat, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
@@ -13,7 +15,7 @@ import { z } from 'zod';
 import { SCOPES, type Draft, type Job, type Project } from '../../../src/audio-editor/contract';
 import { exportMix, scopeIssue } from '../../../src/media-editing/export-plan';
 import { assetPath, assetDirectory } from '../audio-recorder/dual';
-import { BITRATES_KBPS, marksSchema, MAX_MARKS, mixSchema, RECORDING_FORMATS, roles, type Mix } from '../../../src/audio-recorder/contract';
+import { BITRATES_KBPS, markLabelsSchema, marksSchema, MAX_MARKS, mixSchema, RECORDING_FORMATS, roles, type Mix } from '../../../src/audio-recorder/contract';
 import { parseWavHeader } from '../audio-recorder/wav';
 import { BLOCK, clips, silent, validSample, duration, editSchema, initialEdit, length, PREVIEW, RATE, spanSchema, validEdit } from '../../../src/audio-editor/timeline';
 import { mediaConverterSupported } from '../../../src/media-converter/contract';
@@ -24,14 +26,15 @@ import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transc
 import { Loudness } from './leveling';
 import { exportAudio, peaks, render, type DecodeCache, type Input } from './render';
 
+import { AudioVersions, versionName } from './versions';
 const filePath = z.string().min(1).max(32767).refine(value => path.isAbsolute(value) && !value.includes('\0'));
 const trackIndex = z.number().int().min(0).max(65535);
 const source = z.object({ id: z.string().uuid(), track: trackIndex }).strict();
 const draft = source.extend({ edit: editSchema });
-const saved = z.object({ ...captionFields, mix: mixSchema.optional(), marks: z.array(z.number().int().nonnegative()).max(MAX_MARKS).optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+const saved = z.object({ ...captionFields, markLabels: markLabelsSchema.optional(), mix: mixSchema.optional(), marks: z.array(z.number().int().nonnegative()).max(MAX_MARKS).optional(), version: z.literal(1), path: filePath, fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   track: trackIndex, edit: editSchema, rate: z.literal(RATE) });
 type Linked = { files: Record<'system' | 'input', string>; stamps: string[]; stemFrames: Record<'system' | 'input', number>; frames: number; mix: Mix; key: string };
-type Session = { loudness: Loudness; cache: DecodeCache; linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
+type Session = { tracks: Map<number, { ordinal: number; offset: number }>; loudness: Loudness; cache: DecodeCache; linked?: Linked; project: Project; path: string; fingerprint: string; demuxer: string; stamp: string; stop: AbortController };
 
 async function linkedTracks(file: string, mix: Mix, base: string): Promise<Linked> {
   if (!(await lstat(assetDirectory(file))).isDirectory()) throw new Error('Missing track folder');
@@ -64,6 +67,7 @@ async function linkedTracks(file: string, mix: Mix, base: string): Promise<Linke
 }
 
 export function registerAudioEditor(options: {
+  studioForEditor?: StudioReader;
   getWindow: () => BrowserWindow | null;
   environment: LocalSubtitleResourceEnvironment;
   userDataPath: string;
@@ -77,6 +81,10 @@ export function registerAudioEditor(options: {
   const runtime = new MediaRuntime({ environment: options.environment, workingDirectory: path.join(root, 'work') });
   const prober = new MediaProber({ runtime });
   const drafts = new DraftStore(root);
+  const studio = new StudioReturn('audio', options.studioForEditor);
+  const history = new ExportHistory({ capturing: options.capturing, convert: options.convert,
+    reveal: file => shell.showItemInFolder(file), open: file => shell.openPath(file) });
+  const versions = new AudioVersions(root);
   let current: Session | undefined;
   let restoring: Promise<Project | 'missing' | null> | undefined;
   let output: { path: string; stamp: string }[] = [];
@@ -116,11 +124,11 @@ export function registerAudioEditor(options: {
   }
   function persist(session: Session, request: Draft) {
     const { fingerprint, project } = session;
-    return drafts.write(fingerprint, { version: 1, rate: RATE, path: session.path, fingerprint, mix: session.linked?.mix, marks: project.marks,
+    return drafts.write(fingerprint, { version: 1, rate: RATE, path: session.path, fingerprint, mix: session.linked?.mix, marks: project.marks, markLabels: project.markLabels,
       track: request.track, edit: request.edit }, { fingerprint }, project.captions);
   }
   /** `restore`: only as the source of the last edit, or of the one with this key. */
-  async function load(file: string, restore: boolean | string = false, mix?: Mix, marks?: number[]) {
+  async function load(file: string, restore: boolean | string = false, mix?: Mix, marks?: number[], labels?: string[]) {
     if (opening || exporting) throw new Error('Busy');
     opening = true;
     try {
@@ -152,13 +160,15 @@ export function registerAudioEditor(options: {
       const resume = previous?.fingerprint === key ? previous : null;
       const track = resume ? tracks.find(t => t.index === resume.track) : tracks.length === 1 ? tracks[0] : null;
       if (resume && (!track || !!resume.edit.stems !== !!linked || !validEdit(resume.edit, track.frames))) throw new Error('Invalid draft');
-      const known = (marks?.length ? marks.map(ms => Math.round(ms * RATE / 1000)) : resume?.marks)?.filter(at => tracks.some(t => at < t.frames));
-      const project: Project = { ...known?.length && { marks: known }, stemFrames: linked?.stemFrames, unlinked: !!config?.keepTracks && !linked,
+      const known = (marks ? marks.map(ms => Math.round(ms * RATE / 1000)) : resume?.marks)?.filter(at => tracks.some(t => at < t.frames));
+      const project: Project = { ...known?.length && { marks: known, markLabels: marks ? labels : resume?.markLabels }, stemFrames: linked?.stemFrames, unlinked: !!config?.keepTracks && !linked,
         captions: resume ? await drafts.captions(key, resume) : undefined, id: randomUUID(), name: path.basename(file), mix: linked?.mix, tracks, video, track: track?.index ?? null,
         edit: resume?.edit ?? (track ? initialEdit(track.frames, linked?.mix) : null) };
       preview?.abort();
       current?.stop.abort();
-      current = { cache: {}, loudness: new Loudness(), linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
+      const trackTimes = new Map(info.audio.map(a => [a.index, { ordinal: a.typeIndex + 1,
+        offset: editorTiming(info, a).clock?.origin ?? Math.round(((a.startTimeUs ?? info.startTimeUs ?? 0) - (info.startTimeUs ?? 0)) * RATE / 1e6) }]));
+      current = { tracks: trackTimes, cache: {}, loudness: new Loudness(), linked, path: file, stamp: before, project, fingerprint: key, demuxer: info.container.demuxer, stop: new AbortController() };
       output = [];
       job = null;
       return project;
@@ -195,17 +205,39 @@ export function registerAudioEditor(options: {
     return file ? load(file, relink) : null;
   });
   handle('drop', filePath, file => load(file));
-  handle('recording', z.object({ id: z.string().min(1).max(128), marks: marksSchema.optional() }).strict(), ({ id, marks }) =>
-    load(filePath.parse(options.recording(id)), false, options.recordingMix(id), marks));
+  handle('recording', z.object({ id: z.string().min(1).max(128), marks: marksSchema.optional(), markLabels: markLabelsSchema.optional() }).strict(), ({ id, marks, markLabels }) =>
+    load(filePath.parse(options.recording(id)), false, options.recordingMix(id), marks, markLabels));
   handle('recent', z.undefined(), () => recentEdits(drafts, current?.fingerprint));
   handle('reopen', z.object({ key: digest, relink: z.boolean() }).strict(), async ({ key, relink }) => {
     const file = relink ? await choose(false) : (await readDraft(drafts.draft(key)))?.path;
     return file ? load(file, key) : null;
   });
-  handle('forget', digest, key => {
+  handle('forget', digest, async key => {
+    await versions.pending;
     if (key === current?.fingerprint) throw new Error('In use');
     return drafts.forget(key);
   });
+  handle('versions', source, request => versions.list(resolve(request).session.fingerprint, request.track));
+  handle('create-version', draft.extend({ name: versionName }), async request => {
+    const { session, verify } = resolve(request);
+    await verify();
+    return versions.create(session.fingerprint, request.track, request.name, request.edit, session.project.captions);
+  });
+  const versionRef = source.extend({ version: z.string().uuid() });
+  handle('restore-version', versionRef, async request => {
+    if (exporting || opening) throw new Error('Busy');
+    const { session, verify } = resolve(request);
+    const version = await versions.read(session.fingerprint, request.track, request.version);
+    await verify();
+    resolve({ ...request, edit: version.edit });
+    const before = session.project;
+    session.project = { ...before, track: request.track, ...version };
+    try { await persist(session, { ...request, edit: version.edit }); }
+    catch (error) { session.project = before; throw error; }
+    return version;
+  });
+  handle('remove-version', versionRef, request =>
+    versions.remove(resolve(request).session.fingerprint, request.track, request.version));
   handle('save', draft, request => {
     const { session } = resolve(request);
     session.project = { ...session.project, track: request.track, edit: request.edit };
@@ -238,7 +270,7 @@ export function registerAudioEditor(options: {
     await verify();
     return request.denoise ? peaks(input, request.block, request.role, request.denoise) : session.loudness.measure(input, request.block, request.role);
   });
-  handle('preview', draft.extend(spanSchema.shape), async request => {
+  handle('preview', draft.extend({ ...spanSchema.shape, selectionEdges: z.literal(true).optional() }), async request => {
     if (options.capturing()) return 'recording';
     const { session, input, verify } = resolve(request);
     if (length(request) > PREVIEW) throw new Error('Invalid preview');
@@ -246,10 +278,31 @@ export function registerAudioEditor(options: {
     const stop = preview = new AbortController();
     await verify();
     stop.signal.throwIfAborted();
-    const pcm = await render(await session.loudness.prepare({ ...input, signal: stop.signal }, request.edit), request.edit, request);
+    const pcm = await render(await session.loudness.prepare({ ...input, signal: stop.signal }, request.edit), request.edit, request, request.selectionEdges);
     return options.capturing() ? 'recording' : new Uint8Array(pcm);
   });
   handle('stop-preview', z.undefined(), () => preview?.abort());
+  handle('prepare-transcription', prepareTranscript, request => {
+    const { session, input, verify } = resolve(request);
+    const timing = session.tracks.get(request.track);
+    if (!timing) throw new Error('Missing track');
+    return studio.prepare({
+      file: session.path, ordinal: timing.ordinal, offset: timing.offset, frames: input.track.frames,
+      current: () => session.project.captions,
+      verify: async () => {
+        await verify();
+        if (session.project.track !== request.track || !session.project.edit || opening || exporting || closed)
+          throw new Error('Project changed');
+      },
+      write: async captions => {
+        const before = session.project.captions;
+        session.project.captions = captions;
+        try { await persist(session, { ...request, edit: session.project.edit! }); }
+        catch (error) { if (session.project.captions === captions) session.project.captions = before; throw error; }
+      },
+    });
+  });
+  handle('accept-transcript', acceptTranscript, request => studio.accept(request));
   handle('source-path', z.string().uuid(), async id => {
     const session = current;
     if (!session || session.project.id !== id || session.stamp !== await stamp(session.path)) throw new Error('Source changed');
@@ -260,7 +313,7 @@ export function registerAudioEditor(options: {
     if (folder && current) current.project.directory = folder;
     return folder;
   });
-  handle('export', draft.extend({ scope: z.enum(SCOPES), format: z.enum(RECORDING_FORMATS), bitrate: z.literal(BITRATES_KBPS) }), request => {
+  handle('export', draft.extend({ outputName: z.string().max(256).optional(), scope: z.enum(SCOPES), format: z.enum(RECORDING_FORMATS), bitrate: z.literal(BITRATES_KBPS) }), request => {
     if (exporting || opening) throw new Error('Busy');
     const { session, input, verify } = resolve(request);
     const { edit, scope, format, bitrate } = request;
@@ -270,20 +323,26 @@ export function registerAudioEditor(options: {
     const stop = new AbortController();
     const folder = current?.project.directory ?? path.dirname(input.path);
     output = [];
-    job = { progress: 0 };
-    const done = checkExportSource(verify).then(() => session.loudness.prepare({ ...input, signal: stop.signal }, edit)).then(ready => exportAudio(ready, edit, pieces, { format, bitrate }, folder, prober, verify,
-      progress => { job = { progress }; })).then(async files => {
-      output = await Promise.all(files.map(async file => ({ path: file, stamp: await stamp(file) })))
-        .catch(() => { throw new ExportFailure('published'); });
-      job = { progress: 100, files: files.map(file => path.basename(file)), transcription: { id: randomUUID(), count: files.length } };
+    const entry = history.begin(session.project.name);
+    const state: Job = { id: entry.id, progress: 0 };
+    job = state;
+    const done = checkExportSource(verify).then(() => session.loudness.prepare({ ...input, signal: stop.signal }, edit)).then(ready => exportAudio(ready, edit, pieces, { format, bitrate, outputName: request.outputName, selectionEdges: scope === 'selection' }, folder, prober, verify,
+      progress => { state.progress = progress; }, entry.report)).then(async files => {
+      output = await entry.check(files);
+      state.files = files.map(file => path.basename(file));
+      state.transcription = { id: entry.id, count: files.length };
+      state.progress = 100;
     }).catch(error => {
-      job = { progress: 0, ...exportEndState(error, stop.signal) };
-    }).finally(() => { exporting = undefined; });
+      Object.assign(state, { progress: 0, ...exportEndState(error, stop.signal) });
+    }).finally(() => { entry.finish(state); exporting = undefined; });
     exporting = { stop, done };
+    return entry.id;
   });
   handle('status', z.undefined(), () => job);
+  handle('exports', z.uuid().optional(), id => history.list(id));
+  handle('export-file', fileAction, request => history.act(request));
   handle('cancel', z.undefined(), () => { exporting?.stop.abort(); return exporting?.done; });
-  handle('transcription-files', exportPageSchema, request => readExportPage(request, () => job?.transcription, output));
+  handle('transcription-files', exportPageSchema, request => history.transcription(request));
   handle('output', z.enum(['play', 'reveal', 'convert']), async action => {
     const files = output.map(item => item.path);
     if (!files.length) throw new Error('Output unavailable');
@@ -308,6 +367,6 @@ export function registerAudioEditor(options: {
     preview?.abort();
     exporting?.stop.abort();
     prober.dispose();
-    await Promise.all([drafts.pending, exporting?.done]);
+    await Promise.all([drafts.pending, versions.pending, exporting?.done]);
   } };
 }

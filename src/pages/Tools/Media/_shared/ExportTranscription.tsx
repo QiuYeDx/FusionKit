@@ -9,24 +9,23 @@ import { Button } from "@/components/ui/button";
 import { showToast } from "@/utils/toast";
 
 type Tool = "audio" | "video";
-const transfers = new Map<Tool, ExportTransfer>();
+const transfers = new Map<string, ExportTransfer>();
 
-/** Mounted with the export id as key. At most one result per tool can be continued. */
+/** The editor and history may show the same batch. They share admission progress. */
 export function ExportTranscription({ tool, batch, api, stop }: {
   tool: Tool; batch: ExportBatch; api: ExportTranscriptionApi; stop: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const navigate = useNavigate();
-  const [transfer] = useState(() => {
-    const prior = transfers.get(tool);
-    return prior?.batch.id === batch.id ? prior : new ExportTransfer(batch);
-  });
+  const key = tool + "/" + batch.id;
+  const [transfer] = useState(() => transfers.get(key) ?? new ExportTransfer(batch));
   const live = useRef(false);
   useEffect(() => {
     live.current = true;
-    transfers.set(tool, transfer);
+    transfers.set(key, transfer);
+    if (transfers.size > 40) transfers.delete(transfers.keys().next().value!);
     return () => { live.current = false; };
-  }, [tool, transfer]);
+  }, [key, transfer]);
   const state = useSyncExternalStore(transfer.subscribe, transfer.getState);
   const { added, existing, failed, pending, busy, blocked } = state;
   const complete = !pending && !failed;
@@ -34,12 +33,12 @@ export function ExportTranscription({ tool, batch, api, stop }: {
   const open = () => navigate("/tools/subtitle/studio?view=transcription");
   async function send() {
     stop();
-    const current = () => live.current && transfers.get(tool) === transfer;
+    const current = () => live.current && transfers.get(key) === transfer;
     const result = await transfer.send(api, getStudioTranscriptionController(), current);
     if (!current() || !result || result.failed || result.pending) return;
     if (batch.count > 1 || result.existing) showToast(t("transfer.summary", { ...result }), "success");
     // A later visit may follow a submission or removal. Only unfinished batches need a continuation.
-    transfers.delete(tool);
+    transfers.delete(key);
     open();
   }
   return <>

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { LoaderCircle, Play } from "lucide-react";
 import type { VideoDraft, VideoProject } from "@/media-editing/contract";
 import { lowerBound, nearest, snap, sourceAt } from "@/media-editing/timeline";
+import { reviewCursor } from "@/media-editing/review";
 import { cut, duration, fadeAt, formatTime, type Span } from "@/audio-editor/timeline";
 import { cn } from "@/lib/utils";
 import { showToast } from "@/utils/toast";
@@ -23,6 +24,8 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
   const { t } = useTranslation("recorder");
   const { edit, look, audio } = draft;
   const [mode, setMode] = useState<PlayerMode>("opening");
+  const sourceReview = useRef(false);
+  const [reviewFrame, setReviewFrame] = useState<number | null>(null);
   const [position, setPosition] = useState<number | null>(null);
   const [waiting, setWaiting] = useState(false);
   /** ffmpeg's picture of the frame, while the player has none of its own yet. */
@@ -49,7 +52,12 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
     const made = player.current = new Player(project, box, {
       mode: setMode,
       // The playhead stands on frames, so it moves, and the page redraws, only when the picture does.
-      position: at => setPosition(at === null ? null : snap(latest.current.parts, project.frames, at)),
+      position: at => {
+        if (at === null) sourceReview.current = false;
+        setReviewFrame(sourceReview.current ? at : null);
+        const value = sourceReview.current && at !== null ? reviewCursor(latest.current.parts, at) : at;
+        setPosition(value === null ? null : snap(latest.current.parts, project.frames, value));
+      },
       waiting: setWaiting, shown: setShown,
       failed: () => showToast(message.current("trim.previewError"), "error"),
     }, latest.current.audio);
@@ -82,12 +90,23 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
 
   const playable = mode === "source" || mode === "pieces";
   /** `gap`: plays across it as if it were cut out. */
-  function play(range?: Span, gap?: Span) {
+  function review(range: Span) {
+    const current = player.current;
+    if (!current || recording || !playable) return;
+    sourceReview.current = true;
+    current.play([{ start: 0, end: project.frames[project.frames.length - 1] }], range.start, range.end);
+    guardRecording(current);
+  }
+  function play(range?: Span, gap?: Span, ended?: () => void) {
     const { current } = player;
     if (recording || !playable || !current) return;
+    sourceReview.current = false;
     const proposed = gap && cut({ ...edit, selection: gap }, "delete");
     const first = range?.start ?? (edit.cursor === total ? 0 : edit.cursor);
-    current.play((proposed || edit).parts, first, range?.end ?? total, proposed ? gap : null);
+    current.play((proposed || edit).parts, first, range?.end ?? total, proposed ? gap : null, ended);
+    guardRecording(current);
+  }
+  function guardRecording(current: Player) {
     // The page knows of a recording a moment later than the program does.
     void window.videoTrimmer!.capturing().then(on => { if (on) { current.stop(); showToast(t("editor.recording"), "error"); } }).catch(() => undefined);
   }
@@ -121,7 +140,7 @@ export function usePreview(project: VideoProject, draft: VideoDraft, recording: 
         </motion.span>}
       </AnimatePresence>
     </button>}
-    <span className={"pointer-events-none absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-white transition-opacity duration-150 " + (crop.on ? "opacity-0" : "")}>{t("trim.source")} {formatTime(position === null ? source : nearest(project.frames, sourceAt(edit.parts, cursor)))}</span>
+    <span className={"pointer-events-none absolute bottom-2 left-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-white transition-opacity duration-150 " + (crop.on ? "opacity-0" : "")}>{t("trim.source")} {formatTime(reviewFrame ?? (position === null ? source : nearest(project.frames, sourceAt(edit.parts, cursor))))}</span>
   </div>;
-  return { cursor, media, playing, playable, mode, play, stop, player: get };
+  return { cursor, media, playing, playable, mode, play, review, reviewFrame, stop, player: get };
 }

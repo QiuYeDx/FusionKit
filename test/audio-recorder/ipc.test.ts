@@ -86,6 +86,11 @@ describe('audio recorder preload bridge', () => {
     expect(createAudioRecorderApi({ invoke, on: () => undefined, removeListener: () => undefined }, 'linux').supported).toBe(false);
     void api.stop();
     expect(invoke).toHaveBeenCalledWith(RECORDER_CHANNELS.stop, {});
+    void api.storageBudget();
+    expect(invoke).toHaveBeenCalledWith(RECORDER_CHANNELS.storageBudget, {});
+    const marks = { id: 'abc', expected: [10], expectedLabels: ['Intro'], marks: [30], labels: ['Opening'] };
+    void api.editMarks(marks);
+    expect(invoke).toHaveBeenCalledWith(RECORDER_CHANNELS.editMarks, marks);
     void api.reveal({ id: 'abc' });
     expect(invoke).toHaveBeenCalledWith(RECORDER_CHANNELS.reveal, { id: 'abc' });
 
@@ -107,13 +112,14 @@ describe('audio recorder handlers for the list', () => {
   async function setup(published: Record<string, string>, addToConverter: (file: string) => Promise<{ itemId: string; duplicate: boolean } | null> = async () => null) {
     const calls: string[] = [];
     const service = {
+      capturing: false,
       publishedPath: (id: string) => published[id] ?? null,
       trashRecording: vi.fn(async (_id: string, _tracks: string[], _trash: (file: string) => Promise<void>) => {}),
       remove: vi.fn(async (id: string) => { calls.push(`remove ${id}`); }),
       clearFinished: vi.fn(async () => 3),
     };
     const preferences = { get: () => ({ a: 1 }), set: vi.fn(async () => undefined) };
-    const shell = { showItemInFolder: vi.fn(), trashItem: vi.fn(async (file: string) => { calls.push(`trash ${path.basename(file)}`); }) };
+    const shell = { openPath: vi.fn(async () => ''), openExternal: vi.fn(async () => undefined), showItemInFolder: vi.fn(), trashItem: vi.fn(async (file: string) => { calls.push(`trash ${path.basename(file)}`); }) };
     const handlers = createRecorderHandlers({
       service: service as never, settings: {} as never, shortcuts: { setEnabled: vi.fn(), setBinding: vi.fn(), reset: vi.fn(), hold: vi.fn() } as never,
       preferences: preferences as never,
@@ -121,6 +127,14 @@ describe('audio recorder handlers for the list', () => {
     });
     return { handlers, service, shell, calls, preferences };
   }
+
+  it('does not begin internal or external playback while checking devices or recording', async () => {
+    const { service, shell, handlers } = await setup({ one: process.execPath });
+    service.capturing = true;
+    await expect(handlers.open({ id: 'one' })).rejects.toMatchObject({ code: 'busy' });
+    await expect(handlers.listen({ id: 'one' })).rejects.toMatchObject({ code: 'busy' });
+    expect(shell.openPath).not.toHaveBeenCalled();
+  });
 
   it('locates the new or existing conversion without exposing a path and reports a refusal', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'fk-ipc-'));

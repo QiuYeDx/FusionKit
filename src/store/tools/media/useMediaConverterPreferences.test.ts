@@ -158,6 +158,43 @@ describe('useMediaConverterPreferences', () => {
     expect(outputSelectionSchema.parse(toOutputSelection(store.getState()))).toEqual({ mode: 'directory', directoryId: 'dir_1', conflict: 'overwrite' });
   });
 
+  it('keeps invalid size edits visible without persisting them or enabling a previous limit', async () => {
+    const { useMediaConverterPreferences: store } = await loadStore();
+    store.getState().setCompress({ targetBytes: 50_000_000 });
+    for (const input of ['', '1.2', '0', '4001']) {
+      store.getState().editLimit(input);
+      store.getState().setCompress({ maxShortSide: 720 });
+      expect(store.getState().invalidLimit).toBe(input);
+      expect(persisted().state).not.toHaveProperty('invalidLimit');
+    }
+    store.getState().editLimit('4000');
+    expect(store.getState().invalidLimit).toBeUndefined();
+    expect(store.getState().compress.targetBytes).toBe(4_000_000_000);
+    store.getState().editLimit('');
+    store.getState().setCompress({ targetBytes: undefined });
+    expect(store.getState().invalidLimit).toBeUndefined();
+    expect(store.getState().compress.targetBytes).toBeUndefined();
+  });
+
+  it('keeps a size constraint and a track rule in this session without changing the ordinary codec', async () => {
+    const { useMediaConverterPreferences: store, toConversionSettings } = await loadStore();
+    const context = { defaultCodec: 'hevc' as const, av1HardwareAvailable: true };
+    store.getState().setCompress({ targetBytes: 50_000_000 });
+    store.getState().setCompress({ maxShortSide: 720 });
+    expect(toConversionSettings(store.getState(), context)).toMatchObject({
+      codec: 'h264', container: 'mp4', targetBytes: 50_000_000, maxShortSide: 720, discardIfNotSmaller: false,
+    });
+    expect(persisted().state.compress).not.toHaveProperty('targetBytes');
+    store.getState().setCompress({ targetBytes: undefined });
+    expect(toConversionSettings(store.getState(), context)).toMatchObject({ codec: 'hevc', container: 'auto', discardIfNotSmaller: true });
+    store.getState().setExtract({ selection: { kind: 'match', language: 'jpn' } });
+    store.getState().setExtract({ format: 'wav' });
+    expect(store.getState().extract.selection).toMatchObject({ language: 'jpn' });
+    expect(persisted().state.extract).not.toHaveProperty('selection');
+    store.getState().setExtract({ allTracks: true });
+    expect(store.getState().extract.selection).toBeUndefined();
+  });
+
   it('falls back to beside the source when the chosen folder is no longer known', async () => {
     const { useMediaConverterPreferences } = await loadStore();
     const store = useMediaConverterPreferences;

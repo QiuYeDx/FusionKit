@@ -1,10 +1,20 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import {
   DEFAULT_BITRATE_KBPS, DEFAULT_SHORTCUTS, defaultFormatFor, SHORTCUT_ACTIONS, acceleratorSchema, preferencesRequestSchema,
   type PreferencesRequest, type ShortcutAction,
 } from '../../../src/audio-recorder/contract';
+
+/** Electron can throw when the OS music folder is missing, even if a custom output was saved.
+ * Resolve a default without writing to disk. Only the finalizer creates the selected directory. */
+export function defaultRecordingDirectory(music: () => string, home = homedir): string {
+  let folder: string | undefined;
+  try { folder = music(); } catch { /* A fresh profile can have no Music directory yet. */ }
+  const base = folder && path.isAbsolute(folder) && !folder.includes('\0') ? folder : path.join(home(), 'Music');
+  return path.join(base, 'FusionKit 录音');
+}
 
 /**
  * The one thing the main process remembers for the recorder: the folder recordings go to. The

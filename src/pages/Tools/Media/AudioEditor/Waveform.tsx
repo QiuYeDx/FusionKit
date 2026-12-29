@@ -232,9 +232,10 @@ export interface Mark extends Span { on: boolean }
  * The timeline of an edit, for sound (bars) or a picture (`film`): the ruler, the selection and its
  * handles, the playhead, and the clips. A cut closes in front of the user, so what went is never a guess.
  */
-export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks, labels, flags, curve }: {
+export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame, leading, actions, marks, labels, flags, flagLabels, audition, curve, extra }: {
+  extra?: Span[];
   /** Moments of the source to jump to, set while it was recorded. */
-  flags?: number[];
+  flags?: number[]; flagLabels?: string[]; audition?: (at: number) => void;
   /** Stretches of the source with something of their own to say, such as their speed. */
   labels?: (Span & { text: string })[];
   /** The volume leveling gives each step of the timeline. */
@@ -307,6 +308,7 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
     const { anchor, x, handle } = drag.current;
     if (!handle && Math.abs(e.clientX - x) < 2) return;
     change({ ...edit, cursor: at, selection: { start: Math.min(anchor, at), end: Math.max(anchor, at) } });
+    if (handle) audition?.(at);
   }
   function zoomTo(size: number) {
     const inside = cursor >= goal.start && cursor <= goal.start + goal.size;
@@ -422,11 +424,18 @@ export function Waveform({ draft, cursor, change, paused, stop, film, stepFrame,
           {parseFloat(style.width) / 100 * width > 34 && <span className="absolute left-1 top-1 rounded bg-sky-600 px-1 text-[10px] leading-4 tabular-nums text-white">{label.text}</span>}
         </motion.div>;
       })}
-      {shownFlags.map(({ source, at, number }) => <button type="button" key={source} data-testid="editor-flag" tabIndex={-1} title={t("item.mark_at", { number, time: formatTime(at).slice(0, -4) })}
-        aria-label={t("item.mark_at", { number, time: formatTime(at).slice(0, -4) })} className="absolute top-0 z-10 h-5 w-4 -translate-x-px cursor-pointer text-[var(--tool-media)] outline-none before:absolute before:left-0 before:top-0 before:h-36 before:border-l before:border-current before:opacity-45"
+      {shownFlags.map(({ source, at, number }) => <button type="button" key={source} data-testid="editor-flag" tabIndex={-1} title={[flagLabels?.[number - 1], t("item.mark_at", { number, time: formatTime(at).slice(0, -4) })].filter(Boolean).join(" · ")}
+        aria-label={[flagLabels?.[number - 1], t("item.mark_at", { number, time: formatTime(at).slice(0, -4) })].filter(Boolean).join(" · ")} className="absolute top-0 z-10 h-5 w-4 -translate-x-px cursor-pointer text-[var(--tool-media)] outline-none before:absolute before:left-0 before:top-0 before:h-36 before:border-l before:border-current before:opacity-45"
         style={{ left: percent(at) }} onPointerDown={e => e.stopPropagation()} onClick={() => { stop(); change({ ...edit, cursor: at }); }}>
         <svg aria-hidden viewBox="0 0 12 12" className="absolute left-0 top-0 size-3 transition-transform duration-150 hover:scale-125 origin-top-left"><path d="M0 0L11 5L0 10z" fill="currentColor" /></svg>
       </button>)}
+      {extra?.map((range, i) => {
+        const a = (shape.at(range.start) - view.start) / view.size;
+        const b = (shape.at(range.end) - view.start) / view.size;
+        const style = spanAt(a, Math.max(b, a + 3 / Math.max(width, 1)));
+        return style && <div key={i} aria-hidden data-testid="trim-extra" style={style}
+          className="pointer-events-none absolute inset-y-0 border-x border-amber-500/70 bg-[repeating-linear-gradient(135deg,transparent_0_4px,rgba(245,158,11,.4)_4px_7px)]" />;
+      })}
       {edit.levels.map(level => {
         const style = spanAt((shape.at(level.start) - view.start) / view.size, (shape.at(level.end) - view.start) / view.size);
         return style && <motion.div key={level.start} data-testid="editor-level" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}

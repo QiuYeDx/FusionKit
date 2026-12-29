@@ -1,3 +1,4 @@
+import type { EditorInvitation } from '../../subtitle-studio/editor-return-contract';
 import { DEFAULT_STUDIO_TRANSCRIPTION_MODE, JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID, type StudioTranscriptionMode } from '../../subtitle-studio/transcription/japanese-asmr-contract';
 import { StudioError, type ErrorCode } from '../../subtitle-studio/domain';
 import { speechResourceIsBusy, type SpeechResourcesNotifications, type SpeechResourcesStatus } from '../../speech-resources/events';
@@ -34,6 +35,8 @@ export interface StudioTranscriptionDraft {
   readonly id: string; readonly displayName: string;
   readonly media?: LocalSubtitleAuthorizedMedia; readonly probe?: LocalSubtitleMediaProbeSummary;
   readonly audioStreamId?: string;
+  /** In-memory link only. The project identity stays in the editor process. */
+  readonly editor?: EditorInvitation;
   readonly status: 'ready' | 'error' | 'expired' | 'probing' | 'submitting' | 'submission_unknown';
   readonly error?: ErrorCode;
 }
@@ -160,6 +163,9 @@ export class StudioTranscriptionController {
   private readonly revocations = new Map<string, Revocation>();
   private readonly resourceActions = new Set<string>();
   private readonly importJobs = new Set<string>();
+  private readonly editorTasks = new Map<string, EditorInvitation>();
+  private readonly editorDocuments = new Map<string, EditorInvitation>();
+  editorFor = (documentId: string) => this.editorDocuments.get(documentId);
   private readonly autoDeviceTasks = new Set<string>();
   private readonly sourceChanged = new Set<string>();
   private readonly taskActions = new Set<string>();
@@ -240,6 +246,20 @@ export class StudioTranscriptionController {
   };
   private emit(change: Partial<StudioTranscriptionState> = {}) {
     if (this.disposed) return;
+    if (change.tasks && this.editorTasks.size) {
+      const present = new Set<string>();
+      for (const task of change.tasks) {
+        const editor = this.editorTasks.get(task.taskId);
+        if (!editor) continue;
+        present.add(task.taskId);
+        if (task.status === 'completed' && task.documentId) {
+          this.editorDocuments.set(task.documentId, editor);
+          this.editorTasks.delete(task.taskId);
+        }
+      }
+      for (const id of this.editorTasks.keys()) if (!present.has(id)) this.editorTasks.delete(id);
+      while (this.editorDocuments.size > 40) this.editorDocuments.delete(this.editorDocuments.keys().next().value!);
+    }
     this.state = Object.freeze({ ...this.state, ...change,
       resourceActions: Object.freeze([...this.resourceActions]), importJobIds: Object.freeze([...this.importJobs]), taskActions: Object.freeze([...this.taskActions]),
       autoDeviceTaskIds: Object.freeze([...this.autoDeviceTasks]), sourceChangedTaskIds: Object.freeze([...this.sourceChanged]),
@@ -503,8 +523,19 @@ export class StudioTranscriptionController {
     await this.selectMediaUsing(() => this.api().authorizeTranscriptionPaths({ paths, filesOnly: true }), undefined, admissions);
     return admissions.length === paths.length ? admissions : paths.map(() => 'failed');
   };
+  addEditorSource = async (path: string, editor: EditorInvitation): Promise<MediaAdmission | 'different_track' | undefined> => {
+    if (this.disposed || this.selection || this.state.submitting || this.state.selecting) return;
+    const answers: MediaAdmission[] = [];
+    await this.selectMediaUsing(() => this.api().authorizeTranscriptionPaths({ paths: [path], filesOnly: true }),
+      undefined, answers, editor);
+    if (answers.length !== 1) return 'failed';
+    const draft = this.state.drafts.find(d => d.editor?.token === editor.token);
+    if (draft && draft.probe?.audioTracks.find(t => t.ordinal === editor.ordinal)?.streamId !== draft.audioStreamId)
+      return 'different_track';
+    return answers[0];
+  };
   private selectMediaUsing(select: () => ReturnType<Api['selectTranscriptionMedia']>, onResult?: (result: TranscriptionMediaSelection) => void,
-    admissions?: MediaAdmission[]): Promise<void> {
+    admissions?: MediaAdmission[], editor?: EditorInvitation): Promise<void> {
     if (this.selection) return this.selection;
     if (this.disposed || this.state.submitting || this.state.selecting) return Promise.resolve();
     let selected!: ReturnType<Api['selectTranscriptionMedia']>;
@@ -512,6 +543,7 @@ export class StudioTranscriptionController {
       const result = await unwrap(selected);
       await this.start();
       if (!result) return;
+      if (editor && result.items.length !== 1) throw new StudioError('invalid_input');
       onResult?.(result);
       if (admissions) this.expireDrafts();
       const drafts = [...this.state.drafts];
@@ -525,6 +557,12 @@ export class StudioTranscriptionController {
           ?? drafts.find(draft => draft.media?.sourceKey === media.sourceKey));
         if (retained) {
           if (media && retained.media?.fileToken !== media.fileToken) this.queueRevoke(media);
+          if (editor && retained.status === 'ready') {
+            const selected = retained.probe?.audioTracks.find(t => t.ordinal === editor.ordinal);
+            if (!selected) { accepted.push('failed'); continue; }
+            // Preserve a previous explicit choice. The user may change it in Studio.
+            drafts[drafts.indexOf(retained)] = Object.freeze({ ...retained, editor, audioStreamId: retained.audioStreamId ?? selected.streamId });
+          }
           accepted.push(retained.status === 'ready' ? 'existing' : 'failed');
           continue;
         }
@@ -536,9 +574,16 @@ export class StudioTranscriptionController {
         if (drafts.length >= STUDIO_TRANSCRIPTION_MAX_FILES) { exceeded = true; if (media) this.queueRevoke(media); accepted.push('pending'); continue; }
         const probe = item.ok ? localSubtitleMediaProbeSummarySchema.parse(item.probe) : undefined;
         if (probe && probe.fileToken !== media?.fileToken) { if (media) this.queueRevoke(media); throw new StudioError('invalid_input'); }
+        const selected = editor ? probe?.audioTracks.find(t => t.ordinal === editor.ordinal) : undefined;
+        if (editor && !selected) {
+          if (media) this.queueRevoke(media);
+          accepted.push('failed');
+          continue;
+        }
         accepted.push('added');
         drafts.push(Object.freeze({ id: media?.fileToken ?? `selection-error-${++this.draftSequence}`, displayName: item.displayName,
-          ...(media ? { media: Object.freeze(media) } : {}), ...(probe ? { probe: Object.freeze(probe), audioStreamId: probe.autoSelectedStreamId } : {}),
+          ...(media ? { media: Object.freeze(media) } : {}), ...(probe ? { probe: Object.freeze(probe), audioStreamId: selected?.streamId ?? probe.autoSelectedStreamId } : {}),
+          ...(editor ? { editor } : {}),
           status: item.ok ? 'ready' : 'error', ...(!item.ok ? { error: item.error } : {}) }));
       }
       this.emit({ drafts: Object.freeze(drafts), ...(exceeded ? { error: 'limit_exceeded' as const } : {}) }); this.expireDrafts();
@@ -634,7 +679,14 @@ export class StudioTranscriptionController {
         || tasks.some(task => task.batchId !== admission.batchId)) throw new StudioError('invalid_input');
       const merged = new Map(this.state.tasks.map(task => [task.taskId, task]));
       for (const task of tasks) merged.set(task.taskId, task);
-      for (const draft of drafts) this.queueRevoke(draft.media!);
+      // The task service admits the request in file order. The main process independently
+      // checks the document's private source receipt and track before a return can be applied.
+      drafts.forEach((draft, i) => {
+        const editor = draft.editor;
+        if (editor && draft.probe?.audioTracks.some(t => t.streamId === draft.audioStreamId && t.ordinal === editor.ordinal))
+          this.editorTasks.set(tasks[i].taskId, editor);
+        this.queueRevoke(draft.media!);
+      });
       if (request.config.devicePreference === 'auto') for (const task of tasks) this.autoDeviceTasks.add(task.taskId);
       this.emit({ tasks: Object.freeze([...merged.values()]), drafts: Object.freeze(this.state.drafts.filter(draft => !ids.has(draft.id))) });
       return admission;
@@ -672,6 +724,8 @@ export class StudioTranscriptionController {
     const tasks = result.admission.tasks.map(task => Object.freeze(transcriptionTaskSummarySchema.parse(task)));
     const merged = new Map(this.state.tasks.map(task => [task.taskId, task]));
     for (const task of tasks) merged.set(task.taskId, task);
+    const editor = this.editorTasks.get(taskId);
+    if (editor && tasks.length === 1) this.editorTasks.set(tasks[0].taskId, editor);
     // The same automatic device as before, so a CPU result can still say why.
     if (!choice.devicePreference && this.autoDeviceTasks.has(taskId)) for (const task of tasks) this.autoDeviceTasks.add(task.taskId);
     this.emit({ tasks: Object.freeze([...merged.values()]) });
@@ -785,6 +839,7 @@ export class StudioTranscriptionController {
     this.unsubscribeShared?.();
     this.disposed = true; this.pollTimer?.(); this.pollTimer = undefined;
     for (const entry of this.revocations.values()) entry.timer?.();
+    this.editorTasks.clear(); this.editorDocuments.clear();
     this.subscribers.clear();
   };
 }

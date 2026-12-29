@@ -27,6 +27,10 @@ export const editSchema = z.object({
   selection: spanSchema, cursor: frame,
   gain: z.number().int().min(0).max(200), muted: z.boolean(),
   fadeIn: fadeSchema, fadeOut: fadeSchema,
+  selectionFade: z.number().int().min(0).max(MAX_FADE).optional(),
+  softenCuts: z.boolean().optional(),
+  protectedRanges: z.array(spanSchema).max(MAX_PARTS).optional(),
+  favorites: z.array(spanSchema.extend({ name: z.string().max(MAX_NAME), enabled: z.boolean() })).max(200).optional(),
   /** The volume of stretches of the source, in order and apart; 0 is silence, what is not listed is 100. */
   levels: z.array(levelSchema).max(MAX_PARTS).default([]),
   /** Starts of parts that carry on the one before (a shortened pause), so they begin no clip of their own. */
@@ -67,6 +71,8 @@ export function validEdit(edit: Edit, frames: number) {
   if (edit.stems && Object.values(edit.stems).some(stem => stem.silence.some((s, i, list) =>
     s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames))) return false;
   if (edit.levels.some((s, i, list) => s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames)) return false;
+  if (edit.favorites?.some(s => s.start >= s.end || s.end > frames)) return false;
+  if (edit.protectedRanges?.some((s, i, list) => s.start < (list[i - 1]?.end ?? 0) || s.start >= s.end || s.end > frames)) return false;
   if (edit.denoise && !validSample(edit.denoise.sample, frames)) return false;
   if (!validPaces(edit.paces, frames)) return false;
   return edit.parts.every((p, i, all) => p.start >= (all[i - 1]?.end ?? 0) && p.end > p.start && p.end <= frames)
@@ -262,7 +268,7 @@ export function editedAt(parts: Span[], source: number): number | null {
 }
 
 /** Splits at moments of the source, wherever they are still inside a clip. */
-export function splitAt(edit: Edit, sources: number[]): Edit | null {
+export function splitAt(edit: Edit, sources: number[], labels?: readonly string[]): Edit | null {
   const at = new Set(sources);
   const points = Array.from(at).sort((a, b) => a - b);
   const parts = edit.parts.flatMap(({ start, end }) => {
@@ -271,7 +277,18 @@ export function splitAt(edit: Edit, sources: number[]): Edit | null {
   });
   const glue = edit.glue.filter(joint => !at.has(joint));
   if (parts.length > MAX_PARTS || (parts.length === edit.parts.length && glue.length === edit.glue.length)) return null;
-  return withParts({ ...edit, glue }, parts, edit.cursor);
+  const result = withParts({ ...edit, glue }, parts, edit.cursor);
+  if (labels?.length) {
+    const cuts = new Set(parts.map(p => p.start));
+    const named = new Set(result.names.map(n => n.at));
+    sources.forEach((at, index) => {
+      const text = clipName(labels[index] ?? "");
+      if (text && cuts.has(at) && !named.has(at) && result.names.length < MAX_PARTS) {
+        result.names.push({ at, text }); named.add(at);
+      }
+    });
+  }
+  return result;
 }
 
 export function seam(edit: Edit) {

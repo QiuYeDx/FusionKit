@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { folderHints } from './folder-hints';
 import { performance } from 'node:perf_hooks';
 import type { ApplicationShutdownReason } from '../../app-shutdown';
 import {
@@ -220,6 +221,8 @@ export class MediaQueue {
 
   /** In the order the files were added. */
   readonly #items = new Map<string, Item>();
+  #hints = new Map<string, string>();
+  #hintsDirty = true;
   /** Items holding a slot: checking their input, then running. */
   readonly #active = new Map<string, ActiveRun>();
   readonly #gates = new Map<string, ProgressGate>();
@@ -316,7 +319,7 @@ export class MediaQueue {
         item.finishedAt ??= now;
         changed = true;
       } else if (status === 'idle') toVerify.push(item);
-      this.#items.set(item.id, item);
+      this.#hintsDirty = true; this.#items.set(item.id, item);
     }
     await Promise.all(toVerify.map(async item => {
       const code = await this.#inputs.verify(item.id);
@@ -373,6 +376,16 @@ export class MediaQueue {
     if (!result || (outputIndex === undefined && result.outputCount !== 1)) return null;
     const saved = result.outputs.find(output => output.index === (outputIndex ?? 0));
     return saved && (sizeBytes === undefined || sizeBytes === saved.sizeBytes) ? saved.path : null;
+  }
+
+  /** Recheck the exact idle source before and after decoding a bounded preview. */
+  async previewInput(id: string) {
+    const item = this.#items.get(id), input = this.#inputs.get(id);
+    if (!input || item?.state.status !== 'idle' || !item.media) return null;
+    const generation = item.generation;
+    const check = await this.#inputs.verify(id);
+    if (check === 'input_changed' || check === 'input_missing' || !this.#current(item, generation) || item.state.status !== 'idle') return null;
+    return { file: input.path, media: item.media, generation };
   }
 
   /** A finished video and its source, while both are still what the conversion read and wrote; null otherwise. */
@@ -472,7 +485,7 @@ export class MediaQueue {
         addedAt: this.#clock.now(), finishedAt: null, generation: 0,
       };
       if (source === 'recorder') item.fromRecorder = true;
-      this.#items.set(id, item);
+      this.#hintsDirty = true; this.#items.set(id, item);
       added.push(item);
       result.added.push(id);
     }
@@ -511,6 +524,8 @@ export class MediaQueue {
     const parsed = startRequestSchema.safeParse(request);
     if (!parsed.success) throw new MediaQueueError('invalid_request', 'The start request is invalid.');
     const { itemIds, output, confirmed } = parsed.data;
+    if (parsed.data.settings.task === 'compress' && parsed.data.settings.targetBytes && itemIds.length !== 1)
+      throw new MediaQueueError('invalid_request', 'A size-limited job accepts one file.');
     const result: StartResult = { started: [], skipped: [], rejected: [], needsConfirmation: null };
     const reject = (itemId: string, code: ItemFailureCode) => { result.rejected.push({ itemId, code }); };
 
@@ -640,7 +655,7 @@ export class MediaQueue {
           targets: Object.freeze([...file.targets]), confirmedLossyToLossless: true, acceptAlreadyTarget: false, order: ++this.#order,
         },
       };
-      this.#items.set(item.id, item);
+      this.#hintsDirty = true; this.#items.set(item.id, item);
       added.push(item);
       return { ok: true, id: item.id };
     });
@@ -736,9 +751,15 @@ export class MediaQueue {
     const accepted: { item: Item; order: number }[] = [];
     for (const id of itemIds) {
       const item = this.#items.get(id);
-      if (!item || !(again ? item.state.status === 'succeeded' : RETRYABLE.has(item.state.status))) continue;
+      if (!item) continue;
+      const adjustable = item.state.status === 'failed' && item.job?.settings.task === 'compress' && !!item.job.settings.targetBytes;
+      if (!(again ? item.state.status === 'succeeded' || adjustable : RETRYABLE.has(item.state.status))) continue;
       // Without the job it had, it becomes a new file of the list (`#retryOne`).
       if (again) item.job = null;
+      else if (item.job && item.result?.outputs.length) {
+        // An earlier partial result is retained. Its old replacement confirmation is not transferable.
+        item.job = { ...item.job, output: { ...item.job.output, conflict: 'number', confirmedReplace: [] } };
+      }
       item.generation++;
       item.state = { status: 'analyzing' };
       item.progress = null;
@@ -1161,7 +1182,7 @@ export class MediaQueue {
     if (this.#items.get(item.id) !== item) return false;
     this.#active.get(item.id)?.controller.abort();
     item.generation++;
-    this.#items.delete(item.id);
+    this.#hintsDirty = true; this.#items.delete(item.id);
     this.#inputs.remove(item.id);
     this.#closeGate(item.id);
     return true;
@@ -1243,14 +1264,27 @@ export class MediaQueue {
     try { this.#emitTarget(event); } catch (error) { this.#log('A media converter event could not be delivered.', error); }
   }
 
+  #refreshHints() {
+    if (!this.#hintsDirty) return [];
+    const old = this.#hints;
+    const entries = [...this.#items.values()];
+    this.#hints = folderHints(entries.flatMap(({ id }) => {
+      const input = this.#inputs.get(id);
+      return input ? [{ id, path: input.path }] : [];
+    }));
+    this.#hintsDirty = false;
+    return entries.filter(item => old.get(item.id) !== this.#hints.get(item.id));
+  }
+
   #changed(items: readonly Item[], removed: readonly string[] = [], options: { persist?: boolean } = {}) {
     if (!items.length && !removed.length) return;
-    const unique = [...new Set(items)].filter(item => this.#items.get(item.id) === item);
+    const unique = [...new Set([...items, ...this.#refreshHints()])].filter(item => this.#items.get(item.id) === item);
     this.#emit({ kind: 'items', items: unique.map(item => this.#summary(item)), removed: [...removed] });
     if (options.persist !== false) this.#store.schedule();
   }
 
   #summary(item: Item): ItemSummary {
+    this.#refreshHints();
     const input = this.#inputs.get(item.id);
     const job = item.job;
     return {
@@ -1258,6 +1292,7 @@ export class MediaQueue {
       ...(item.fromRecorder ? { fromRecorder: true as const } : {}),
       displayName: input?.displayName || '—',
       folderName: input?.folderName ?? '',
+      ...this.#hints.has(item.id) && { folderHint: this.#hints.get(item.id) },
       media: item.media,
       state: item.state,
       job: job && {

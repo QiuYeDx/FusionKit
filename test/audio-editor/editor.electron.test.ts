@@ -1,9 +1,10 @@
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { readFile, readdir, rename } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import { createTestRun } from '../support/testRun';
-import { MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, setWindowSize, settle, stubDialogs } from '../media-converter/helpers/media-ui';
+import { BUNDLED_FFMPEG, MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, setAppearance, setWindowSize, settle, stubDialogs } from '../media-converter/helpers/media-ui';
 import { parseWavHeader } from '../../electron/main/audio-recorder/wav';
 
 const route = '/tools/media/editor';
@@ -79,6 +80,30 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       expect(await id('start').inputValue()).toMatch(/^00:0[56]/);
       await time('start', '8');
       await time('end', '00:11.000');
+      await id('fine').click();
+      await id('start-later').click();
+      expect(await id('start').inputValue()).toBe('00:08.010');
+      await id('start-earlier').click();
+      expect(await id('start').inputValue()).toBe('00:08.000');
+      await id('selection-fade').click();
+      await page.getByRole('option', { name: '50 ms', exact: true }).click();
+      await id('undo').click();
+      await id('fine').click();
+      await id('loop').click();
+      expect(await id('loop').getAttribute('aria-pressed')).toBe('true');
+      await id('loop').click();
+      await page.getByTestId('audio-versions').click();
+      await page.getByTestId('version-name').fill('完整旁白');
+      await page.getByTestId('version-create').click();
+      await page.getByTestId('version-restore').waitFor();
+      await page.keyboard.press('Escape');
+      await id('keep').click();
+      expect(await id('duration').innerText()).toBe('00:03.000');
+      await page.getByTestId('audio-versions').click();
+      await page.getByTestId('version-restore').click();
+      await page.getByTestId('version-confirm').click();
+      await expect.poll(() => id('duration').innerText()).toBe('00:24.000');
+      expect(await id('start').inputValue()).toBe('00:08.000');
       await shot('editor');
       await id('preview').click();
       await expect.poll(() => id('cursor').innerText()).toMatch(/^00:08\./);
@@ -112,6 +137,10 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await id('delete').click();
       await id('undo').click();
       await id('redo').click();
+      const custom = page.getByTestId('export-name');
+      await custom.fill('片?头/试剪.wav');
+      expect(await page.getByTestId('export-planned-name').innerText()).toBe('片头试剪.wav');
+      await custom.clear();
       await id('export').click();
       await id('output').waitFor();
       const copy = path.join(path.dirname(file), '旁白-剪辑.wav');
@@ -320,6 +349,44 @@ describe.runIf(enabled)('audio editor in Electron', () => {
     } finally { await media.close(); }
   }, 100000);
 
+  it.runIf(process.env.FUSIONKIT_MEDIA_ACCEPTANCE === '1')('decodes both named pieces in all five audio formats in the right order', async () => {
+    const run = await createTestRun(path.resolve('test-results/audio-editor'), 'formats-');
+    const file = await makeMedia(run, '两句.wav', [...lavfi.tone({ seconds: 2 }), ...lavfi.tone({ seconds: 4, frequency: 880 }),
+      '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1', '-c:a', 'pcm_s16le']);
+    const original = await readFile(file);
+    const media = await launchMediaApp({ run, size: { width: 1180, height: 880 } });
+    const { page } = media;
+    const id = (key: string) => page.getByTestId('editor-' + key);
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await dropFiles(page, '[data-testid=editor-picker]', [file]);
+      await id('end').fill('2'); await id('end').press('Enter');
+      await id('split').click();
+      await pick(page, 'scope', '按片段分别保存');
+      for (const [index, name] of ['开场', '答复'].entries()) {
+        const label = id('piece-name').nth(index);
+        await label.fill(name);
+        await label.press('Enter');
+      }
+      for (const format of ['WAV', ...formats]) {
+        await pick(page, 'format', new RegExp(format));
+        await id('export').click();
+        const names = ['两句-剪辑-01 开场', '两句-剪辑-02 答复'].map(base => base + '.' + format.toLowerCase());
+        await expect.poll(() => id('output').getByRole('status').getAttribute('title'), { timeout: 30_000 }).toBe(names.join('\n'));
+        for (const [index, name] of names.entries()) {
+          const samples = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-xerror', '-i', path.join(path.dirname(file), name),
+            '-ac', '1', '-ar', '48000', '-f', 's16le', 'pipe:1'], { timeout: 20_000, windowsHide: true });
+          expect(Math.abs(samples.length / 96000 - (index === 0 ? 2 : 4))).toBeLessThan(0.05);
+          let hz = 0;
+          for (let i = 48000; i < 144000; i += 2) if (samples.readInt16LE(i) > 0 && samples.readInt16LE(i - 2) <= 0) hz++;
+          expect(Math.abs(hz - (index === 0 ? 440 : 880))).toBeLessThanOrEqual(4);
+        }
+      }
+      expect((await readFile(file)).equals(original)).toBe(true);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 180_000);
+
   it('shortens long pauses, sets the volume of a selection and saves named clips', async () => {
     const run = await createTestRun(path.resolve('test-results/audio-editor'), 'pauses-');
     // Speech in 0-4, 6-10 and 13-16 s over a faint room tone.
@@ -362,6 +429,11 @@ describe.runIf(enabled)('audio editor in Electron', () => {
       await pick(page, 'scope', '按片段分别保存');
       await id('piece-name').last().fill('回答/一');
       await id('piece-name').last().press('Enter');
+      await expect.poll(() => id('piece').last().innerText()).toContain('访谈-剪辑-02 回答一.wav');
+      // The compact timeline deliberately hides the clip list while editing the name in the export panel.
+      await settle(page);
+      if (await id('undock').isVisible()) await id('undock').click();
+      await id('clip').last().waitFor({ state: 'visible' });
       await expect.poll(() => id('clip').last().innerText()).toContain('回答一');
       await pick(page, 'format', /MP3/);
       await pick(page, 'bitrate', '128 kbps');

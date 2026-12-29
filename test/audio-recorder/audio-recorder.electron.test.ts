@@ -170,6 +170,41 @@ async function press(app: ElectronApplication, number: 9 | 10 | 11 | 12, { regis
 }
 
 describe.runIf(RECORDER_E2E && process.platform === 'win32')('audio recorder (Electron)', () => {
+  it('registers the recorder in an empty Windows profile and restores a chosen directory on restart', async () => {
+    const run = await createTestRun(ARTIFACTS, 'empty-home-');
+    const directory = path.join(run, 'chosen-audio');
+    await mkdir(directory);
+    const options = { run, emptyWindowsHome: true, fakeAudioInput: true };
+    let media = await launchMediaApp(options);
+    const ready = async () => {
+      await setAppearance(media.page, { theme: 'light', language: 'zh', route: ROUTE });
+      await media.page.waitForSelector('[data-testid=audio-recorder][data-load=ready]', { timeout: 15_000 });
+      await media.page.waitForSelector('[data-testid=recorder-panel][data-phase=idle]');
+    };
+    const folder = () => media.page.evaluate(async () => {
+      const response = await window.audioRecorder!.getSnapshot();
+      if (!response.ok) throw new Error(response.error.code);
+      return response.value.outputDirectory;
+    });
+    try {
+      await ready();
+      expect(await folder()).toMatchObject({ displayName: 'FusionKit 录音', isDefault: true });
+      await stubDialogs(media.app, { directory });
+      await media.page.locator('[data-slot=tool-config-panel] button[aria-label="选择保存文件夹"]').click();
+      const chosen = { displayName: 'chosen-audio', isDefault: false };
+      await expect.poll(folder).toMatchObject(chosen);
+      expect(media.errors).toEqual([]);
+      await media.close();
+      media = await launchMediaApp(options);
+      await ready();
+      expect(await folder()).toMatchObject(chosen);
+      await media.page.getByTestId('recorder-output-reset').click();
+      await expect.poll(folder).toMatchObject({ displayName: 'FusionKit 录音', isDefault: true });
+      expect(await readdir(directory)).toEqual([]);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 90_000);
+
   it('locates the same recording from both notifications and converts it independently of a video', async () => {
     process.env.FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic';
     const run = await createTestRun(ARTIFACTS, 'handoff-');

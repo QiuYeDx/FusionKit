@@ -3,6 +3,7 @@ import { access, copyFile, mkdir, realpath, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe } from 'vitest';
+import { BUNDLED_FFMPEG } from './bundled-paths';
 import { _electron as electron, type ElectronApplication, type JSHandle, type Page } from 'playwright/test';
 import type { BrowserWindow } from 'electron';
 import {
@@ -91,8 +92,12 @@ export interface MediaApp {
 
 export interface LaunchOptions {
   run: string;
+  /** Limit the DPI override to this temporary Electron process. */
+  deviceScaleFactor?: 1.25 | 1.5;
   /** Chromium virtual input only. Avoid touching the user's devices in recorder tests. */
   fakeAudioInput?: boolean;
+  /** Test a first launch with no OS music directory. Limited to this run's Windows child. */
+  emptyWindowsHome?: boolean;
   /** The profile folder in the run (`--user-data-dir`); launching again with the same one keeps the queue. */
   profile?: string;
   switches?: MediaSwitches;
@@ -111,11 +116,17 @@ Object.defineProperty(process, "platform", { value: "linux", configurable: true,
 `;
 
 export async function launchMediaApp(options: LaunchOptions): Promise<MediaApp> {
+  const env = mediaEnv(options.switches);
+  if (options.emptyWindowsHome && process.platform === 'win32') {
+    env.USERPROFILE = path.join(options.run, 'empty-home');
+    await mkdir(env.USERPROFILE, { recursive: true });
+  }
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${path.join(options.run, options.profile ?? 'profile')}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+      ...(options.deviceScaleFactor ? ['--force-device-scale-factor=' + options.deviceScaleFactor] : []),
       ...(options.fakeAudioInput ? ['--use-fake-device-for-media-stream'] : [])],
     cwd: process.cwd(),
-    env: mediaEnv(options.switches),
+    env,
   });
   try {
     const mainLog: string[] = [];
@@ -395,10 +406,7 @@ export async function dropVirtualFiles(page: Page, target: string, files: { name
 
 /** The platforms with media tools: the audio editor, the video trimmer and their tests run on both. */
 export const MEDIA_TOOLS_HOST = process.platform === 'win32' || (process.platform === 'darwin' && process.arch === 'arm64');
-export const BUNDLED_FFMPEG = path.resolve(process.platform === 'darwin'
-  ? 'build/media-tools-resources/media-tools/ffmpeg'
-  : 'build/subtitle-studio-resources/transcription/win-x64/media/ffmpeg.exe');
-export const BUNDLED_FFPROBE = path.join(path.dirname(BUNDLED_FFMPEG), process.platform === 'darwin' ? 'ffprobe' : 'ffprobe.exe');
+export { BUNDLED_FFMPEG, BUNDLED_FFPROBE } from './bundled-paths';
 const FFMPEG_DEADLINE_MS = 60_000;
 
 /** lavfi sources: 2 s at most and 640×360 at most unless a test needs otherwise. */

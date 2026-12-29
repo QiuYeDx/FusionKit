@@ -88,7 +88,26 @@ export function cueSelection(parts: Span[], cue: Span, frames?: ArrayLike<number
   return { start, end: start + duration(kept) };
 }
 
-export type Scope = "all" | "selection" | "split";
+export type Scope = "all" | "selection" | "split" | "favorites";
+export type Favorite = NonNullable<Edit["favorites"]>[number];
+
+export function addFavorites(edit: Edit, areas: Span[]) {
+  const favorites = [...(edit.favorites ?? [])];
+  for (const { start, end } of areas) {
+    if (end <= start || favorites.some(s => s.start === start && s.end === end)) continue;
+    favorites.push({ start, end, name: "", enabled: true });
+    if (favorites.length > MAX_FILES) return null;
+  }
+  return { ...edit, favorites: favorites.sort((a, b) => a.start - b.start || a.end - b.end) };
+}
+
+export function favoriteClips(edit: Pick<Edit, "parts" | "favorites">) {
+  return (edit.favorites ?? []).flatMap((favorite, index) => {
+    if (!favorite.enabled) return [];
+    const range = cueSelection(edit.parts, favorite);
+    return range ? [{ ...range, index, name: favorite.name, source: favorite }] : [];
+  }).sort((a, b) => a.start - b.start || a.end - b.end);
+}
 export type Mode = "exact" | "copy";
 export type Index = { frames: Float64Array; keys: number[] };
 export function nearest(frames: ArrayLike<number>, at: number) {
@@ -134,7 +153,7 @@ export function copyIssue(project: { unsafeKeys: number[]; audioTracks: { index:
 /** The most files one export makes. */
 export const MAX_FILES = 200;
 export function planCuts(edit: Edit, scope: Scope, mode: Mode, keys: number[], total: number) {
-  const files = (scope === "selection" ? [edit.selection] : scope === "split" ? clips(edit) : [{ start: 0, end: duration(edit.parts) }])
+  const files = (scope === "selection" ? [edit.selection] : scope === "split" ? clips(edit) : scope === "favorites" ? favoriteClips(edit) : [{ start: 0, end: duration(edit.parts) }])
     .map(({ start, end }) => mergeSpans(slice(edit.parts, start, end)));
   // A copy cannot join what is apart, and a clip may hold shortened pauses.
   if (files.length > MAX_FILES || files.some(parts => !parts.length || (mode === "copy" && parts.length > 1)) || (mode === "copy" && !keys.length)) return [];
@@ -189,6 +208,15 @@ export function reviewCount(cues: Cue[], parts: Span[]) {
   if (counts.size >= 256) counts.delete(counts.keys().next().value!);
   counts.set(key, count);
   return count;
+}
+
+/** Exactly the non-empty SRT condition of mappedFiles, without building all text and mappings. */
+export function hasMappedCues(cues: Cue[], parts: Span[]) {
+  const { starts, maxEnds } = cueIndex(cues);
+  return parts.some(part => {
+    const last = lowerBound(starts, part.end) - 1;
+    return part.start < part.end && last >= 0 && maxEnds[last] > part.start;
+  });
 }
 
 function timestamp(ms: number) {

@@ -44,6 +44,8 @@ export const defaultFormatFor = (platform: string): RecordingFormat => platform 
 export const SILENCE_STOP_SECONDS = [10, 30, 60, 180, 300] as const;
 export type SilenceStopSeconds = (typeof SILENCE_STOP_SECONDS)[number];
 export const MAX_DURATION_MINUTES = [5, 15, 30, 60, 90, 120, 180] as const;
+export const PART_MINUTES = [15, 30, 60, 120, 180] as const;
+export type PartMinutes = (typeof PART_MINUTES)[number];
 export type MaxDurationMinutes = (typeof MAX_DURATION_MINUTES)[number];
 /** Why a recording ended without being asked to: nothing is lost, so this is not a warning. */
 export const AUTO_STOP_REASONS = ['silence', 'duration'] as const;
@@ -133,7 +135,10 @@ export type Gap = z.infer<typeof gapSchema>;
 /** Moments the user marked while recording, in ms of the recording, in order. */
 export const MAX_MARKS = 500;
 export const marksSchema = z.array(z.number().int().nonnegative()).max(MAX_MARKS);
+export const markLabelsSchema = z.array(z.string().max(40).regex(/^[^\u0000-\u001f\u007f]*$/)).max(MAX_MARKS);
+export type StorageBudget = { temporary: number; destination: number; shared: boolean };
 export const recordingItemSchema = z.object({
+  markLabels: markLabelsSchema.optional(),
   marks: marksSchema.optional(),
   needsMixChoice: z.boolean().optional(),
   canRename: z.boolean().optional(),
@@ -215,8 +220,10 @@ export type ShortcutsState = z.infer<typeof shortcutsStateSchema>;
 export const recorderSnapshotSchema = z.object({
   /** Those of the running recording. */
   activeMarks: marksSchema.optional(),
+  partNumber: z.number().int().positive().optional(),
   mix: mixSchema.optional(),
   testingInput: z.boolean().optional(),
+  testEnded: z.boolean().optional(),
   inputLabel: z.string().max(256).optional(),
   /** Strictly increasing; a snapshot older than the one already applied is dropped. */
   revision: z.number().int().nonnegative(),
@@ -265,10 +272,11 @@ export const startRequestSchema = z.object({
   silenceStopSec: z.literal(SILENCE_STOP_SECONDS).nullable().optional(),
   /** Ends once this much has been recorded (pauses do not count). */
   maxDurationMin: z.literal(MAX_DURATION_MINUTES).nullable().optional(),
+  partMinutes: z.literal(PART_MINUTES).optional(),
   /** The localized start of the file name (`Recording`, `录音`); the main process adds the time and removes unsafe characters. */
   namePrefix: z.string().min(1).max(40),
 }).strict();
-export type StartRequest = { mix?: Mix; inputId?: string; format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string;
+export type StartRequest = { partMinutes?: PartMinutes; mix?: Mix; inputId?: string; format: RecordingFormat; bitrateKbps: BitrateKbps; excludeOwnAudio: boolean; preventSleep: boolean; namePrefix: string;
   channels?: 1 | 2; startOnSound?: boolean; silenceStopSec?: SilenceStopSeconds | null; maxDurationMin?: MaxDurationMinutes | null };
 
 /**
@@ -293,7 +301,9 @@ const emptyRequestSchema = z.object({}).strict();
 export const RECORDING_NAME_MAX = 120;
 export const recorderRequestSchemas = {
   listInputs: emptyRequestSchema,
-  testInput: z.object({ inputId: inputIdSchema }).strict(),
+  testInput: z.object({ inputId: inputIdSchema, mix: mixSchema.optional(), excludeOwnAudio: z.boolean().optional() }).strict(),
+  storageBudget: emptyRequestSchema,
+  editMarks: idRequestSchema.extend({ marks: marksSchema, labels: markLabelsSchema, expected: marksSchema, expectedLabels: markLabelsSchema }),
   stopInputTest: emptyRequestSchema,
   getSnapshot: emptyRequestSchema,
   start: startRequestSchema,
@@ -310,7 +320,7 @@ export const recorderRequestSchemas = {
   open: idRequestSchema,
   listen: idRequestSchema,
   rename: idRequestSchema.extend({ name: z.string().min(1).max(RECORDING_NAME_MAX) }),
-  transcriptionSource: idRequestSchema,
+  transcriptionSource: idRequestSchema.extend({ role: z.enum(roles).optional() }),
   openPrivacySettings: emptyRequestSchema,
   openInConverter: idRequestSchema,
   trashRecording: idRequestSchema.extend({ tracks: z.array(z.enum(roles)).max(2).optional() }),
@@ -326,6 +336,8 @@ export type RecorderMethod = keyof typeof recorderRequestSchemas;
 export interface RecorderValues {
   listInputs: InputDevice[];
   testInput: Record<string, never>;
+  storageBudget: StorageBudget | null;
+  editMarks: Record<string, never>;
   stopInputTest: Record<string, never>;
   getSnapshot: RecorderSnapshot;
   start: Record<string, never>;
@@ -367,7 +379,9 @@ export interface RecorderApi {
   readonly platform: RecorderPlatform;
   readonly formats: readonly RecordingFormat[];
   listInputs(): Promise<RecorderResult<InputDevice[]>>;
-  testInput(request: { inputId: string }): Promise<RecorderResult<RecorderValues['testInput']>>;
+  testInput(request: { inputId: string; mix?: Mix; excludeOwnAudio?: boolean }): Promise<RecorderResult<RecorderValues['testInput']>>;
+  storageBudget(): Promise<RecorderResult<StorageBudget | null>>;
+  editMarks(request: z.infer<typeof recorderRequestSchemas.editMarks>): Promise<RecorderResult<Record<string, never>>>;
   stopInputTest(): Promise<RecorderResult<RecorderValues['stopInputTest']>>;
   getSnapshot(): Promise<RecorderResult<RecorderSnapshot>>;
   start(request: StartRequest): Promise<RecorderResult<RecorderValues['start']>>;
@@ -385,7 +399,7 @@ export interface RecorderApi {
   open(request: { id: string }): Promise<RecorderResult<RecorderValues['open']>>;
   listen(request: { id: string }): Promise<RecorderResult<RecorderValues['listen']>>;
   rename(request: { id: string; name: string }): Promise<RecorderResult<RecorderValues['rename']>>;
-  transcriptionSource(request: { id: string }): Promise<RecorderResult<RecorderValues['transcriptionSource']>>;
+  transcriptionSource(request: { id: string; role?: Role }): Promise<RecorderResult<RecorderValues['transcriptionSource']>>;
   /** macOS: the pane where the system sound is allowed. */
   openPrivacySettings(): Promise<RecorderResult<RecorderValues['openPrivacySettings']>>;
   openInConverter(request: { id: string }): Promise<RecorderResult<RecorderValues['openInConverter']>>;

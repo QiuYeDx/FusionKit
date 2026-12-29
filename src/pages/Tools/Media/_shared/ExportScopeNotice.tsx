@@ -31,10 +31,10 @@ export function focusEditorControl(selector: string) {
   target?.focus({ preventScroll: true });
 }
 
-export function ExportScopeNotice({ issue, reset }: { issue: "selection" | "pieces"; reset: () => void }) {
+export function ExportScopeNotice({ issue, reset }: { issue: "selection" | "pieces" | "favorites"; reset: () => void }) {
   const { t } = useTranslation("recorder");
   return <div role="status" data-testid="export-scope-issue" className="flex flex-wrap items-center gap-2 pt-2 text-xs text-amber-700 dark:text-amber-400">
-    <span>{issue === "selection" ? t("export.selectionLost") : t("export.piecesLost")}</span>
+    <span>{issue === "selection" ? t("export.selectionLost") : issue === "favorites" ? t("favorites.empty") : t("export.piecesLost")}</span>
     <Button size="sm" variant="outline" className="text-foreground" onClick={() => focusEditorControl('[data-testid="editor-start"]')}>
       {issue === "selection" ? t("export.reselect") : t("editor.back_to_timeline")}
     </Button>

@@ -16,7 +16,7 @@ import { encodeWithAfconvert } from './mac-encoder';
 import { HostFrameSource, isCaptureWindow } from './host';
 import { createRecorderHandlers, recorderEventSenders, registerRecorderIpc, type RecorderIpc } from './ipc';
 import { RecorderService } from './service';
-import { createPreferenceSettings, createShortcutSettings, OutputDirectorySetting } from './settings';
+import { createPreferenceSettings, createShortcutSettings, defaultRecordingDirectory, OutputDirectorySetting } from './settings';
 import { RecorderShortcuts, type GlobalShortcutLike } from './shortcuts';
 import type { PcmFrameSource } from './source';
 import { SessionStore } from './store';
@@ -95,7 +95,10 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
 
   const root = path.join(options.userDataPath, 'audio-recorder');
   const store = new SessionStore(path.join(root, 'sessions'));
-  const settings = new OutputDirectorySetting({ file: path.join(root, 'settings.json'), defaultDirectory: path.join(app.getPath('music'), 'FusionKit 录音') });
+  const settings = new OutputDirectorySetting({
+    file: path.join(root, 'settings.json'),
+    defaultDirectory: defaultRecordingDirectory(() => app.getPath('music')),
+  });
   const shortcutSettings = createShortcutSettings(path.join(root, 'shortcuts.json'));
   const preferences = createPreferenceSettings(path.join(root, 'preferences.json'), platform);
   let commands: RecorderCommands | undefined;
@@ -138,7 +141,7 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
   const unserve = serveMedia(MEDIA, async id => {
     const file = service.publishedPath(id);
     // Not through a link: the page may only read what the recorder wrote.
-    if (!file || !(await lstat(file)).isFile()) throw new Error('No such recording');
+    if (!file || !(await lstat(file)).isFile() || service.capturing) throw new Error('No such recording');
     return file;
   });
   let stopping: Promise<void> | undefined;
@@ -150,6 +153,6 @@ export function registerAudioRecorder(options: RegisterAudioRecorderOptions): Au
     catch (error) { log('The audio recorder did not shut down cleanly.', error); }
     finally { appMute?.dispose(); await source.stop().catch(() => undefined); }
   })();
-  return { ready, publishedMix: id => service.publishedMix(id), publishedPath: id => service.publishedPath(id), capturing: () => !!service.snapshot().activeId,
+  return { ready, publishedMix: id => service.publishedMix(id), publishedPath: id => service.publishedPath(id), capturing: () => service.capturing,
     keepsAppSilent: () => service.keepsAppSilent, shutdown };
 }

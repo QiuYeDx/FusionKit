@@ -9,7 +9,7 @@ import { DocumentRepository } from './document-repository';
 import { readSubtitleWithSource } from './input-service';
 import { resolveDroppedInputPaths, resolveDroppedSubtitlePaths, type SubtitleInputSelection } from './drop-input-service';
 import { selectTranslationTasks } from './translation-overview';
-import { SourceLocationService } from './source-location-service';
+import { sameSourcePath, verifySourceLocation, SourceLocationService } from './source-location-service';
 import { CueMediaService } from './cue-media-service';
 import { CueAudioClipper, readCueAudio } from './cue-audio-clip';
 import { recognizeCue } from './cue-recognize-service';
@@ -553,6 +553,23 @@ export function registerSubtitleStudio(sharedResources?: SpeechResourceService, 
     });
   }
   return {
+    /** A tool may read an opened document only for the exact media it already owns. */
+    async forEditor(sender: WebContents, documentId: string, file: string) {
+      const owner = owners.get(sender.id);
+      const guard = () => {
+        if (closed || !owner || sender.isDestroyed() || owner.sender !== sender ||
+            owners.get(sender.id) !== owner || !owner.documents.has(documentId)) throw new StudioError('access_denied');
+      };
+      guard();
+      const receipt = await repository.readSourceLocation(documentId);
+      const capture = receipt?.capture;
+      if (capture?.origin !== 'input' || !sameSourcePath(capture.inputPath, file)) throw new StudioError('access_denied');
+      await verifySourceLocation(capture);
+      const document = await repository.read(documentId);
+      guard();
+      if (document.schemaVersion !== 2) throw new StudioError('invalid_input');
+      return document;
+    },
     attach(sender: WebContents) {
       if (closed || allowed.has(sender.id)) return;
       allowed.add(sender.id);

@@ -14,7 +14,10 @@ describe('frames of a conversion to compare', () => {
     expect(source).toContain('file:/a/in.mov -map 0:2 ');
     expect(output).toContain('-ss 0.980000');
     expect(output).toContain('file:/a/out.mp4 -map 0:V:0 ');
-    for (const args of [source, output]) expect(args).toContain('in_color_matrix=bt709');
+    for (const args of [source, output]) {
+      expect(args).toContain('in_color_matrix=bt709');
+      expect(args).toContain('format=rgb24,setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=gbr');
+    }
     await text('source', '1010');
     expect(run).toHaveBeenCalledTimes(2);
   });

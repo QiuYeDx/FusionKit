@@ -1,4 +1,75 @@
 {
+  "manualTracks": {
+    "count": "已为 {{amount}} 份素材手选音轨。它们会单独开始，不受批量设置影响。",
+    "reset": "改用批量设置"
+  },
+  "limitInput": {
+    "invalid": "请输入 1 到 4000 之间的整数。",
+    "changed": "检查期间设置有变，请确认后重新开始。"
+  },
+  "trial": {
+    "open": "试压一段",
+    "sample": "样片",
+    "description": "挑一段运动或暗场画面，按当前设置试压。只生成临时样片，关闭后清理。",
+    "start": "起点（0 至 {{max}} 秒）",
+    "encode": "试压 {{seconds}} 秒",
+    "estimate": "拖动分界线对比画质。整片大小按这段画面的码率粗估，实际结果可能超出区间。",
+    "elapsed": "编码用时 {{seconds}} 秒",
+    "range": "整片约 {{low}} – {{high}}",
+    "failed": "试压未完成。换一段画面或降低分辨率再试。"
+  },
+  "limit": {
+    "toggle": "限制文件大小",
+    "hint": "单个 SDR 视频，一条音轨。输出 MP4（H.264 + AAC）。超限最多自动重试一次，画质取决于时长和内容。",
+    "size": "上限（1–4000 MB）",
+    "single": "限制大小时，请在队列中单独开始一项。",
+    "budget": "≤ {{mb}} MB · 视频 {{video}} kb/s · 音频 {{audio}} kb/s",
+    "alreadyFits": "原文件已符合上限，重新编码可能让文件变大。",
+    "small": "码率不足。请降低分辨率、缩短时长或调高上限。",
+    "unsupported": "需要时长已知、仅含一条音轨的 SDR 视频。也可以关闭大小限制。",
+    "over": "仍超过上限，未保存。请调高上限或降低分辨率。",
+    "adjust": "返回待处理并调整"
+  },
+  "tracks": {
+    "separate": "单独提取所选音轨，不随批量任务开始。",
+    "default": "恢复默认音轨",
+    "specify": "指定音轨",
+    "language": "任意语言",
+    "channels": "任意声道",
+    "waiting": "仅批量提取唯一匹配项。{{amount}} 份素材待逐项选择。",
+    "choose": "请勾选要提取的音轨",
+    "ambiguous": "匹配到多个音轨，请选择",
+    "none": "没有匹配项，请手动选择",
+    "from": "试听起点",
+    "preview": "试听 6 秒",
+    "blocked": "录音时无法试听",
+    "failed": "无法试听，请检查素材和起点。",
+    "start": "提取所选 ({{amount}})"
+  },
+  "bulk": {
+    "all": "全部",
+    "pending": "待处理",
+    "active": "进行中",
+    "attention": "需处理",
+    "done": "已完成",
+    "search": "搜索文件或目录",
+    "searchHint": "搜索队列",
+    "select": "多选",
+    "close": "退出多选",
+    "chosen": "已选 {{chosen}} / {{shown}}",
+    "start": "开始所选 ({{amount}})",
+    "retry": "重试 ({{amount}})",
+    "stop": "取消所选 ({{amount}})",
+    "remove": "移除记录 ({{amount}})",
+    "kept": "已保存的 {{amount}} 份成品会保留，重试时同名文件自动编号。",
+    "scope": "显示 {{shown}} / {{total}} 项。“全部”和“清除已完成”仍作用于整个队列。",
+    "reset": "重置筛选",
+    "cancel": "返回",
+    "confirm": "确认",
+    "removeHint": "仅从队列移除所选记录。原文件和已保存的成品会保留。",
+    "cancelHint": "停止选中的 {{count}} 个任务。已经保存的成品不受影响。",
+    "affected": "已处理 {{amount}} 项"
+  },
   "title": "音视频转换",
   "description": "压缩视频、转换格式、提取音频，全程在本机完成，文件不会上传。",
   "unsupported": {
@@ -242,6 +313,7 @@
       "input_changed": "输入已变化"
     },
     "phase": {
+      "correcting": "按大小上限重新编码",
       "preparing": "准备中",
       "encoding": "编码中",
       "pass1": "第 1 遍",

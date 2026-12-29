@@ -1,4 +1,75 @@
 {
+  "manualTracks": {
+    "count": "已為 {{amount}} 份素材手選音軌。這些檔案會單獨開始，不受批次設定影響。",
+    "reset": "改用批次設定"
+  },
+  "limitInput": {
+    "invalid": "請輸入 1 到 4000 之間的整數。",
+    "changed": "檢查期間設定有變，請確認後重新開始。"
+  },
+  "trial": {
+    "open": "試壓一段",
+    "sample": "樣片",
+    "description": "挑一段動態或暗場畫面，按目前設定試壓。只產生暫存樣片，關閉後清理。",
+    "start": "起點（0 至 {{max}} 秒）",
+    "encode": "試壓 {{seconds}} 秒",
+    "estimate": "拖動分界線比較畫質。整片大小按這段畫面的位元率粗估，實際結果可能超出區間。",
+    "elapsed": "編碼用時 {{seconds}} 秒",
+    "range": "整片約 {{low}} – {{high}}",
+    "failed": "試壓未完成。換一段畫面或降低解析度再試。"
+  },
+  "limit": {
+    "toggle": "限制檔案大小",
+    "hint": "單個 SDR 影片，一條音軌。輸出 MP4（H.264 + AAC）。超限最多自動重試一次，畫質取決於時長和內容。",
+    "size": "上限（1–4000 MB）",
+    "single": "限制大小時，請在佇列中單獨開始一項。",
+    "budget": "≤ {{mb}} MB · 影片 {{video}} kb/s · 音訊 {{audio}} kb/s",
+    "alreadyFits": "原始檔已符合上限，重新編碼可能讓檔案變大。",
+    "small": "位元率不足。請降低解析度、縮短時長或調高上限。",
+    "unsupported": "需要時長已知、僅含一條音軌的 SDR 影片。也可以關閉大小限制。",
+    "over": "仍超過上限，未儲存。請調高上限或降低解析度。",
+    "adjust": "回到待處理並調整"
+  },
+  "tracks": {
+    "separate": "單獨擷取所選音軌，不隨批次工作開始。",
+    "default": "恢復預設音軌",
+    "specify": "指定音軌",
+    "language": "任意語言",
+    "channels": "任意聲道",
+    "waiting": "僅批次擷取唯一符合項目。{{amount}} 份素材待逐項選擇。",
+    "choose": "請勾選要擷取的音軌",
+    "ambiguous": "符合多個音軌，請選擇",
+    "none": "沒有符合項目，請手動選擇",
+    "from": "試聽起點",
+    "preview": "試聽 6 秒",
+    "blocked": "錄音時無法試聽",
+    "failed": "無法試聽，請檢查素材和起點。",
+    "start": "擷取所選 ({{amount}})"
+  },
+  "bulk": {
+    "all": "全部",
+    "pending": "待處理",
+    "active": "進行中",
+    "attention": "需處理",
+    "done": "已完成",
+    "search": "搜尋檔案或目錄",
+    "searchHint": "搜尋佇列",
+    "select": "多選",
+    "close": "結束多選",
+    "chosen": "已選 {{chosen}} / {{shown}}",
+    "start": "開始所選 ({{amount}})",
+    "retry": "重試 ({{amount}})",
+    "stop": "取消所選 ({{amount}})",
+    "remove": "移除記錄 ({{amount}})",
+    "kept": "已儲存的 {{amount}} 份成品會保留，重試時同名檔案自動編號。",
+    "scope": "顯示 {{shown}} / {{total}} 項。「全部」和「清除已完成」仍作用於整個佇列。",
+    "reset": "重設篩選",
+    "cancel": "返回",
+    "confirm": "確認",
+    "removeHint": "僅從佇列移除所選記錄。原始檔和已儲存的成品會保留。",
+    "cancelHint": "停止選取的 {{count}} 個工作。已儲存的成品不受影響。",
+    "affected": "已處理 {{amount}} 項"
+  },
   "title": "影音轉換",
   "description": "壓縮影片、轉換格式、擷取音訊，全程在本機完成，檔案不會上傳。",
   "unsupported": {
@@ -242,6 +313,7 @@
       "input_changed": "輸入已變更"
     },
     "phase": {
+      "correcting": "依大小上限重新編碼",
       "preparing": "準備中",
       "encoding": "編碼中",
       "pass1": "第 1 遍",

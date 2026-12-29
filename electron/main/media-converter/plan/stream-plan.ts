@@ -1,3 +1,6 @@
+import { sizeBudget } from '../../../../src/media-converter/size-target';
+import { withSizeBudget } from './size-target';
+import { selectedTracks } from '../../../../src/media-converter/track-selection';
 import type {
   AudioStreamInfo, CompressCodec, ConversionSettings, ConversionTask, CoverStreamInfo, EncoderId, MediaDemuxer,
   MediaInfo, OutputContainer, PlanErrorCode, PlanStreamSummary, PlanSummary, PlanWarning, PlanWarningCode, StreamDropReason,
@@ -176,11 +179,11 @@ type Drafts = { ok: true; drafts: Draft[] } | { ok: false; reason: PlanErrorCode
 
 function draftOutputs(media: MediaInfo, settings: ConversionSettings, caps: PlannerCapabilities): Drafts {
   if (settings.task === 'extract-audio') {
-    const tracks = settings.allTracks ? media.audio : [defaultAudio(media)!];
+    const tracks = settings.selection ? selectedTracks(media.audio, settings) : settings.allTracks ? media.audio : [defaultAudio(media)!];
     return { ok: true, drafts: tracks.map(track => {
       const planned = settings.format === 'copy' ? planExtractCopy(track)
         : { container: AUDIO_FORMAT_CONTAINERS[settings.format], plan: planAudioFormat(settings.format, track, settings.tier, soleTrackBitRate(media)) };
-      const baseName: OutputBaseName = settings.allTracks
+      const baseName: OutputBaseName = settings.allTracks || settings.selection
         ? { rule: 'track', number: track.typeIndex + 1, language: isNameLanguage(track.language) ? track.language : null } : { rule: 'source' };
       return audioDraft(media, track, planned.container, planned.plan, baseName);
     }) };
@@ -324,11 +327,16 @@ function summarize(task: ConversionTask, outputs: PlannedOutput[], warnings: Pla
 export function buildPlan(media: MediaInfo, settings: ConversionSettings, caps: PlannerCapabilities): PlanOutcome {
   const applies = taskApplicability(settings, media);
   if (applies !== 'plan') return { status: 'not_applicable', reason: applies };
+  if (settings.task === 'extract-audio' && settings.selection && !selectedTracks(media.audio, settings).length)
+    return { status: 'not_applicable', reason: 'task_not_applicable' };
+  const size = settings.task === 'compress' && settings.targetBytes ? sizeBudget(media, settings) : null;
+  if (size && !size.ok) return { status: 'not_applicable', reason: 'task_not_applicable' };
   const drafted = draftOutputs(media, settings, caps);
   if (!drafted.ok) return { status: 'error', reason: drafted.reason, alternatives: drafted.alternatives };
   const warnings: PlanWarning[] = [];
   const outputs = drafted.drafts.map(draft => {
-    const output = assemble(draft, media, settings);
+    const assembled = assemble(draft, media, settings);
+    const output = size ? withSizeBudget(assembled, size.budget) : assembled;
     warnings.push(...draft.warnings, ...outputWarnings(output, draft));
     return output;
   });

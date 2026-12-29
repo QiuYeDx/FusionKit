@@ -5,6 +5,8 @@ import {
   type VariantKey, type VideoEncoderId,
 } from '../../../../src/media-converter/contract';
 import { toFfmpegArgs } from '../plan/args';
+import { correctedRate } from '../../../../src/media-converter/size-target';
+import { completeSizedOutput, withSizeBudget } from '../plan/size-target';
 import { buildPlan } from '../plan/stream-plan';
 import type { ConversionPlan, PlannedOutput } from '../plan/types';
 import type {
@@ -280,6 +282,7 @@ type Attempt =
   | { readonly kind: 'cancelled' }
   | {
     readonly kind: 'failed'; readonly code: ItemFailureCode; readonly log: string | null;
+    readonly oversizeBytes?: number;
     /** The next output of the item may still be written. */
     readonly continuable: boolean;
     /** A hardware encoder failed before its first frame: it was degraded, and the item may plan again once. */
@@ -392,6 +395,11 @@ export class MediaConversionExecutor implements MediaExecutor {
         if (fallback.ok) attempt = await this.#attempt(item, index);
         else if (fallback.code) attempt = { kind: 'failed', code: fallback.code, log: fallback.log, continuable: false, fallback: null, space: fallback.space };
       }
+      const output = item.plan.outputs[index];
+      if (attempt.kind === 'failed' && attempt.oversizeBytes && output.target && !signal.aborted) {
+        const videoBitRate = correctedRate(output.target, attempt.oversizeBytes);
+        if (videoBitRate !== null) attempt = await this.#attempt(item, index, withSizeBudget(output, { ...output.target, videoBitRate }));
+      }
       if (attempt.kind === 'cancelled') return this.#cancelled(item, published);
       if (attempt.kind === 'published') {
         published.push(attempt.output);
@@ -460,11 +468,16 @@ export class MediaConversionExecutor implements MediaExecutor {
   }
 
   /** One output from partial to published file, or to nothing: the partial never outlives the attempt. */
-  async #attempt(item: ItemRun, index: number): Promise<Attempt> {
+  async #attempt(item: ItemRun, index: number, correction?: PlannedOutput): Promise<Attempt> {
     const { job, hooks: { signal } } = item;
-    const output = item.plan.outputs[index];
+    const output = correction ?? item.plan.outputs[index];
     const target = job.targets[index];
     if (signal.aborted) return { kind: 'cancelled' };
+    if (correction) {
+      const code = await this.#inputs.verify(job.itemId).catch(() => 'input_missing' as const);
+      if (signal.aborted) return { kind: 'cancelled' };
+      if (code) return { kind: 'failed', code, log: null, continuable: false, fallback: null };
+    }
     let partial: PartialFile;
     try { partial = await this.#outputs.createPartial(target.directory); }
     catch (error) {
@@ -477,7 +490,7 @@ export class MediaConversionExecutor implements MediaExecutor {
       if (signal.aborted) return { kind: 'cancelled' };
       const args = toFfmpegArgs(output, { inputPath: job.inputPath, demuxer: job.media.container.demuxer, partialPath: partial.path, lowUsage: job.lowUsage });
       item.tracker.beginPhase(index);
-      this.#phase(item, 'encoding');
+      this.#phase(item, correction ? 'correcting' : 'encoding');
       let run = await this.#encode(item, index, output, target, partial, args);
       // Nothing of the run is touched before ffmpeg is gone (AC-ENGINE-04-3).
       await this.#closed(run);
@@ -497,6 +510,10 @@ export class MediaConversionExecutor implements MediaExecutor {
 
       const early = runFailure(run);
       if (early?.reason === 'cap_reached' && output.capSemantics === 'not_smaller') return { kind: 'not_smaller' };
+      if (early?.reason === 'cap_reached' && output.target) return {
+        kind: 'failed', code: 'output_cap_exceeded', log: 'The trial output reached the safety cap.',
+        continuable: false, fallback: null, oversizeBytes: Math.max(run.outputBytes ?? 0, output.capBytes),
+      };
       if (early) return this.#runFailed(output, run, early);
       if (index === item.plan.outputs.length - 1) this.#phase(item, 'finalizing');
 
@@ -510,6 +527,18 @@ export class MediaConversionExecutor implements MediaExecutor {
       });
       if (!verdict.ok || !info) return this.#runFailed(output, run, verdict.ok ? { reason: 'output_unreadable', code: 'unknown', detail: run.redactedTail() } : verdict.failure);
       const sizeBytes = info.sizeBytes;
+      if (output.target) {
+        const code = await this.#inputs.verify(job.itemId).catch(() => 'input_missing' as const);
+        if (signal.aborted) return { kind: 'cancelled' };
+        if (code) return { kind: 'failed', code, log: null, continuable: false, fallback: null };
+        if (!completeSizedOutput(job.media, info)) return this.#runFailed(output, run, {
+          reason: 'duration_mismatch', code: 'unknown', detail: run.redactedTail(),
+        });
+      }
+      if (output.target && sizeBytes > output.target.bytes) return {
+        kind: 'failed', code: 'output_cap_exceeded', log: 'The complete output exceeded the requested size.',
+        continuable: false, fallback: null, oversizeBytes: sizeBytes,
+      };
       // "Discard if not smaller": a finished output at 98 % of the source or more is not kept (module-encode design §7).
       if (output.capSemantics === 'not_smaller' && sizeBytes >= output.capBytes) return { kind: 'not_smaller' };
       this.#reportWarnings(run);

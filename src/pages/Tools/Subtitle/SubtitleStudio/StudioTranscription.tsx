@@ -172,6 +172,7 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
   const driverUrl = nvidiaDriverUrl(i18n.resolvedLanguage ?? i18n.language);
   const navigate = useNavigate();
   const controller = getStudioTranscriptionController();
+  const { t: editText } = useTranslation('recorder');
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const profiles = useModelStore(value => value.profiles);
   const assignedProfile = useModelStore(value => value.assignment.taskExecution);
@@ -457,6 +458,10 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
           footer={<div className="studio-transcription-start-bar"><div className="studio-transcription-start-meta"><span>{asmr ? t('studio:transcription.pipeline_asmr') : model ? nameOf(model) : t('studio:transcription.choose_model')}</span><span id="studio-transcription-readiness">{invalidNumeric ? t('studio:transcription.readiness_config') : readinessKey ? t(readinessKey) : t('studio:transcription.ready_count', { count: readiness.readyCount })}</span></div><Button variant="ghost" size="sm" className="lg:hidden" onClick={settings}><Settings2 />{t('studio:transcription.settings')}</Button><Button data-testid="studio-transcription-start" size="sm" disabled={!readiness.canEnqueue || invalidNumeric} aria-describedby="studio-transcription-readiness" onClick={() => void controller.enqueue()}>{state.submitting ? <LoaderCircle className="studio-spin" /> : <Play />}{t(state.submitting ? 'studio:transcription.starting' : 'studio:transcription.start')}</Button></div>}>
           {!!state.drafts.length && <StudioScrollFade maxHeight={290}><ul className="studio-transcription-media-list">{state.drafts.map(draft => <li key={draft.id} data-testid="studio-transcription-media-row" data-draft-id={draft.id} data-state={draft.status}>
             <AudioLines className="studio-transcription-row-icon" /><div className="studio-transcription-row-content"><StudioFileName name={draft.displayName} focusable /><div className="studio-transcription-row-meta">{draft.media && <span>{bytes(draft.media.byteSize)}</span>}{draft.probe && <span>{duration(draft.probe.durationMs)}</span>}{draft.status === 'probing' && <span><LoaderCircle className="size-3 studio-spin" />{t('studio:transcription.checking_media')}</span>}</div>
+              {draft.editor && <p className="text-[11px] leading-5 text-muted-foreground" data-testid="editor-linked-draft">
+                {editText(draft.probe?.audioTracks.some(track => track.streamId === draft.audioStreamId && track.ordinal === draft.editor!.ordinal)
+                  ? 'backToEdit.link' : 'backToEdit.preserved', { trackNumber: draft.editor.ordinal })}
+              </p>}
               {draft.status === 'expired' && <p className="studio-transcription-row-warning">{t('studio:transcription.expired_media')}</p>}
               {draft.status === 'submission_unknown' && <p className="studio-transcription-row-warning">{t('studio:transcription.unknown_submission')}</p>}
               {draft.error && draft.status === 'error' && <p className="studio-transcription-row-warning">{t(draft.error === 'needs_configuration' ? 'studio:errors.needs_configuration' : draft.error === 'access_denied' ? 'studio:errors.access_denied' : 'studio:errors.transcription_failed')}</p>}
@@ -479,6 +484,10 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
               reason={!task.error && cpuReason && task.resolvedBackend === 'cpu' && state.autoDeviceTaskIds.includes(task.taskId) ? t(cpuReason) : undefined} />{task.audioProfile && <AudioTypeLabel profile={task.audioProfile} />}{asmrEmpty(task) && <span className={task.asmrNoContent === 'optional' ? undefined : 'studio-task-meta-note'} role="status">{asmrEmptyText(task)}</span>}{task.asmrReviewCount && <span className="studio-task-meta-note" title={task.status === 'completed' && task.asmrAutomationHeld ? t('studio:transcription.asmr_automation_paused') : undefined}>{t('studio:transcription.asmr_review_count', { count: task.asmrReviewCount })}</span>}{task.durationMs !== undefined && <span>{duration(task.durationMs)}</span>}{task.automaticTranslation && <AutomaticTranslationLabel status={task.automaticTranslation.status} />}{!terminal(task) && <span className="studio-task-percentage">{Math.round(task.progress)}%</span>}</>}
             progress={!terminal(task) ? { max: 100, value: task.progress, label: `${taskLabel(task)} · ${task.displayName}` } : undefined}>
             <div className="studio-task-body">
+            {task.documentId && controller.editorFor(task.documentId) && <Button variant="outline" size="xs"
+              data-testid="studio-open-for-editor" disabled={opening !== null} onClick={() => void openDocument(task.documentId!)}>
+              <Subtitles />{editText('backToEdit.choose')}
+            </Button>}
             {task.status === 'no_content' && task.mode !== 'japanese_asmr' && <TranscriptionEmptyResult help={transcriptionRetrySuggestion(task) === 'quiet' ? t('studio:transcription.empty_retry_help') : undefined}>
               {transcriptionTaskRetryable(task) && <div className="studio-task-failure-actions">{retryActions(task)}</div>}
             </TranscriptionEmptyResult>}

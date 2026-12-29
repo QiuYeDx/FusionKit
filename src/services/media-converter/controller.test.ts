@@ -322,6 +322,41 @@ describe('media converter controller', () => {
     expect(h.state().options).toEqual({ concurrency: 1, lowUsage: true });
   });
 
+  it('retains valid manual choices across pages and drops them as their queue entries leave idle', async () => {
+    const h = harness();
+    const leave = h.view();
+    await h.answerSnapshot();
+    const media = { kind: 'video', audio: [{ index: 2 }, { index: 5 }] } as ItemSummary['media'];
+    h.emit({ sequence: 11, kind: 'items', items: [item('a', { media }), item('b', { media })], removed: [] });
+    h.controller.pickTracks('a', [5]);
+    h.controller.pickTracks('a', [12]);
+    h.controller.pickTracks('a', [2, 2]);
+    h.controller.pickTracks('b', [5, 2]);
+    leave();
+    h.emit({ sequence: 12, kind: 'engine', engine: READY_ENGINE });
+    h.view();
+    expect([...h.state().trackPicks]).toEqual([['a', [5]], ['b', [2, 5]]]);
+    h.emit({ sequence: 13, kind: 'items', items: [item('a', { media, state: { status: 'queued' } })], removed: ['b'] });
+    expect(h.state().trackPicks.size).toBe(0);
+    h.controller.pickTracks('a', [2]);
+    expect(h.state().trackPicks.size).toBe(0);
+  });
+
+  it('evicts old typed limits per item but reuses the most recent plans', async () => {
+    const h = harness();
+    h.view();
+    await h.answerSnapshot();
+    const preview = (mb: number) => h.controller.previewPlan('a', {
+      ...COMPRESS, task: 'compress', tier: 'balanced', maxShortSide: null, codec: 'h264', container: 'mp4',
+      useGpuForAv1: false, discardIfNotSmaller: false, targetBytes: mb * 1e6,
+    });
+    for (let i = 1; i <= 25; i++) await preview(i);
+    await preview(25);
+    expect(h.api.previewPlan).toHaveBeenCalledTimes(25);
+    await preview(1);
+    expect(h.api.previewPlan).toHaveBeenCalledTimes(26);
+  });
+
   it('caches plans by item and settings signature until the item or the engine changes', async () => {
     const h = harness();
     h.view();

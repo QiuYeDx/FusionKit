@@ -13,6 +13,7 @@ import { useToolFileDropTarget } from "../../_shared/ui/ToolFileDropScope";
 import { ToolFilePickerSurface } from "../../_shared/ui/ToolFilePickerSurface";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
 import { Arrive } from "../_shared/controls";
+import { ExportResults } from "../_shared/ExportResults";
 import { ExportJump } from "../_shared/ExportJump";
 import { relinkExportScope } from "../_shared/ExportScopeNotice";
 import { RecentButton, RecentPanel, useRecentEdits } from "../_shared/RecentEdits";
@@ -74,12 +75,15 @@ export default function AudioEditor() {
   });
   const track = project?.tracks.find(item => item.index === project.track);
   const header = <ToolPageHeader meta={TOOL_META.audioEditor} title={t("editor.title")} description={t("editor.description")}
-    right={project ? <>
+    right={api?.supported ? <>
+      <ExportResults api={api} tool="audio" />
+      {project && <>
       <RecentButton edits={edits} icon={<AudioLines />} disabled={busy || loading} open={item => void reopen(item)} />
       <ExportJump disabled={loading || choose || !project.edit} />
       <Button size="sm" variant="outline" data-testid="editor-open" disabled={busy || loading} onClick={() => void open()}>
         {loading ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}{t("editor.open")}
       </Button>
+      </>}
     </> : null} />;
   return <div data-testid="audio-editor" {...dropProps}>
     <ToolDetailLayout header={header} aside={null} asideClassName="hidden" className="lg:[&>div.grid]:grid-cols-1">

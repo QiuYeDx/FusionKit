@@ -921,6 +921,22 @@ describe('confirmations and retry', () => {
     await vi.waitFor(() => expect(h.executor.runs).toHaveLength(2));
   });
 
+  it('prevents multi-item size limits and lets a failed target return to its settings without auto-starting', async () => {
+    const h = await harness('target', ['a.mp4', 'b.mp4']);
+    const [a, b] = await addAll(h, ['a.mp4', 'b.mp4']);
+    const settings = { ...defaultCompressSettings('h264'), targetBytes: 4_000_000, container: 'mp4', discardIfNotSmaller: false };
+    await expect(h.queue.start(startRequest([a, b], { settings }))).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(h.executor.runs).toHaveLength(0);
+    await h.queue.start(startRequest([a], { settings }));
+    await vi.waitFor(() => expect(h.executor.runs).toHaveLength(1));
+    h.executor.runs[0].settle({ status: 'failed', code: 'output_cap_exceeded', outputs: [], log: 'over limit' });
+    await vi.waitFor(() => expect(stateOf(h, a).status).toBe('failed'));
+    expect(await h.queue.retry({ itemIds: [a], again: true })).toEqual({ affected: 1 });
+    expect(stateOf(h, a).status).toBe('idle');
+    expect(stateOf(h, b).status).toBe('idle');
+    expect(h.executor.runs).toHaveLength(1);
+  });
+
   it('lets a file that is done wait again, without what it was done with', async () => {
     const h = await harness('again', ['a.mp4', 'b.mp4']);
     const { added: [a, b] } = await h.queue.add([h.file('a.mp4'), h.file('b.mp4')]);

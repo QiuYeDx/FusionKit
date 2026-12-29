@@ -54,9 +54,15 @@ describe.runIf(enabled)('marks set while recording', () => {
       await settle(page);
       await shot('player');
 
+      await id('recording-edit-marks').click();
+      await id('mark-name').fill('开场');
+      await id('mark-time').fill('00:00.750');
+      await id('mark-save').click();
+      await expect.poll(() => chips.first().innerText()).toContain('开场');
       await item.getByTestId('recorder-item-edit').click();
       const flags = id('editor-flag');
       await expect.poll(() => flags.count()).toBe(2);
+      expect(await flags.first().getAttribute('title')).toContain('开场');
       await flags.nth(1).click();
       const clock = (text: string) => text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1000;
       expect(Math.abs(clock(await id('editor-cursor').innerText()) - marks[1])).toBeLessThan(2);

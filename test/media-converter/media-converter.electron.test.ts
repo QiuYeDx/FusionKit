@@ -1253,9 +1253,12 @@ async function answerNextPick(app: MediaApp['app'], value: AddFilesResult) {
  * DataTransfer made in the page cannot hold. `drop()` releases, `cancel()` lets go outside.
  */
 async function startNativeDrag(page: Page, target: Locator, paths: string[]) {
-  const session = await page.context().newCDPSession(page);
+  // CDP drag coordinates are viewport-relative, even after scrolling to the end of a large queue.
+  await target.scrollIntoViewIfNeeded();
   const box = (await target.boundingBox())!;
   const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  expect(await target.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point)).toBe(true);
+  const session = await page.context().newCDPSession(page);
   const data = { items: [], files: paths, dragOperationsMask: 1 };
   await session.send('Input.dispatchDragEvent', { type: 'dragEnter', ...point, data });
   await session.send('Input.dispatchDragEvent', { type: 'dragOver', ...point, data });
@@ -1339,6 +1342,77 @@ describeMediaUi('Media converter files, media information and plans in Electron 
     await media?.close();
     media = undefined;
   });
+
+  it('keeps a filtered choice local, blocks stale size limits and trials a clip without publishing it', async () => {
+    const run = await createMediaRun();
+    const clip = await makeSample(run, 'h264-aac.mp4', 'intro.mp4');
+    const others = Array.from({ length: 6 }, (_, i) => path.join(run, 'media', 'other-' + i + '.mp4'));
+    for (const file of others) await copyFile(clip, file);
+    const dual = await makeMedia(run, 'languages.mkv', [
+      '-i', 'file:' + clip, '-map', '0:v:0', '-map', '0:a:0', '-map', '0:a:0', '-c', 'copy',
+      '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn',
+    ]);
+    media = await launchMediaApp({ run, switches: { caps: 'cpu_only' }, size: { width: 1280, height: 800 } });
+    const { page } = media;
+    await openSettings(media, { theme: 'light', language: 'zh' }, { task: 'compress' });
+    await waitForEngine(page, 'ready');
+    await dropFiles(page, '[data-testid=media-converter]', [clip, ...others, dual]);
+    await uiExpect.poll(async () => (await queueItems(page)).filter(i => i.state.status === 'idle').length, { timeout: 30_000 }).toBe(8);
+    const search = page.getByTestId('queue-search');
+    const row = queueRow(page, 'intro.mp4');
+    await page.getByTestId('media-size-limit').click();
+    await search.fill('intro');
+    await page.getByTestId('queue-multi').click();
+    await page.getByTestId('queue-all-visible').click();
+    await uiExpect(page.getByTestId('queue-start-selected')).toBeEnabled();
+    await uiExpect(page.getByTestId('media-start-all')).toBeDisabled();
+    const limit = page.getByTestId('media-limit-mb');
+    await limit.fill('');
+    await limit.blur();
+    await uiExpect(limit).toHaveAttribute('aria-invalid', 'true');
+    await uiExpect(page.getByTestId('queue-start-selected')).toBeDisabled();
+    await uiExpect(row.getByTestId('media-row-start')).toBeDisabled();
+    await limit.fill('2');
+    await uiExpect(row.getByTestId('media-size-budget')).toContainText('2 MB');
+    await row.getByTestId('trial-open').click();
+    await page.getByTestId('trial-encode').click();
+    await uiExpect(page.getByTestId('trial-result')).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press('Escape');
+    await uiExpect(page.getByTestId('trial-result')).toHaveCount(0);
+    expect((await queueItems(page)).every(i => i.state.status === 'idle' && !i.result)).toBe(true);
+    await page.getByTestId('queue-start-selected').click();
+    await uiExpect(row).toHaveAttribute('data-state', 'succeeded', { timeout: 60_000 });
+    const result = (await itemNamed(page, 'intro.mp4')).result!;
+    expect(result.outputBytes).toBeGreaterThan(0);
+    expect(result.outputBytes).toBeLessThanOrEqual(2_000_000);
+    expect((await queueItems(page)).filter(i => i.state.status === 'idle')).toHaveLength(7);
+
+    await segment(page, 'media-task-extract-audio').click();
+    await search.fill('languages');
+    const tracks = queueRow(page, 'languages.mkv');
+    await tracks.getByTestId('track-picker').click();
+    await tracks.getByTestId('track-choice').nth(1).getByRole('checkbox').click();
+    await page.getByTestId('media-specific').click();
+    await uiExpect(page.getByTestId('track-picks-count')).toContainText('1');
+    await uiExpect(tracks.getByTestId('track-start')).toBeEnabled();
+    await page.getByTestId('media-specific').click();
+    await segment(page, 'media-task-compress').click();
+    await uiExpect(tracks.getByTestId('track-start')).toHaveCount(0);
+    await segment(page, 'media-task-extract-audio').click();
+    await uiExpect(tracks.getByTestId('track-start')).toBeEnabled();
+    await search.fill('intro');
+    await uiExpect(tracks).toHaveCount(0);
+    await search.fill('languages');
+    await uiExpect(tracks.getByTestId('track-start')).toBeEnabled();
+    await uiExpect(tracks.getByTestId('media-row-start')).toHaveCount(0);
+    await tracks.getByTestId('track-start').click();
+    await uiExpect(tracks).toHaveAttribute('data-state', 'succeeded', { timeout: 30_000 });
+    await uiExpect(page.getByTestId('track-picks-count')).toHaveCount(0);
+    const picked = await itemNamed(page, 'languages.mkv');
+    expect(picked.job?.settings).toMatchObject({ selection: { kind: 'indices', indices: [picked.media!.audio[1].index] } });
+    expect(picked.result?.outputs).toHaveLength(1);
+    expect(media.errors).toEqual([]);
+  }, 180_000);
 
   // AC-WORKBENCH-02-1–3, AC-WORKBENCH-03-5, AC-WORKBENCH-03-6; V-WORKBENCH-03-2 (dialog and drop, the rows, the plan).
   it('files: adds by the dialog and by drop, shows the media information, unsupported and not-applicable rows, the loss line and the plan', async () => {
@@ -1638,7 +1712,8 @@ describeMediaUi('Media converter files, media information and plans in Electron 
     const clip = await makeSample(run, 'h264-aac.mp4', 'clip.mp4');
     const folder = path.join(run, 'media', '素材文件夹');
     await mkdir(folder, { recursive: true });
-    await copyFile(clip, path.join(folder, 'inside.mp4'));
+    // The first drop exercises the empty-folder notice. Add media later to check recursive import as well.
+    await writeFile(path.join(folder, 'notes.txt'), 'No media in this folder yet.');
     // The same name in another folder: another file.
     const sameName = path.join(run, 'media', 'other', 'clip.mp4');
     await mkdir(path.dirname(sameName), { recursive: true });
@@ -1729,22 +1804,39 @@ describeMediaUi('Media converter files, media information and plans in Electron 
     await waitForEngine(page, 'ready');
     await recordPlanRequests(app);
     const planned = (await planCalls(app)).length;
-    await dropFiles(page, '[data-testid=media-upload]', batchFiles);
+    // Start observing before the drop. Reading the count and then resolving a live "last analyzing"
+    // locator in separate Playwright calls races the last probe on fast machines.
+    const [firstPaint] = await Promise.all([
+      page.waitForFunction(() => {
+        const rows = document.querySelectorAll<HTMLElement>('[data-testid=media-queue-row]');
+        if (rows.length !== 101) return false;
+        const pending = document.querySelectorAll<HTMLElement>('[data-testid=media-queue-row][data-state=analyzing]');
+        const last = pending[pending.length - 1];
+        if (!last) return false;
+        const tail = rows[rows.length - 1];
+        tail.scrollIntoView({ block: 'end', behavior: 'instant' });
+        return { count: pending.length, top: Math.round(tail.getBoundingClientRect().top),
+          label: last.querySelector('[data-testid=media-row-analyzing]')?.textContent };
+      }),
+      dropFiles(page, '[data-testid=media-upload]', batchFiles),
+    ]);
+    const shown = await firstPaint.jsonValue();
+    await firstPaint.dispose();
+    expect(shown).toMatchObject({ label: FILES_COPY.zh.analyzing });
     await uiExpect(page.getByTestId('media-add-notice-added')).toHaveText(FILES_COPY.zh.added100);
     await uiExpect(page.getByTestId('media-add-notice-truncated')).toHaveText(FILES_COPY.zh.truncated);
     await uiExpect(page.locator('[data-testid=media-queue-row]')).toHaveCount(101);
     const analyzing = page.locator('[data-testid=media-queue-row][data-state=analyzing]');
-    const seenAnalyzing = await analyzing.count();
-    evidence.analyzingWhenShown = seenAnalyzing;
-    expect(seenAnalyzing).toBeGreaterThan(0);
-    await analyzing.last().evaluate(element => element.scrollIntoView({ block: 'end' }));
-    await uiExpect(analyzing.last().getByTestId('media-row-analyzing')).toHaveText(FILES_COPY.zh.analyzing);
+    if (!shown) throw new Error('The queue never displayed the pending rows.');
+    evidence.analyzingWhenShown = shown.count;
+    expect(shown.count).toBeGreaterThan(0);
     await shoot(page, run, 'T-WORKBENCH-03-analyzing-light-zh-786x540');
     // The rows in view stay where they are while the files finish analyzing, the ones in view included: a row being
     // analyzed already holds the plan line it gets (R-WORKBENCH-02: the list stays usable while a hundred are probed).
     const lastRow = page.locator('[data-testid=media-queue-row]').last();
     const watch = async () => ({ top: await lastRow.evaluate(element => Math.round(element.getBoundingClientRect().top)), analyzing: await analyzing.count() });
-    const watched = [await watch()];
+    // The screenshot may finish after all probes. Always compare the pending and the final frame.
+    const watched = [{ top: shown.top, analyzing: shown.count }, await watch()];
     while (watched.at(-1)!.analyzing > 0 && watched.length < 240) {
       await page.waitForTimeout(250);
       watched.push(await watch());
@@ -1798,6 +1890,14 @@ describeMediaUi('Media converter files, media information and plans in Electron 
     await dropFiles(page, '[data-testid=media-upload]', [sameName]);
     await uiExpect(page.locator('[data-testid=media-queue-row]')).toHaveCount(102);
     await uiExpect.poll(async () => (await queueItems(page)).filter(item => item.displayName === 'clip.mp4').map(item => item.folderName)).toEqual(['media', 'other']);
+    await uiExpect(page.getByTestId('queue-folder-hint')).toHaveText(['media', 'other']);
+    const inside = path.join(folder, 'nested');
+    await mkdir(inside);
+    await copyFile(clip, path.join(inside, 'inside.mp4'));
+    await dropNatively(page, upload, [folder]);
+    await uiExpect(queueRow(page, 'inside.mp4')).toHaveAttribute('data-state', 'idle', { timeout: 30_000 });
+    await uiExpect(page.getByTestId('media-queue-row')).toHaveCount(103);
+    expect((await queueItems(page)).some(item => item.displayName === 'notes.txt')).toBe(false);
 
     // A queue of 500 unfinished items has no room either, which the notice tells apart from the 100 of one add (the
     // main process's answer to one pick is stubbed: filling the queue would take 500 probes).
@@ -1810,7 +1910,7 @@ describeMediaUi('Media converter files, media information and plans in Electron 
     await settle(page, '[data-testid=media-add-notice], [data-testid=media-upload]');
     await page.mouse.move(2, 120, { steps: 4 });
     await shoot(page, run, 'T-WORKBENCH-03-queue-full-notice-light-zh-786x540', await clipAround(page, ['[data-testid=media-upload]', '[data-testid=media-add-notice]'], 12));
-    expect((await queueItems(page)).length).toBe(102);
+    expect((await queueItems(page)).length).toBe(103);
 
     await writeFile(path.join(run, 'T-WORKBENCH-03-adds.json'), JSON.stringify(evidence, null, 2));
     expect(media.errors).toEqual([]);
@@ -2436,6 +2536,14 @@ describeMediaUi('Media converter queue, progress and results in Electron (T-WORK
       }
       const rows = await rowGeometry(page);
       for (const row of rows) expect(row.overflow, `${row.name} ${label}`).toEqual([]);
+      const searchFits = await page.getByTestId('queue-search').evaluate((field: HTMLInputElement) => {
+        const style = getComputedStyle(field);
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+        const available = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return context.measureText(field.placeholder).width <= available;
+      });
+      expect(searchFits, label + ' queue search hint').toBe(true);
       expect(await hasHorizontalOverflow(page)).toBe(false);
       // Corners (visual-contract 靠角等距): the header's last button and every row's last button as far from the top as from the right.
       expect(top.header.top, label).toBe(top.header.right);

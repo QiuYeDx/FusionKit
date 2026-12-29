@@ -80,6 +80,8 @@ export interface MediaConverterState {
   readonly engine: EngineStatus | null;
   /** In the order the files were added. */
   readonly items: readonly ItemSummary[];
+  /** Session-only choices for idle files. A filter or page change cannot turn a manual pick into the default track. */
+  readonly trackPicks: ReadonlyMap<string, readonly number[]>;
   readonly options: QueueOptions | null;
   readonly outputDirectories: readonly OutputDirectory[];
   /** What the encoder chains resolve to: the detection's when ready, else the snapshot's (CPU encoders before a detection). */
@@ -110,7 +112,7 @@ export interface MediaConverterControllerOptions {
 
 const EMPTY_STATE: MediaConverterState = Object.freeze({
   phase: 'idle', error: null, sequence: 0, engine: null, items: Object.freeze([]), options: null, outputDirectories: Object.freeze([]),
-  resolvedEncoders: null, defaults: null, notice: null, redetecting: false, savingOptions: false,
+  resolvedEncoders: null, defaults: null, notice: null, redetecting: false, savingOptions: false, trackPicks: new Map(),
 });
 
 /** Hardware video encoders: a running job that uses one makes "detect again" answer `busy` (R-WORKBENCH-05). */
@@ -176,6 +178,18 @@ export class MediaConverterController {
 
   getState = (): MediaConverterState => this.#state;
 
+  pickTracks = (id: string, indices: number[]) => {
+    const item = this.#state.items.find(row => row.id === id);
+    if (item?.state.status !== 'idle' || item.media?.kind !== 'video') return;
+    const chosen = new Set(indices);
+    const selection = item.media.audio.filter(stream => chosen.has(stream.index)).map(stream => stream.index);
+    if (selection.length !== indices.length) return;
+    const next = new Map(this.#state.trackPicks);
+    if (selection.length) next.set(id, Object.freeze(selection));
+    else if (!next.delete(id)) return;
+    this.#emit({ trackPicks: next });
+  };
+
   /** The first subscriber reads the snapshot; a failed read is tried again by the next one. */
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -184,6 +198,16 @@ export class MediaConverterController {
   };
 
   #emit(change: Partial<MediaConverterState>) {
+    if (change.items && this.#state.trackPicks.size) {
+      const previous = this.#state.trackPicks;
+      const kept = new Map<string, readonly number[]>();
+      for (const item of change.items) {
+        const indices = previous.get(item.id);
+        if (indices && item.state.status === 'idle' && item.media?.kind === 'video' &&
+            indices.every(index => item.media!.audio.some(stream => stream.index === index))) kept.set(item.id, indices);
+      }
+      if (kept.size !== previous.size) change = { ...change, trackPicks: kept };
+    }
     this.#state = Object.freeze({ ...this.#state, ...change });
     for (const listener of [...this.#listeners]) { try { listener(); } catch { /* A view cannot stop the others. */ } }
   }
@@ -374,8 +398,8 @@ export class MediaConverterController {
   };
 
   /**
-   * The plan an idle item gets with these settings, cached by item and settings signature until the
-   * item or the engine changes. A failed request is not cached.
+   * Keep the last 24 plans per item. Typed limits and manual track combinations can generate
+   * unbounded signatures. A changed item or engine clears the cache, as does a failed request for its key.
    */
   previewPlan = (itemId: string, settings: ConversionSettings): Promise<PreviewPlanResult> => {
     const key = settingsSignature(settings);
@@ -385,6 +409,7 @@ export class MediaConverterController {
     const pending = this.#invoke(api => api.previewPlan({ itemId, settings }));
     if (!plans) this.#plans.set(itemId, plans = new Map());
     plans.set(key, pending);
+    if (plans.size > 24) plans.delete(plans.keys().next().value!);
     pending.catch(() => { if (this.#plans.get(itemId)?.get(key) === pending) this.#plans.get(itemId)!.delete(key); });
     return pending;
   };

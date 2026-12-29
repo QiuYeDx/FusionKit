@@ -5,7 +5,7 @@ import {
   DEFAULT_BITRATE_KBPS,
   inputIdSchema,
   defaultFormatFor,
-  MAX_DURATION_MINUTES,
+  MAX_DURATION_MINUTES, PART_MINUTES, type PartMinutes,
   RECORDING_FORMATS,
   SILENCE_STOP_SECONDS,
   type BitrateKbps,
@@ -34,6 +34,7 @@ export interface AudioRecorderPreferences {
   silenceStopSec: SilenceStopSeconds | null;
   /** End after this much recorded time; null: never. */
   maxDurationMin: MaxDurationMinutes | null;
+  partMinutes?: PartMinutes;
 }
 
 const availableFormats = (): readonly RecordingFormat[] => (typeof window === 'undefined' ? undefined : window.audioRecorder?.formats) ?? RECORDING_FORMATS;
@@ -54,6 +55,7 @@ export interface AudioRecorderPreferencesState extends AudioRecorderPreferences 
   setChannels: (value: 1 | 2) => void;
   setStartOnSound: (value: boolean) => void;
   setSilenceStop: (value: SilenceStopSeconds | null) => void;
+  setPartMinutes: (value?: PartMinutes) => void;
   setMaxDuration: (value: MaxDurationMinutes | null) => void;
 }
 
@@ -72,7 +74,8 @@ export const DEFAULT_AUDIO_RECORDER_PREFERENCES: Readonly<AudioRecorderPreferenc
 /** What these preferences ask of the next recording. */
 export function startRequestOf(preferences: AudioRecorderPreferences, namePrefix: string): StartRequest {
   const { format, bitrateKbps, excludeOwnAudio, preventSleep, channels, startOnSound, silenceStopSec, maxDurationMin } = preferences;
-  return { format, bitrateKbps, excludeOwnAudio, preventSleep, channels, startOnSound, silenceStopSec, maxDurationMin, namePrefix };
+  return { format, bitrateKbps, excludeOwnAudio, preventSleep, channels, startOnSound, silenceStopSec, maxDurationMin, namePrefix,
+    ...preferences.partMinutes && { partMinutes: preferences.partMinutes } };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -90,6 +93,7 @@ export function sanitizeAudioRecorderPreferences(value: unknown): AudioRecorderP
     channels: saved.channels === 1 ? 1 : fallback.channels,
     startOnSound: typeof saved.startOnSound === 'boolean' ? saved.startOnSound : fallback.startOnSound,
     silenceStopSec: (SILENCE_STOP_SECONDS as readonly unknown[]).includes(saved.silenceStopSec) ? saved.silenceStopSec as SilenceStopSeconds : fallback.silenceStopSec,
+    ...(PART_MINUTES as readonly unknown[]).includes(saved.partMinutes) && { partMinutes: saved.partMinutes as PartMinutes },
     maxDurationMin: (MAX_DURATION_MINUTES as readonly unknown[]).includes(saved.maxDurationMin) ? saved.maxDurationMin as MaxDurationMinutes : fallback.maxDurationMin,
   };
 }
@@ -110,6 +114,7 @@ export const useAudioRecorderPreferences = create<AudioRecorderPreferencesState>
     setChannels: channels => set({ channels }),
     setStartOnSound: startOnSound => set({ startOnSound }),
     setSilenceStop: silenceStopSec => set({ silenceStopSec }),
+    setPartMinutes: partMinutes => set({ partMinutes }),
     setMaxDuration: maxDurationMin => set({ maxDurationMin }),
   }),
   {

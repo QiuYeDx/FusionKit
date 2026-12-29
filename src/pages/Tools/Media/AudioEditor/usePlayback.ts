@@ -38,7 +38,7 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean, 
   }, [original]);
   useEffect(() => { if (recording) stop(); }, [recording, stop]);
 
-  async function play(mode: Mode, edit = draft.edit) {
+  async function play(mode: Mode, edit = draft.edit, options: { repeat?: boolean; ended?: () => void; dryEdges?: boolean } = {}) {
     stop();
     const total = duration(edit.parts);
     const plan = mode === "seam" ? seam(edit) : mode === "selection" ? { edit, ...edit.selection }
@@ -60,12 +60,13 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean, 
       let nextTime = 0;
       // The saved file has the same sound: it goes through the same change of speed.
       const list = stretches(slice(plan.edit.parts, plan.start, plan.end), plan.edit);
-      const changed = new Stretcher(channels, list), unchanged = both ? new Stretcher(channels, list) : null;
+      let changed = new Stretcher(channels, list), unchanged = both ? new Stretcher(channels, list) : null;
       let given = 0;
       const queue = async (start: number) => {
         const end = Math.min(start + PREVIEW, plan.end);
         const read = async (edit: Edit, stretcher: Stretcher) => {
-          const data = await window.audioEditor!.preview({ ...draft, edit, start, end });
+          const data = await window.audioEditor!.preview({ ...draft, edit, start, end,
+            ...mode === "selection" && !options.dryEdges && edit.selectionFade && { selectionEdges: true as const } });
           if (context.current !== audio) return null;
           if (data === "recording") { stop(); showToast(t("editor.recording"), "error"); return null; }
           return stretcher.push(new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2), 32768);
@@ -92,6 +93,9 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean, 
         node.connect(result);
         const pair = other && audio.createBufferSource();
         if (pair) { pair.buffer = other; pair.connect(untouched); }
+        // A short loop stays in Web Audio. Long loops retain the same bounded read-ahead as normal playback.
+        const localLoop = !!options.repeat && start === plan.start && end === plan.end;
+        if (localLoop) { node.loop = true; if (pair) pair.loop = true; }
         const at = Math.max(nextTime, audio.currentTime);
         nextTime = at + buffer.duration;
         node.start(at);
@@ -99,15 +103,25 @@ export function usePlayback(draft: Draft, channels: number, recording: boolean, 
         const tick = () => {
           if (context.current !== audio) return;
           if (audio.currentTime >= at) {
-            const frame = Math.min(end, plan.start + heardAt(list, from + Math.round((audio.currentTime - at) * RATE)));
+            const elapsed = Math.round((audio.currentTime - at) * RATE);
+            const frame = Math.min(end, plan.start + heardAt(list, from + (localLoop ? elapsed % buffer.length : elapsed)));
             setPosition(mode === "seam" && frame >= edit.selection.start ? frame + length(edit.selection) : frame);
           }
-          if (audio.currentTime < at + buffer.duration) requestAnimationFrame(tick);
+          if (localLoop || audio.currentTime < at + buffer.duration) requestAnimationFrame(tick);
         };
         tick();
-        if (end === plan.end) node.onended = () => { if (context.current === audio) stop(); };
+        if (localLoop) return;
+        if (end === plan.end && !options.repeat) node.onended = () => {
+          if (context.current === audio) { stop(); options.ended?.(); }
+        };
         else window.setTimeout(() => {
-          if (context.current === audio) void queue(end).catch(fail);
+          if (context.current !== audio) return;
+          if (end === plan.end) {
+            given = 0;
+            changed = new Stretcher(channels, list);
+            unchanged = both ? new Stretcher(channels, list) : null;
+          }
+          void queue(end === plan.end ? plan.start : end).catch(fail);
         }, Math.max(0, (nextTime - audio.currentTime - (both ? 4 : 2)) * 1000));
       };
       await queue(plan.start);

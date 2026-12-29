@@ -41,10 +41,16 @@ describe("tool boolean controls", () => {
       "Media/AudioEditor/PausePanel.tsx",
       // Which original tracks go to the trash, and whether a recovery keeps them: staged in the confirmation.
       "Media/AudioRecorder/RecordingsList.tsx",
+      // Select a queue item, the visible rows, or the tracks to extract from one item.
+      "Media/MediaConverter/MediaQueueRow.tsx",
+      "Media/MediaConverter/QueueTools.tsx",
+      "Media/MediaConverter/TrackPicker.tsx",
       // Selects the lines to keep.
       "Media/VideoTrimmer/CaptionPanel.tsx",
       // Confirms the real bounds of a keyframe copy before it can be exported.
       "Media/VideoTrimmer/ExportPanel.tsx",
+      // Select the saved ranges to include in this export.
+      "Media/VideoTrimmer/Favorites.tsx",
       // Name translator rows select which entries are renamed.
       "Rename/NameTranslator/components/EntryRow.tsx",
       "Subtitle/LocalSubtitleTranscriber/index.tsx",
@@ -74,5 +80,9 @@ describe("tool boolean controls", () => {
     expect(
       read("Subtitle/SubtitleTranslator/components/RecoveryDialog.tsx"),
     ).toContain("isSelected");
+    expect(read("Media/MediaConverter/MediaQueueRow.tsx")).toContain('data-testid="queue-select-item"');
+    expect(read("Media/MediaConverter/QueueTools.tsx")).toContain('data-testid="queue-all-visible"');
+    expect(read("Media/MediaConverter/TrackPicker.tsx")).toContain("selected.includes(track.index)");
+    expect(read("Media/VideoTrimmer/Favorites.tsx")).toContain("item.enabled && !!range");
   });
 });

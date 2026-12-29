@@ -4,7 +4,7 @@ import { publishExclusive } from '../fs/publish-exclusive';
 import { recordingIdentity } from './ownership';
 import { deliver, resumeDelivery } from './delivery';
 import { Stems, mixBlock, assetDirectory, assetPath, repairPair, recoverMix, clearSpools, type Pair } from './dual';
-import { INPUT_TEST_MS, type Role, type InputDevice } from '../../../src/audio-recorder/contract';
+import { INPUT_TEST_MS, roles, type Role, type InputDevice } from '../../../src/audio-recorder/contract';
 import {
   CAPTURE_BIT_DEPTH, DEFAULT_BITRATE_KBPS, MAX_MARKS, RECORDER_LIMITS, type AutoStopReason, type CaptureSpec, type LevelEvent, type OutputDirectorySummary, type RecorderErrorCode, type RecorderPhase, type RecorderSnapshot,
   type RecordingFormat, type RecordingItem, type RecordingStatus, type ShortcutsState, type StartRequest,
@@ -54,6 +54,8 @@ export interface RecorderDependencies {
   sleep: (milliseconds: number) => Promise<void>;
   /** Default `SERVICE_POLICY.heartbeatMs`; tests shorten it. */
   heartbeatMs?: number;
+  /** A host may enforce smaller parts than the format limit. */
+  maxPartFrames?: number;
   emit: (snapshot: RecorderSnapshot) => void;
   emitLevel: (level: LevelEvent) => void;
   log: (message: string, error?: unknown) => void;
@@ -78,9 +80,15 @@ export const SERVICE_POLICY = Object.freeze({
   padChunkFrames: SESSION_FORMAT.sampleRate,
 });
 
-interface InputTest { label: string; since: number; timer?: ReturnType<typeof setTimeout>; onEnd?: () => void }
+interface InputTest {
+  label: string; since: number; timer?: ReturnType<typeof setTimeout>; onEnd?: () => void;
+  mix?: StartRequest['mix']; excludeOwnAudio: boolean;
+}
 
+type Volume = { id: string; spool: Spool; stems?: Stems; journal: Journal };
 interface ActiveRecording {
+  offset: number;
+  volumes?: { base: string; number: number; limit: number; preparing?: Promise<void>; next?: Volume; failed?: boolean; closing: Promise<void> };
   id: string;
   journal: Journal;
   spool: Spool;
@@ -180,6 +188,7 @@ export class RecorderService {
   #disposed = false;
   #listing?: Promise<InputDevice[]>;
   #test?: InputTest;
+  #testEnded = false;
 
   constructor(dependencies: RecorderDependencies) {
     this.#deps = dependencies;
@@ -222,6 +231,19 @@ export class RecorderService {
         }
         if (journal?.delivery && await this.#resumeDelivery(journal)) continue;
         if (journal?.mix) {
+          if (journal.reservedPart && journal.state === 'recording') {
+            // A crash may leave a prepared volume. Only discard a proven empty set.
+            const spools = await Promise.all([store.audioPath(id), ...roles.map(role => path.join(store.directory(id), role + '.wav'))]
+              .map(file => lstat(file).catch(error => {
+                if (error.code !== 'ENOENT') throw error;
+                return null;
+              })));
+            if (spools.every(stat => stat?.isFile() && stat.size === WAV_HEADER_BYTES)) {
+              await store.remove(id);
+              continue;
+            }
+            delete journal.reservedPart;
+          }
           const next = await repairPair(store, journal);
           next.state = journal.state === 'failed' ? 'failed' : 'interrupted';
           this.#journals.set(id, next);
@@ -293,9 +315,11 @@ export class RecorderService {
       .sort((a, b) => Number(a.state === 'published') - Number(b.state === 'published') || newestFirst(a, b))
       .map(journal => this.#item(journal));
     return {
-      mix: this.#active?.request.mix,
+      mix: this.#test?.mix ?? this.#active?.request.mix,
+      ...(this.#testEnded && { testEnded: true }),
       testingInput: !!this.#test,
       activeMarks: this.#active?.journal.marks,
+      partNumber: this.#active?.volumes?.number,
       inputLabel: this.#test?.label ?? this.#active?.journal.inputLabel,
       revision: this.#revision,
       phase: this.#phase,
@@ -316,7 +340,7 @@ export class RecorderService {
     return {
       id: journal.id,
       inputLabel: journal.inputLabel,
-      marks: journal.marks,
+      marks: journal.marks, markLabels: journal.markLabels,
       needsMixChoice: journal.needsMixChoice,
       cleanupPending: journal.cleanupPending,
       canRename: !!journal.identities?.mix && !journal.cleanupPending && !journal.tracks?.some(role => !journal.identities?.[role]),
@@ -342,9 +366,13 @@ export class RecorderService {
     this.#publish();
   }
 
+  /** Meter tests also acquire the capture devices. Don't start playback while opening them. */
+  get capturing(): boolean { return !!this.#test || !!this.#active || this.#phase === 'starting'; }
+
   /** True while a recording is being made that must not contain this application's own sound (also its notification sounds). */
   get keepsAppSilent(): boolean {
-    return this.#active !== null && this.#active.request.excludeOwnAudio && (this.#phase === 'starting' || this.#phase === 'recording');
+    return !!this.#test?.excludeOwnAudio ||
+      (this.#active !== null && this.#active.request.excludeOwnAudio && (this.#phase === 'starting' || this.#phase === 'recording'));
   }
 
   /** Follows the phase: a pause gives the sound back, as nothing is recorded meanwhile. */
@@ -374,6 +402,56 @@ export class RecorderService {
     return role ? journal.tracks?.includes(role) ? assetPath(journal.publishedPath, role) : null : journal.publishedPath;
   }
 
+  /** Use existing ancestors only. Selecting a folder or inspecting the budget must not create files. */
+  async storageBudget() {
+    const volume = async (directory: string) => {
+      for (;;) {
+        const info = await stat(directory, { bigint: true }).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (info) {
+          if (!info.isDirectory() || info.dev === 0n) return null;
+          const bytes = await this.#deps.freeDiskBytes(directory);
+          return bytes !== null && Number.isFinite(bytes) && bytes >= 0 ? { bytes, dev: info.dev } : null;
+        }
+        const parent = path.dirname(directory);
+        if (parent === directory) return null;
+        directory = parent;
+      }
+    };
+    const [tmp, out] = await Promise.all([this.#deps.store.root, this.#deps.outputDirectory().path].map(dir => volume(dir).catch(() => null)));
+    return tmp && out ? { temporary: tmp.bytes, destination: out.bytes, shared: tmp.dev === out.dev } : null;
+  }
+
+  async editMarks(id: string, marks: number[], labels: string[], expected: number[], expectedLabels: string[] = []) {
+    const journal = this.#journals.get(id);
+    if (!journal || journal.state !== 'published') throw new RecorderError('not_found', 'Missing recording.');
+    if (journal.cleanupPending || this.#trashing.has(id) || JSON.stringify(journal.marks ?? []) !== JSON.stringify(expected) ||
+        JSON.stringify(journal.markLabels ?? []) !== JSON.stringify(expectedLabels))
+      throw new RecorderError('busy', 'Recording changed.');
+    if (marks.length > MAX_MARKS || marks.length !== labels.length ||
+      marks.some((at, i) => !Number.isSafeInteger(at) || at < 0 || at >= journal.durationMs || at <= (marks[i - 1] ?? -1)))
+      throw new RecorderError('invalid_request', 'Invalid marks.');
+    this.#trashing.add(id);
+    try {
+      const next = { ...journal, marks: [...marks], markLabels: labels.map(name => name.trim()) };
+      await this.#deps.store.write(next);
+      this.#journals.set(id, next);
+      this.#publish();
+    } finally { this.#trashing.delete(id); }
+  }
+
+  async transcriptionFile(id: string, role?: Role) {
+    const journal = this.#journals.get(id);
+    if (!journal || this.#trashing.has(id)) throw new RecorderError('not_found', 'Recording unavailable.');
+    if (role || journal.identities?.mix) return this.#verifiedPath(journal, role);
+    // Older recordings without an identity can still be read, but their tracks cannot be inferred.
+    const file = this.publishedPath(id);
+    if (!file || !(await lstat(file).catch(() => null))?.isFile()) throw new RecorderError('not_found', 'Missing file.');
+    return file;
+  }
+
   // ── Start ──────────────────────────────────────────────────────────────────────────────────
 
   async listInputs(): Promise<InputDevice[]> {
@@ -388,13 +466,14 @@ export class RecorderService {
   }
 
   /** Meter only. No session, disk writes, shortcut preferences or automatic restart. */
-  async testInput(inputId: string, onEnd?: () => void): Promise<void> {
+  async testInput(inputId: string, onEnd?: () => void, mix?: StartRequest['mix'], exclude = false): Promise<void> {
     if (this.#disposed || this.#phase !== 'idle' || this.#test || this.#listing || this.#stopping) throw new RecorderError('busy', 'Recorder busy.');
-    const test: InputTest = { since: this.#deps.now(), label: '', onEnd };
+    this.#testEnded = false;
+    const test: InputTest = { since: this.#deps.now(), label: '', onEnd, mix, excludeOwnAudio: !!mix && exclude };
     this.#test = test;
     this.#publish();
     try {
-      const started = await this.#deps.source.start({ excludeOwnAudio: false, inputId });
+      const started = await this.#deps.source.start({ excludeOwnAudio: test.excludeOwnAudio, inputId, ...mix && { dual: true } });
       if (this.#test !== test) return;
       test.label = started.input?.label ?? '';
       test.since = this.#deps.now();
@@ -429,6 +508,7 @@ export class RecorderService {
     // App audio exclusion concerns loopback only, never a microphone or a line input.
     if (request.mix && (!request.inputId || (!request.mix.system && !request.mix.input))) throw new RecorderError('invalid_request', 'Choose an input and enable at least one source.');
     if (request.inputId && !request.mix) request = { ...request, excludeOwnAudio: false };
+    this.#testEnded = false;
     this.#phase = 'starting';
     this.#startAbort = new AbortController();
     const starting = this.#begin(request, this.#startAbort.signal);
@@ -455,12 +535,13 @@ export class RecorderService {
     const createdAt = this.#deps.epoch();
     const directory = this.#deps.outputDirectory().path;
     const format: SourceFormat = { sampleRate: SESSION_FORMAT.sampleRate, channels: request.mix ? 2 : request.channels ?? SESSION_FORMAT.channels };
+    const base = recordingBaseName(request.namePrefix, createdAt);
     const journal: Journal = {
       version: 1, id, state: 'recording', createdAt, format: request.format, bitrateKbps: request.bitrateKbps,
       ...(request.inputId ? { inputLabel: '' } : {}),
       ...(request.mix ? { mix: request.mix } : {}),
       sampleRate: format.sampleRate, channels: format.channels, durationMs: 0,
-      baseName: recordingBaseName(request.namePrefix, createdAt), outputDirectory: directory, publishedPath: null, sizeBytes: null, failure: null, warning: null,
+      baseName: request.partMinutes ? base + '-001' : base, outputDirectory: directory, publishedPath: null, sizeBytes: null, failure: null, warning: null,
     };
     let spool: Spool | null = null;
     let stems: Stems | undefined;
@@ -492,7 +573,10 @@ export class RecorderService {
     }
     const active: ActiveRecording = {
       id, journal, spool, stems, timeline: new Timeline(SESSION_FORMAT.sampleRate), request, format, powerId: null, heartbeat: null,
-      restarting: false, frameLimit: Math.min(Math.floor(RECORDER_LIMITS.maxSpoolBytes / (format.channels * BYTES_PER_SAMPLE)),
+      offset: 0,
+      volumes: request.partMinutes ? { base, number: 1, limit: Math.max(1, Math.round(Math.min(
+        this.#deps.maxPartFrames ?? Infinity, request.partMinutes * 60 * format.sampleRate))), closing: Promise.resolve() } : undefined,
+      restarting: false, frameLimit: Math.min(request.partMinutes ? Infinity : Math.floor(RECORDER_LIMITS.maxSpoolBytes / (format.channels * BYTES_PER_SAMPLE)),
         request.maxDurationMin ? request.maxDurationMin * 60 * format.sampleRate : Infinity),
       preRoll: request.startOnSound ? [] : null, heard: false, audibleFrames: 0, autoStop: null,
       lastAudibleAt: this.#deps.now(), lastLevelAt: 0, warning: null,
@@ -532,6 +616,7 @@ export class RecorderService {
     active.heartbeat = setInterval(() => { void this.#heartbeat(active); }, this.#deps.heartbeatMs ?? SERVICE_POLICY.heartbeatMs);
     active.heartbeat.unref?.();
     this.#phase = 'recording';
+    this.#prepareVolume(active);
     this.#publish();
   }
 
@@ -548,8 +633,12 @@ export class RecorderService {
 
   #onBlock(block: PcmBlock) {
     if (this.#test) {
-      const { peak } = measureBlock(block.samples, block.channels);
-      this.#deps.emitLevel({ recordedMs: Math.max(0, Math.round(this.#deps.now() - this.#test.since)), peak, silentMs: 0 });
+      const { mix, since } = this.#test;
+      if (mix && (!block.input || block.input.length !== block.samples.length)) return;
+      const pair = mix && block.input ? mixBlock({ system: block.samples, input: block.input, missing: block.missing ?? 0 }, mix) : null;
+      const { peak } = measureBlock(pair?.samples ?? block.samples, block.channels);
+      this.#deps.emitLevel({ recordedMs: Math.max(0, Math.round(this.#deps.now() - since)), peak, silentMs: 0,
+        ...pair && { dual: pair.level } });
       return;
     }
     const active = this.#active;
@@ -625,6 +714,99 @@ export class RecorderService {
     else this.#endWhenDue(active);
   }
 
+  /** Prepare empty exclusive spools before the boundary. The audio thread never waits for the encoder. */
+  #prepareVolume(active: ActiveRecording) {
+    const parts = active.volumes;
+    if (!parts || parts.preparing || parts.next || parts.failed || active.offset + parts.limit >= active.frameLimit ||
+      parts.limit - active.spool.dataBytes / (2 * active.format.channels) > 30 * active.format.sampleRate) return;
+    const { store } = this.#deps;
+    const id = this.#deps.newId();
+    const journal: Journal = { ...active.journal, id, createdAt: this.#deps.epoch(), durationMs: 0,
+      baseName: parts.base + '-' + String(parts.number + 1).padStart(3, '0'), marks: undefined,
+      gaps: undefined, trackFrames: undefined, pauses: undefined, warning: null, autoStop: null };
+    parts.preparing = (async () => {
+      let stems: Stems | undefined, spool: Spool | undefined, owned = false;
+      try {
+        await store.reserve(id);
+        owned = true;
+        if (journal.mix) { await store.savePolicy(id, journal.mix); stems = await Stems.create(store, id); }
+        spool = await Spool.create(store.audioPath(id), active.format);
+        await store.write({ ...journal, ...journal.mix && { reservedPart: true as const } });
+        parts.next = { id, journal, spool, stems };
+      } catch (error) {
+        parts.failed = true;
+        this.#deps.log('Unable to prepare another recording volume.', error);
+        await Promise.allSettled([spool?.close(), stems?.close()]);
+        if (owned) await store.remove(id).catch(() => undefined);
+      }
+    })().finally(() => { parts.preparing = undefined; });
+  }
+
+  async #finishVolumes(active: ActiveRecording) {
+    const parts = active.volumes;
+    if (!parts) return;
+    await parts.preparing;
+    if (parts.next) {
+      const { id, spool, stems } = parts.next;
+      await Promise.allSettled([spool.close(), stems?.close()]);
+      await this.#deps.store.remove(id).catch(() => undefined);
+    }
+    await parts.closing;
+  }
+
+  #rotateVolume(active: ActiveRecording) {
+    const parts = active.volumes!;
+    const next = parts.next;
+    if (!next) {
+      // Never run a spool past its bound or discard the audio before a failed rollover.
+      active.frameLimit = active.offset + parts.limit;
+      active.warning ??= parts.failed ? 'disk_space_low' : 'size_limit';
+      return false;
+    }
+    const { journal, stems, spool, warning } = active;
+    const durationMs = framesToMs(parts.limit, active.format.sampleRate);
+    const marks = journal.marks ?? [];
+    next.journal.marks = marks.filter(at => at >= durationMs).map(at => at - durationMs);
+    const closed: Journal = { ...journal, marks: marks.filter(at => at < durationMs), state: 'finalizing', durationMs, warning };
+    parts.number++;
+    parts.next = undefined;
+    active.offset += parts.limit;
+    next.journal.createdAt = this.#deps.epoch();
+    Object.assign(active, next, { warning: null });
+    // Persist a mark that landed exactly on the boundary even if the next heartbeat never runs.
+    void this.#deps.store.write(next.journal).catch(error => this.#deps.log('Cannot activate the volume journal.', error));
+    this.#journals.set(closed.id, closed);
+    const closing = Promise.allSettled([spool.close(), stems?.close()]);
+    parts.closing = parts.closing.then(async () => {
+      const failure = (await closing).some(item => item.status === 'rejected');
+      const saved: Journal = { ...closed, ...stems?.metadata(), warning: failure ? 'disk_space_low' : warning };
+      await this.#deps.store.write(saved).catch(error => this.#deps.log('Cannot update the volume journal.', error));
+      this.#journals.set(saved.id, saved);
+      this.#enqueueSave(saved, failure);
+    });
+    this.#publish();
+    return true;
+  }
+
+  #append(active: ActiveRecording, data: Buffer, pair?: Pair) {
+    const stride = active.format.channels * BYTES_PER_SAMPLE;
+    const parts = active.volumes;
+    for (let from = 0; from < data.length;) {
+      if (parts && active.spool.dataBytes >= parts.limit * stride && !this.#rotateVolume(active)) return;
+      const end = parts ? Math.min(data.length, from + parts.limit * stride - active.spool.dataBytes) : data.length;
+      const shift = from / stride * 2;
+      if (active.stems) {
+        active.stems.missing = pair?.missing ?? 3;
+        if (active.stems.missing) active.warning ??= 'source_ended';
+      }
+      active.stems?.append((end - from) / stride, pair && shift ? { system: pair.system.subarray(shift),
+        input: pair.input.subarray(shift), missing: pair.missing } : pair);
+      active.spool.append(data.subarray(from, end));
+      from = end;
+    }
+    if (parts) this.#prepareVolume(active);
+  }
+
   #write(active: ActiveRecording, samples: Float32Array, at: number, pair?: Pair) {
     const remaining = active.frameLimit - active.timeline.frames;
     if (remaining <= 0) return;
@@ -634,8 +816,7 @@ export class RecorderService {
     samples = samples.subarray(0, (remaining - missing) * SESSION_FORMAT.channels);
     const mixed = active.format.channels === SESSION_FORMAT.channels ? samples
       : convertBlock({ samples, sampleRate: SESSION_FORMAT.sampleRate, channels: SESSION_FORMAT.channels }, active.format);
-    active.stems?.append(samples.length / 2, pair);
-    active.spool.append(floatToPcm16(mixed));
+    this.#append(active, floatToPcm16(mixed), pair);
   }
 
   /** Ends a recording whose settings say it is over: long enough, or quiet for long enough after something was heard. */
@@ -644,7 +825,7 @@ export class RecorderService {
     const { silenceStopSec, maxDurationMin } = active.request;
     const elapsed = active.sequenced && !heartbeat ? active.timeline.frames : active.timeline.elapsedFrames(this.#deps.now());
     const limitReached = elapsed >= active.frameLimit;
-    if (limitReached && !maxDurationMin) { void this.#autoStop(active, 'size_limit'); return; }
+    if (limitReached && (!maxDurationMin || (active.volumes && active.frameLimit < maxDurationMin * 60 * active.format.sampleRate))) { void this.#autoStop(active, 'size_limit'); return; }
     const due: AutoStopReason | null = limitReached ? 'duration'
       : silenceStopSec && !active.stems?.missing && !active.restarting && active.heard && this.#deps.now() - active.lastAudibleAt >= silenceStopSec * 1000 ? 'silence' : null;
     if (!due) return;
@@ -665,17 +846,17 @@ export class RecorderService {
     const bytesPerFrame = active.format.channels * BYTES_PER_SAMPLE;
     const chunk = Buffer.alloc(SERVICE_POLICY.padChunkFrames * bytesPerFrame);
     for (let left = frames; left > 0; left -= SERVICE_POLICY.padChunkFrames) {
-      active.stems?.append(Math.min(left, SERVICE_POLICY.padChunkFrames));
-      active.spool.append(left >= SERVICE_POLICY.padChunkFrames ? chunk : chunk.subarray(0, left * bytesPerFrame));
+      this.#append(active, left >= SERVICE_POLICY.padChunkFrames ? chunk : chunk.subarray(0, left * bytesPerFrame));
     }
   }
 
   async #heartbeat(active: ActiveRecording) {
     if (this.#active !== active || this.#stopping || this.#disposed) return;
     try {
-      await Promise.all([active.spool.patchHeader(), active.stems?.flush()]);
-      if (this.#active !== active || this.#stopping || this.#disposed) return;
-      active.journal = { ...active.journal, ...active.stems?.metadata(), durationMs: framesToMs(active.timeline.frames, SESSION_FORMAT.sampleRate) };
+      const writing = active.spool;
+      await Promise.all([writing.patchHeader(), active.stems?.flush()]);
+      if (this.#active !== active || this.#stopping || this.#disposed || writing !== active.spool) return;
+      active.journal = { ...active.journal, ...active.stems?.metadata(), durationMs: framesToMs(active.timeline.frames - active.offset, SESSION_FORMAT.sampleRate) };
       await this.#deps.store.write(active.journal);
     } catch (error) {
       this.#deps.log('The recording could not be flushed.', error);
@@ -703,7 +884,7 @@ export class RecorderService {
     if (!active || this.#phase !== 'recording') throw new RecorderError('not_recording', 'Nothing is being recorded.');
     this.#deps.source.setPaused?.(true);
     active.timeline.pause(this.#deps.now());
-    active.stems?.pauses.push(active.timeline.frames);
+    active.stems?.pauses.push(active.timeline.frames - active.offset);
     if (active.preRoll) active.preRoll = [];
     this.#phase = 'paused';
     this.#publish();
@@ -725,7 +906,7 @@ export class RecorderService {
     const active = this.#active;
     if (!active || this.#phase !== 'recording') throw new RecorderError('not_recording', 'Nothing is being recorded.');
     const marks = active.journal.marks ?? [];
-    const at = framesToMs(active.timeline.frames, SESSION_FORMAT.sampleRate);
+    const at = framesToMs(active.timeline.frames - active.offset, SESSION_FORMAT.sampleRate);
     const last = marks.at(-1);
     // Nothing is written before the first sound, and a key held down is one mark.
     if (active.preRoll || marks.length >= MAX_MARKS || (last !== undefined && at - last < SERVICE_POLICY.markGapMs)) return false;
@@ -786,7 +967,7 @@ export class RecorderService {
     }
     const frames = Math.min(active.timeline.frames, active.frameLimit);
     if (frames > before) this.#writeSilence(active, frames - before);
-    return frames;
+    return Math.min(frames, active.frameLimit);
   }
 
   async #doStop(active: ActiveRecording, mode: 'discard' | null): Promise<void> {
@@ -803,13 +984,14 @@ export class RecorderService {
     const bySilence = active.autoStop === 'silence';
     const total = mode === 'discard' || bySilence ? Math.min(active.timeline.frames, active.frameLimit) : this.#finishTimeline(active, stoppedAt);
     // The quiet that ended the recording is not worth keeping, but for a short breath.
-    const frames = bySilence ? Math.min(total, active.audibleFrames + (SERVICE_POLICY.quietTailMs * active.format.sampleRate) / 1000) : total;
+    const frames = Math.max(0, (bySilence ? Math.min(total, active.audibleFrames + (SERVICE_POLICY.quietTailMs * active.format.sampleRate) / 1000) : total) - active.offset);
+    await this.#finishVolumes(active);
     let closeError: Error | null = null;
     try { await active.spool.close(frames * active.format.channels * BYTES_PER_SAMPLE); } catch (error) { closeError = error instanceof Error ? error : new Error('close failed'); }
     try { await active.stems?.close(frames); } catch { closeError = new Error('Track write failed'); }
     const durationMs = framesToMs(frames, SESSION_FORMAT.sampleRate);
     const failedEmpty = active.spool.dataBytes === 0 && !active.stems?.frames && (active.autoStop === 'duration' || active.warning !== null);
-    if (mode === 'discard' || (!closeError && !failedEmpty && ((!active.stems?.frames && active.spool.dataBytes === 0) || durationMs < SERVICE_POLICY.minimumDurationMs))) {
+    if (mode === 'discard' || (!closeError && !failedEmpty && ((!active.stems?.frames && active.spool.dataBytes === 0) || (!active.offset && durationMs < SERVICE_POLICY.minimumDurationMs) || !frames))) {
       await store.remove(active.id).catch(() => undefined);
       this.#publish();
       return;
@@ -1055,7 +1237,7 @@ export class RecorderService {
   // ── Source trouble and shutdown ────────────────────────────────────────────────────────────
 
   async #onSourceEnded(reason: SourceEndReason) {
-    if (this.#test) { await this.stopInputTest(); return; }
+    if (this.#test) { this.#testEnded = reason !== 'closed'; await this.stopInputTest(); return; }
     const active = this.#active;
     if (!active || active.restarting || this.#stopping || this.#disposed || this.#phase === 'starting' || reason === 'closed') return;
     active.restarting = true;
@@ -1104,7 +1286,9 @@ export class RecorderService {
       this.#active = null;
       this.#syncMute();
       if (active.powerId !== null) { try { this.#deps.power.stop(active.powerId); } catch { /* best effort */ } }
-      const frames = this.#finishTimeline(active, this.#deps.now());
+      const total = this.#finishTimeline(active, this.#deps.now());
+      const frames = Math.max(0, total - active.offset);
+      await this.#finishVolumes(active);
       await active.spool.close().catch(() => undefined);
       await active.stems?.close().catch(() => undefined);
       if (active.spool.dataBytes > 0 || active.stems?.frames) {

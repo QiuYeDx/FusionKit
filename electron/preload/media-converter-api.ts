@@ -67,6 +67,8 @@ export function createMediaConverterApi(ipc: MediaConverterIpcRenderer, files: M
     pickFiles: request => ipc.invoke(C.pickFiles, request),
     pickOutputDirectory: () => ipc.invoke(C.pickOutputDirectory, {}),
     previewPlan: request => ipc.invoke(C.previewPlan, request),
+    trial: request => ipc.invoke(C.trial, request),
+    stopTrial: request => ipc.invoke(C.stopTrial, request),
     start: request => ipc.invoke(C.start, request),
     cancel: request => ipc.invoke(C.cancel, request),
     remove: request => ipc.invoke(C.remove, request),

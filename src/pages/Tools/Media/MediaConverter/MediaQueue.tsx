@@ -26,6 +26,8 @@ import {
   type MediaConverterState,
 } from "@/services/media-converter/controller";
 import { toConversionSettings, toOutputSelection, useMediaConverterPreferences } from "@/store/tools/media/useMediaConverterPreferences";
+import { useCaptureActive } from "@/services/audio-recorder/controller";
+import { useQueueTools } from "./QueueTools";
 import { comparable, CompareDialog } from "./CompareDialog";
 import { showToast } from "@/utils/toast";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
@@ -155,6 +157,7 @@ function LiveRegion({ announcements }: { announcements: Announcement[] }) {
 
 /** What one start asks the user, per file: losses, a lossy-to-lossless conversion, files it would replace. */
 interface Review {
+  signature: string;
   /** Keep the recording's own settings through loss and overwrite confirmations. */
   override?: ConversionSettings;
   /** Every item the start covers, in list order. */
@@ -178,7 +181,7 @@ interface Review {
 
 /** The same settings with MKV as the output, when MKV is a choice for them; null when it is not. */
 function withMkv(settings: ConversionSettings): ConversionSettings | null {
-  if (settings.task === "compress") return settings.container === "mkv" ? null : { ...settings, container: "mkv" };
+  if (settings.task === "compress") return settings.targetBytes || settings.container === "mkv" ? null : { ...settings, container: "mkv" };
   if (settings.task === "convert") return settings.target === "mp4" || settings.target === "mov" || settings.target === "webm" ? { ...settings, target: "mkv" } : null;
   return null;
 }
@@ -211,6 +214,15 @@ async function inspect(controller: MediaConverterController, ids: string[], sett
 function startableIds(controller: MediaConverterController, ids: string[]): string[] {
   const items = new Map(controller.getState().items.map(item => [item.id, item]));
   return ids.filter(id => { const item = items.get(id); return !!item && item.state.status === "idle" && item.media !== null; });
+}
+
+/** A slow inspection must never consume an older track choice or an overwrite confirmation for another directory. */
+function startSignature(controller: MediaConverterController, ids: string[]) {
+  const settings = currentSettings(controller);
+  const preferences = useMediaConverterPreferences.getState();
+  return JSON.stringify([settingsSignature(settings), toOutputSelection(preferences),
+    settings.task === "compress" && preferences.invalidLimit,
+    settings.task === "extract-audio" && ids.map(id => controller.getState().trackPicks.get(id))]);
 }
 
 /** One start request with the panel's output and these confirmations. */
@@ -258,8 +270,31 @@ function useStartFlow(controller: MediaConverterController) {
     setChecking(true);
     try {
       const settings = override ?? currentSettings(controller);
+      if (settings.task === "compress" && settings.targetBytes && ids.length > 1) {
+        showToast(t("limit.single"), "warning");
+        return;
+      }
+      const signature = startSignature(controller, ids);
+      if (settings.task === "extract-audio") {
+        const batch = currentSettings(controller);
+        const picked = controller.getState().trackPicks;
+        const selected = settings.selection?.kind === "indices" ? settings.selection.indices : null;
+        if (batch.task !== "extract-audio" || batch.format !== settings.format || batch.tier !== settings.tier ||
+            (selected ? ids.length !== 1 || JSON.stringify(picked.get(ids[0])) !== JSON.stringify(selected) : ids.some(id => picked.has(id)))) {
+          showToast(t("limitInput.changed"), "warning");
+          return;
+        }
+      }
       const found = await inspect(controller, ids, settings);
-      const base: Review = { ids, override, ...found, resolved: [], replace: {}, replaceShown: false, skipped: [], phase: "ready", error: null };
+      if (settings.task === "compress" && settings.targetBytes && useMediaConverterPreferences.getState().invalidLimit !== undefined) {
+        showToast(t("limitInput.invalid"), "warning");
+        return;
+      }
+      if (signature !== startSignature(controller, ids)) {
+        showToast(t("limitInput.changed"), "warning");
+        return;
+      }
+      const base: Review = { ids, signature, override, ...found, resolved: [], replace: {}, replaceShown: false, skipped: [], phase: "ready", error: null };
       if (found.lossless.length && useMediaConverterPreferences.getState().conflict === "overwrite") {
         // The lossy-to-lossless items are not confirmed yet, so this start is refused whole: it only names the files
         // an overwrite would replace, which then join the same dialog.
@@ -299,11 +334,12 @@ function useStartFlow(controller: MediaConverterController) {
     else if (before.task === "convert") preferences.setConvert({ target: "mkv" });
     else return;
     setReview({ ...current, phase: "checking" });
+    const signature = startSignature(controller, current.ids);
     const found = await inspect(controller, current.ids, currentSettings(controller));
     const losing = Object.keys(current.losses);
     const resolved = [...new Set([...current.resolved, ...losing.filter(id => !found.losses[id])])];
     // Other output names (another extension) may replace other files: the main process names them again at the start.
-    setReview(latest => latest && { ...latest, ...found, resolved, replace: {}, replaceShown: false, phase: "ready" });
+    setReview(latest => latest && { ...latest, ...found, signature, resolved, replace: {}, replaceShown: false, phase: "ready" });
   }, [controller]);
 
   const toggleSkip = useCallback((id: string) => {
@@ -319,6 +355,11 @@ function useStartFlow(controller: MediaConverterController) {
   const confirm = useCallback(async () => {
     const current = reviewRef.current;
     if (!current || current.phase !== "ready") return;
+    if (current.signature !== startSignature(controller, current.ids)) {
+      setReview(null);
+      showToast(t("limitInput.changed"), "warning");
+      return;
+    }
     const ids = startableIds(controller, current.ids.filter(id => !current.skipped.includes(id)));
     if (!ids.length) {
       setReview(null);
@@ -496,13 +537,13 @@ function startBlocker(t: TFunction<"media">, state: MediaConverterState, idle: n
 }
 
 /** "Start all", with the reason it is unavailable in a tooltip on a focusable wrapper (a disabled button takes no hover or focus). */
-function StartAllButton({ blocker, checking, batchOnly, onStart }: { blocker: string | null; checking: boolean; batchOnly: boolean; onStart: () => void }) {
+function StartAllButton({ blocker, checking, batchOnly, onStart, count }: { count?: number; blocker: string | null; checking: boolean; batchOnly: boolean; onStart: () => void }) {
   const { t } = useTranslation("media");
   const label = t(batchOnly ? "queue.start_batch" : "queue.start_all");
   const reasonId = useId();
   const button = <Button type="button" size="sm" data-testid="media-start-all" disabled={blocker !== null || checking} onClick={onStart}>
     {checking ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Play />}
-    {checking ? t("queue.checking") : label}
+    {checking ? t("queue.checking") : label}{count !== undefined && " (" + count + ")"}
   </Button>;
   if (blocker === null) return button;
   return <MorphTooltip side="bottom" align="end" content={<span data-testid="media-start-all-reason">{blocker}</span>}>
@@ -523,12 +564,14 @@ function StartAllButton({ blocker, checking, batchOnly, onStart }: { blocker: st
  */
 export function MediaQueue({ state, controller }: { state: MediaConverterState; controller: MediaConverterController }) {
   const { t } = useTranslation("media");
+  const capturing = useCaptureActive();
   const { current: settings, debounced: planSettings } = usePlanSettings(state);
   const observe = useRowVisibility();
   const announcements = useEndAnnouncements(state.items, state.phase === "ready");
   const flow = useStartFlow(controller);
   const { begin } = flow;
   const [cancelAll, setCancelAll] = useState<string[] | null>(null);
+  const [subset, setSubset] = useState(false);
   // The count stays while the dialog closes, not "0 files" (FK-PIT-0150).
   const cancelShown = useRetained(cancelAll);
   const [detailsId, setDetailsId] = useState<string | null>(null);
@@ -539,6 +582,7 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
   const onDetails = useCallback((itemId: string) => setDetailsId(itemId), []);
 
   const items = state.items;
+  const picks = state.trackPicks;
   const location = useLocation();
   const focusId = location.state?.recordingItemId;
   const hasTarget = items.some(item => item.id === focusId);
@@ -551,14 +595,23 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
     });
     return () => cancelAnimationFrame(frame);
   }, [focusId, hasTarget, location.key]);
-  const idle = items.filter(item => item.state.status === "idle" && taskApplies(item, settings) && !needsRecordingPlan(item, settings));
-  const separate = items.some(item => needsRecordingPlan(item, settings));
+  const independent = (item: ItemSummary) => needsRecordingPlan(item, settings) ||
+    (settings.task === "extract-audio" && (picks.has(item.id) ||
+      (!!settings.selection && item.state.status === "idle" && item.media?.kind === "video" && !!item.media.audio.length && !taskApplies(item, settings))));
+  const idle = items.filter(item => item.state.status === "idle" && taskApplies(item, settings) && !independent(item));
+  const separate = items.some(independent);
   const active = items.filter(item => item.state.status === "queued" || item.state.status === "running");
   const done = items.filter(item => item.state.status === "succeeded");
-  const blocker = startBlocker(t, state, idle.length);
+  const single = settings.task === "compress" && !!settings.targetBytes;
+  const invalidLimit = useMediaConverterPreferences(p => p.task === "compress" && !!p.compress.targetBytes && p.invalidLimit !== undefined);
+  const updating = settings !== planSettings;
+  const blocker = invalidLimit ? t("limitInput.invalid") : updating ? t("queue.checking")
+    : single && idle.length > 1 ? t("limit.single") : startBlocker(t, state, idle.length);
   // A row's own start waits for another start's check or confirmation, and for the engine as "start all" does.
   const view = engineView(state);
-  const startDisabled = flow.checking || flow.review !== null || state.phase !== "ready" || view.kind !== "ready";
+  const startDisabled = invalidLimit || updating || flow.checking || flow.review !== null || state.phase !== "ready" || view.kind !== "ready";
+  const queue = useQueueTools({ items, idle, single, controller, start: onStart, disabled: startDisabled, route: location.key,
+    cancel: ids => { setSubset(true); setCancelAll(ids); } });
   const detailsItem = detailsId ? items.find(item => item.id === detailsId && item.state.status === "failed") ?? null : null;
   // Always the first child, so the live region stays the same element when the list empties or fills again: a
   // region inserted together with its text is not read out.
@@ -578,12 +631,12 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
 
   const actions = <>
     <Button type="button" variant="ghost" size="sm" data-testid="media-clear-done" title={t("queue.clear_done_hint")} disabled={!done.length || clearing} onClick={() => void clearDone()}>
-      {clearing ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Eraser />}{t("queue.clear_done")}
+      {clearing ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Eraser />}{t("queue.clear_done")}{queue.filtered && " (" + done.length + ")"}
     </Button>
-    {active.length ? <Button type="button" variant="ghost" size="sm" data-testid="media-cancel-all" onClick={() => setCancelAll(active.map(item => item.id))}>
-      <Square />{t("queue.cancel_all")}
+    {active.length ? <Button type="button" variant="ghost" size="sm" data-testid="media-cancel-all" onClick={() => { setSubset(false); setCancelAll(active.map(item => item.id)); }}>
+      <Square />{t("queue.cancel_all")}{queue.filtered && " (" + active.length + ")"}
     </Button> : null}
-    {!separate || idle.length > 0 ? <StartAllButton blocker={blocker} checking={flow.checking} batchOnly={separate} onStart={() => onStart(idle.map(item => item.id))} /> : null}
+    {!separate || idle.length > 0 ? <StartAllButton count={queue.filtered || separate ? idle.length : undefined} blocker={blocker} checking={flow.checking} batchOnly={separate} onStart={() => onStart(idle.map(item => item.id))} /> : null}
   </>;
 
   return <>
@@ -596,17 +649,20 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
       actions={actions}
       className="media-queue"
     >
+      {queue.toolbar}
       <StudioTaskQueue data-testid="media-queue" aria-label={t("queue.title")}>
-        <AnimatePresence initial={false}>{items.map(item => <MediaQueueRow
+        <AnimatePresence initial={false}>{queue.visible.map(item => <MediaQueueRow
           key={item.id}
-          still={items.length > 40}
+          still={items.length > 40 || queue.filtered}
+          capturing={capturing} picks={planSettings.task === "extract-audio" ? picks.get(item.id) : undefined}
+          pick={controller.pickTracks} select={queue.select} checked={queue.checked.has(item.id)}
           item={item}
           controller={controller}
           planSettings={planSettings}
           engine={state.engine}
           observe={observe}
           onStart={onStart}
-          startDisabled={startDisabled}
+          startDisabled={startDisabled} invalidLimit={invalidLimit}
           onDetails={onDetails}
           onCompare={onCompare}
         />)}</AnimatePresence>
@@ -616,9 +672,9 @@ export function MediaQueue({ state, controller }: { state: MediaConverterState; 
     <ConfirmDialog
       open={cancelAll !== null}
       onOpenChange={open => { if (!open) setCancelAll(null); }}
-      title={t("queue.cancel_all_title")}
-      description={t("queue.cancel_all_body", { count: cancelShown?.length ?? 0 })}
-      confirmText={t("queue.cancel_all_confirm")}
+      title={subset ? t("bulk.stop", { amount: cancelShown?.length ?? 0 }) : t("queue.cancel_all_title")}
+      description={t(subset ? "bulk.cancelHint" : "queue.cancel_all_body", { count: cancelShown?.length ?? 0 })}
+      confirmText={t(subset ? "bulk.confirm" : "queue.cancel_all_confirm")}
       cancelText={t("queue.cancel_all_keep")}
       onConfirm={() => { if (cancelAll) confirmCancelAll(cancelAll); }}
     />

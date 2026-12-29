@@ -94,6 +94,18 @@ describe("prepare_media_conversion", () => {
     expect(api.agentPlan).toHaveBeenLastCalledWith(expect.objectContaining({ output: { mode: "path", directory: "D:/Out" } }));
   });
 
+  it("keeps a one-off size budget and track selection out of unrelated agent jobs", async () => {
+    useMediaConverterPreferences.setState({
+      compress: { ...DEFAULT_MEDIA_CONVERTER_PREFERENCES.compress, targetBytes: 50_000_000 },
+      extract: { ...DEFAULT_MEDIA_CONVERTER_PREFERENCES.extract, selection: { kind: "indices", indices: [3] } },
+    });
+    say(`压缩 ${FILE}，再提取音频`);
+    await call("prepare_media_conversion", { task: "compress", paths: [FILE] });
+    expect(api.agentPlan.mock.calls.at(-1)![0].settings).not.toHaveProperty("targetBytes");
+    await call("prepare_media_conversion", { task: "extract_audio", paths: [FILE] });
+    expect(api.agentPlan.mock.calls.at(-1)![0].settings).not.toHaveProperty("selection");
+  });
+
   it("voids the card with its session and says when a plan is too old or a file changed", async () => {
     say(`压缩 ${FILE}`);
     await call("prepare_media_conversion", { task: "compress", paths: [FILE] });

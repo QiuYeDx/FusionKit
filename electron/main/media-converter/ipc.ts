@@ -163,6 +163,7 @@ type HandlerQueue = Pick<MediaQueue, 'snapshot' | 'add' | 'rememberOutputDirecto
 
 export interface MediaConverterHandlerDependencies {
   queue: HandlerQueue;
+  trials?: Pick<import('./trial').CompressionTrials, 'start' | 'stop'>;
   /** Serves the `agent-*` channels, the only ones that take or answer paths (AC-AGENT-03-8). */
   agent: Pick<MediaAgentService, 'inspect' | 'plan' | 'start' | 'tasks' | 'cancel'>;
   capabilities: Pick<MediaCapabilities, 'ensure' | 'redetect' | 'resolvedEncoders' | 'defaults'>;
@@ -173,6 +174,7 @@ export interface MediaConverterHandlerDependencies {
   reveal: (filePath: string) => void;
   /** Opens a file with the system's application for it; answers what went wrong, or nothing. */
   open?: (filePath: string) => Promise<string>;
+  capturing?: () => boolean;
   /** The drop wrapper's resolver and %TEMP%; tests substitute them. */
   drop?: DropResolveOptions;
   log?: (message: string, error?: unknown) => void;
@@ -261,6 +263,11 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
       // No encoder of the chosen codec works for this picture: the codecs that would, for "use X instead".
       return { status: 'error', reason: preview.reason, alternatives: [...preview.alternatives] };
     },
+    trial: request => {
+      if (!dependencies.trials) throw new MediaConverterRequestError('busy', 'Trial unavailable.');
+      return dependencies.trials.start(request);
+    },
+    stopTrial: async ({ requestId }) => ({ stopped: await dependencies.trials?.stop(requestId) ?? false }),
     start: request => queue.start(request),
     cancel: request => queue.cancel(request),
     remove: request => queue.remove(request),
@@ -270,6 +277,7 @@ export function createMediaConverterHandlers(dependencies: MediaConverterHandler
     revealOutput: async ({ itemId, outputIndex, open }) => {
       const filePath = await published(itemId, outputIndex);
       if (!open) reveal(filePath);
+      else if (dependencies.capturing?.()) throw new MediaConverterRequestError('busy', 'Capture in progress.');
       else if (await dependencies.open?.(filePath)) throw new MediaConverterRequestError('file_unavailable', 'No application opens the output.');
       return {};
     },

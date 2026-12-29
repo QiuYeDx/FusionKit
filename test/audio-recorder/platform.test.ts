@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { recorderUnsupportedReason, recordingFormatsFor } from '../../src/audio-recorder/contract';
 import { RecordingFinalizer } from '../../electron/main/audio-recorder/finalize';
+import { defaultRecordingDirectory, OutputDirectorySetting } from '../../electron/main/audio-recorder/settings';
 import { afconvertArgs, encodeWithAfconvert } from '../../electron/main/audio-recorder/mac-encoder';
 import { wavHeader } from '../../electron/main/audio-recorder/wav';
 import { createAudioRecorderApi } from '../../electron/preload/audio-recorder-api';
@@ -14,6 +15,38 @@ import { formatAccelerator } from '../../src/pages/Tools/Media/AudioRecorder/acc
 const run = promisify(execFile);
 
 describe('where the recorder runs', () => {
+  it('honours a redirected music folder and uses the profile Music path only when the OS has none', () => {
+    const base = path.resolve('fresh-profile'), music = path.resolve('redirected');
+    expect(defaultRecordingDirectory(() => music, () => { throw new Error('Unexpected fallback'); }))
+      .toBe(path.join(music, 'FusionKit 录音'));
+    for (const invalid of ['', 'relative', music + '\0']) {
+      expect(defaultRecordingDirectory(() => invalid, () => base)).toBe(path.join(base, 'Music', 'FusionKit 录音'));
+    }
+  });
+
+  it('can still use a custom folder, restart and reset without creating the missing music directory', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'fk-music-'));
+    try {
+      const file = path.join(root, 'settings.json');
+      const custom = path.join(root, 'custom');
+      const load = async () => {
+        const defaultDirectory = defaultRecordingDirectory(() => { throw new Error("Failed to get 'music' path"); }, () => root);
+        const settings = new OutputDirectorySetting({ file, defaultDirectory });
+        await settings.load();
+        return settings;
+      };
+      const initial = await load();
+      const fallback = { path: path.join(root, 'Music', 'FusionKit 录音'), isDefault: true };
+      expect(initial.get()).toEqual(fallback);
+      await initial.set(custom);
+      const restored = await load();
+      expect(restored.get()).toEqual({ path: custom, isDefault: false });
+      await restored.reset();
+      expect((await load()).get()).toEqual(fallback);
+      expect(await readdir(root)).toEqual(['settings.json']);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it('needs Windows or macOS 14.2', () => {
     expect(recorderUnsupportedReason('win32', '10.0.26100')).toBeNull();
     for (const version of ['14.2', '14.2.1', '15.0', '27.2.1']) expect(recorderUnsupportedReason('darwin', version)).toBeNull();

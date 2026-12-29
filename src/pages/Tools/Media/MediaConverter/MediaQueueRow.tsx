@@ -5,6 +5,11 @@ import { useNavigate } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Captions, Check, CircleAlert, CircleMinus, CirclePlay, Ellipsis, FileAudio, FilePlay, FileX2, FolderOpen, LoaderCircle, Play, RotateCcw, Scissors, Square, SquareSplitHorizontal, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Trial } from "./Trial";
+import { sizeBudget } from "@/media-converter/size-target";
+import { selectedTracks } from "@/media-converter/track-selection";
+import { TrackPicker } from "./TrackPicker";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -226,8 +231,8 @@ export function audioTarget(source: string, preferred: string): AudioFormat {
 /** Whether the task can do anything with a file, by what is in it: starting everything leaves the others alone. */
 export function taskApplies({ media }: ItemSummary, settings: ConversionSettings): boolean {
   if (!media) return false;
-  if (settings.task === "compress") return media.kind === "video";
-  if (settings.task === "extract-audio") return media.kind === "video" && media.audio.length > 0;
+  if (settings.task === "compress") return settings.targetBytes ? sizeBudget(media, settings).ok : media.kind === "video";
+  if (settings.task === "extract-audio") return media.kind === "video" && selectedTracks(media.audio, settings).length > 0;
   return isAudioFormat(settings.target) ? media.audio.length > 0 : media.kind === "video";
 }
 
@@ -442,8 +447,12 @@ function OutputLine({ item, output, onReveal, children }: {
 }
 
 export interface MediaQueueRowProps {
+  select?: (id: string) => void; checked?: boolean;
   item: ItemSummary;
   controller: MediaConverterController;
+  capturing?: boolean;
+  picks?: readonly number[];
+  pick: (id: string, indices: number[]) => void;
   /** The panel's settings, 300 ms after their last change: what plans are asked with. */
   planSettings: ConversionSettings;
   /** The engine status object: a new one (a detection) asks for plans again. */
@@ -453,6 +462,7 @@ export interface MediaQueueRowProps {
   onStart: (itemIds: string[], override?: ConversionSettings) => void;
   /** Another start is being checked or confirmed, or the engine cannot start anything yet: the row's own start waits. */
   startDisabled: boolean;
+  invalidLimit?: boolean;
   /** Opens the failure details. */
   onDetails: (itemId: string) => void;
   /** Opens the source and the result side by side. */
@@ -463,7 +473,7 @@ export interface MediaQueueRowProps {
 
 type PendingAction = "cancel" | "retry" | "again" | "open" | "remove";
 
-export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, onDetails, onCompare, still }: MediaQueueRowProps) {
+export const MediaQueueRow = memo(function MediaQueueRow({ item, picks, pick, capturing = false, select, checked, controller, planSettings: batchSettings, engine, observe, onStart, startDisabled, invalidLimit, onDetails, onCompare, still }: MediaQueueRowProps) {
   const present = useIsPresent();
   const { t, i18n } = useTranslation("media");
   const language = i18n.language;
@@ -479,7 +489,10 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   const source = item.media?.container.extension ?? "";
   const target = audioTarget(source, chosen ?? convert?.target ?? "");
   const planSettings = useMemo<ConversionSettings>(() => convert
-    ? { task: "convert", ...convert, target } : batchSettings, [batchSettings, convert, target]);
+    ? { task: "convert", ...convert, target }
+    : batchSettings.task === "extract-audio" && picks?.length
+      ? { ...batchSettings, allTracks: false, selection: { kind: "indices", indices: [...picks] } }
+      : batchSettings, [batchSettings, convert, target, picks]);
   const { entry, stale } = usePlan(controller, item, planSettings, engine, visible || expanded);
   // The action on its way, with the state it was sent from: a newer state of the item ends it (progress keeps the state object).
   const [pending, setPending] = useState<{ action: PendingAction; from: ItemSummary["state"] } | null>(null);
@@ -488,7 +501,10 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   const answer = entry?.answer;
   const plan = answer?.kind === "plan" && answer.result.status !== "error" ? answer.result.plan : null;
   const noEncoder = answer?.kind === "plan" && answer.result.status === "error" ? answer.result : null;
-  const notApplicable = answer?.kind === "not_applicable" ? notApplicableReason(answer.code, planSettings.task) : null;
+  const picking = !!(item.media?.kind === "video" && item.media.audio.length && planSettings.task === "extract-audio" && planSettings.selection && !selectedTracks(item.media.audio, planSettings).length);
+  const sizeSettings = status === "idle" ? planSettings : item.job?.settings;
+  const size = item.media && sizeSettings?.task === "compress" && sizeSettings.targetBytes ? sizeBudget(item.media, sizeSettings) : null;
+  const notApplicable = !size && !picking && answer?.kind === "not_applicable" ? notApplicableReason(answer.code, planSettings.task) : null;
   const active = status === "queued" || status === "running";
   const ended = ENDED_STATUSES.has(status);
   // After the start the item keeps the plan it was started with; queued and running rows still show it.
@@ -501,7 +517,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   const losses = status === "idle" && plan ? lossWarnings(plan) : [];
   const partial = isPartial(item);
   const rowState = notApplicable ? "not_applicable" : partial ? "partial" : status;
-  const startable = status === "idle" && item.media !== null && !notApplicable && !noEncoder && answer?.kind !== "error";
+  const startable = status === "idle" && item.media !== null && (!size || size.ok) && !picking && !notApplicable && !noEncoder && answer?.kind !== "error";
 
   const act = async (action: PendingAction, send: () => Promise<{ affected: number }>, selected?: ItemOutput) => {
     if (busy) return;
@@ -607,8 +623,11 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   const progress = fraction !== null ? { max: 100, value: Math.round(fraction * 1000) / 10, label: progressLabel } : undefined;
 
   const actions: ReactNode[] = [];
-  if (startable && !separate) {
-    actions.push(<StudioIconButton key="start" data-testid="media-row-start" label={`${t("queue.start")} · ${name}`} disabled={startDisabled} onClick={() => onStart([item.id])}><Play /></StudioIconButton>);
+  if (status === "idle" && planSettings.task === "compress" && plan && (!size || size.ok)) {
+    actions.push(<Trial key={settingsSignature(planSettings)} item={item} settings={planSettings} disabled={startDisabled || stale} />);
+  }
+  if (startable && !separate && !picks?.length) {
+    actions.push(<StudioIconButton key="start" data-testid="media-row-start" label={`${t("queue.start")} · ${name}`} disabled={startDisabled || stale} onClick={() => onStart([item.id])}><Play /></StudioIconButton>);
   }
   if (active) {
     actions.push(<StudioIconButton key="cancel" data-testid="media-row-cancel" label={`${t("queue.cancel")} · ${name}`} disabled={busy !== null}
@@ -640,7 +659,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
   }, output);
   const single = status === "succeeded" && outputs.length === 1 ? outputs[0] : null;
   if (single) {
-    actions.push(<StudioIconButton key="open" data-testid="media-row-open" disabled={busy !== null} label={`${t("queue.open")} · ${single.fileName}`}
+    actions.push(<StudioIconButton key="open" data-testid="media-row-open" disabled={busy !== null || capturing} label={`${t("queue.open")} · ${single.fileName}`}
       onClick={() => goOn(single, "play")}><CirclePlay /></StudioIconButton>);
     actions.push(<StudioIconButton key="reveal" data-testid="media-row-reveal" label={`${t("queue.reveal")} · ${single.fileName}`} onClick={() => reveal(single)}><FolderOpen /></StudioIconButton>);
   }
@@ -676,15 +695,31 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
     // The shared row keeps metadata on one line; media information wraps here instead (AC-WORKBENCH-02-2).
     className="scroll-my-20 focus:bg-muted focus:outline-none [&_.studio-task-meta>*]:min-w-0 [&_.studio-task-meta>*]:shrink [&_.studio-task-meta>*]:whitespace-normal"
     name={name}
-    icon={rowIcon(item, notApplicable !== null)}
+    icon={select ? <Checkbox data-testid="queue-select-item" aria-label={t("bulk.select") + " · " + name} checked={checked}
+      onCheckedChange={() => select(item.id)} /> : rowIcon(item, notApplicable !== null)}
     actions={actions.length ? actions : null}
     metadata={metadata}
     progress={progress}
   >
+    {item.folderHint && <p data-testid="queue-folder-hint" title={item.folderHint} className={cn(ROW_LINE, "truncate text-muted-foreground")}>{item.folderHint}</p>}
+    {!!outputs.length && RETRYABLE.has(status) && <p className={cn(ROW_LINE, "text-muted-foreground")}>{t("bulk.kept", { amount: outputs.length })}</p>}
     {status === "running" && fraction === null ? <IndeterminateProgress label={progressLabel} /> : null}
 
     {unsupported ? <p data-testid="media-row-advice" className={cn(ROW_LINE, "text-muted-foreground")}>{t(unsupported.advice)}</p> : null}
 
+    {size && !(status === "idle" && invalidLimit) && <div data-testid="media-size-budget" className={cn(ROW_LINE, "text-muted-foreground tabular-nums")}>
+      {size.ok ? t("limit.budget", { mb: size.budget.bytes / 1e6, video: size.budget.videoBitRate / 1000, audio: size.budget.audioBitRate / 1000 })
+        : t(size.reason === "small" ? "limit.small" : "limit.unsupported")}
+      {status === "idle" && size.ok && item.media && item.media.sizeBytes <= size.budget.bytes &&
+        <span data-testid="media-already-fits">{t("limit.alreadyFits")}</span>}
+      {item.state.status === "failed" && <>
+        {item.state.code === "output_cap_exceeded" && <span>{t("limit.over")}</span>}
+        <Button size="xs" variant="outline" data-testid="media-adjust-size" disabled={busy !== null}
+          onClick={() => void act("again", () => controller.again(item.id))}>{t("limit.adjust")}</Button>
+      </>}
+    </div>}
+    {status === "idle" && planSettings.task === "extract-audio" && item.media?.kind === "video" && (item.media.audio.length > 1 || picking || !!picks?.length) &&
+      <TrackPicker blocked={capturing} key={item.id} item={item} settings={planSettings} selected={picks} pick={pick} disabled={startDisabled || stale || !!noEncoder || answer?.kind === "error"} start={onStart} />}
     {separate ? <div className={ROW_LINE}>
       <span className="text-muted-foreground">{t("queue.recording_only")}</span>
       <Select value={target} onValueChange={value => { if (isAudioFormat(value)) setChosen(value); }}>
@@ -715,7 +750,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
         variant="outline"
         size="xs"
         data-testid={`media-row-use-${codec}`}
-        onClick={() => useMediaConverterPreferences.getState().setCompress({ codec })}
+        onClick={() => useMediaConverterPreferences.getState().setCompress({ codec, targetBytes: undefined })}
       >{t("queue.use_codec", { codec: t(CODEC_LABELS[codec]) })}</Button>) : <span className="text-muted-foreground">{t("queue.no_encoder_none")}</span>}
     </div> : null}
 
@@ -730,7 +765,7 @@ export const MediaQueueRow = memo(function MediaQueueRow({ item, controller, pla
 
     {outputList ? <ul data-testid="media-row-outputs" className="mt-1 flex min-w-0 flex-col gap-0.5 pl-[23px] text-[11px] leading-[18px] text-muted-foreground">
       {outputs.map(output => <OutputLine key={output.index} item={item} output={output} onReveal={reveal}>
-        <StudioIconButton data-testid="media-row-output-play" className="size-6" disabled={busy !== null}
+        <StudioIconButton data-testid="media-row-output-play" className="size-6" disabled={busy !== null || capturing}
           label={`${t("queue.open")} · ${output.fileName}`} onClick={() => goOn(output, "play")}><CirclePlay /></StudioIconButton>
         {editable && <StudioIconButton data-testid="media-row-output-edit" className="size-6" disabled={busy !== null}
           label={`${t(pictures ? "queue.edit_video" : "queue.edit_audio")} · ${output.fileName}`} onClick={() => goOn(output, "edit")}><Scissors /></StudioIconButton>}

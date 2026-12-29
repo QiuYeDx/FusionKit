@@ -13,11 +13,13 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AUDIO_EDITOR_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { useExportNotice } from "../_shared/useExportNotice";
+import { useResultView } from "../_shared/ExportResults";
 import { ExportTranscription } from "../_shared/ExportTranscription";
 import { showToast } from "@/utils/toast";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { DoneMark, JobBar } from "../_shared/controls";
 import { EXPORT_PANEL } from "../_shared/ExportJump";
+import { useOutputName, ExportPreview } from "../_shared/ExportPreview";
 import { PieceNames } from "../_shared/PieceNames";
 import { RECORDING_FORMAT_SHORT_NAMES } from "../AudioRecorder/labels";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
@@ -40,6 +42,7 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
   const { t } = useTranslation("recorder");
   const navigate = useNavigate();
   const api = window.audioEditor!;
+  const viewResults = useResultView("audio", stop);
   const [job, setJob] = useState<Job | null>(null);
   const [{ format, bitrate }, setOutput] = useState(lastOutput);
   const [scope, setScope] = useExportScope("audio", draft.id);
@@ -50,7 +53,7 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
   const mix = useMemo(() => exportMix(draft.edit, scope === "selection", stemFrames), [draft.edit, scope, stemFrames]);
   const { start: from, end: to } = draft.edit.selection;
   const saved = useMemo(() => savedLength(scope === "selection" ? slice(parts, from, to) : parts, { speed, paces }), [scope, parts, from, to, speed, paces]);
-  const stem = name.replace(/\.[^.]+$/, "");
+  const outputName = useOutputName("audio", name, format, scope, scope === "clips" ? pieces.length : 1);
   const choose = (next: { format: Format; bitrate: number }) => {
     setOutput(next);
     try { localStorage.setItem(STORED, JSON.stringify(next)); } catch { /* Only a convenience. */ }
@@ -72,10 +75,7 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
     return () => { live = false; clearTimeout(timer); };
   }, [api, busy, setBusy]);
 
-  useExportNotice(AUDIO_EDITOR_ROUTE, busy, async () => {
-    const job = await api.status();
-    return job && { ...job, running: !job.files && !job.failure && !job.cancelled };
-  });
+  const trackExport = useExportNotice(AUDIO_EDITOR_ROUTE, api, job, busy);
 
   const chooseDirectory = () => void api.directory().then(value => { if (value) setDirectory(value); })
     .catch(() => showToast(t("export.unwritable"), "error"));
@@ -83,8 +83,9 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
     if (invalid || silent || busy) return;
     stop();
     try {
-      await api.exportCopy({ ...draft, scope, format, bitrate });
-      setJob({ progress: 0 });
+      const id = await api.exportCopy({ ...draft, scope, format, bitrate, outputName: outputName.request });
+      trackExport(id);
+      setJob({ id, progress: 0 });
       setBusy(true);
     } catch { showToast(t("export.unknown"), "error"); }
   }
@@ -132,8 +133,9 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
         <FolderOpen /><span className="truncate">{directory ?? t("editor.folder")}</span>
       </Button>
     </div>
+    {!invalid && <ExportPreview name={outputName} scope={t(scope === "all" ? "editor.all" : scope === "selection" ? "editor.only" : "editor.pieces")} saved={saved} busy={busy} />}
     <DialogTransition transitionKey={scope === "clips" && !invalid ? "pieces" : ""} stageClassName="pt-2.5">
-      {scope === "clips" && !invalid && <PieceNames pieces={pieces} stem={stem + "-剪辑"} extension={format} lengthOf={clip => savedLength(slice(parts, clip.start, clip.end), draft.edit)} disabled={busy} onChange={(clip, text) => commit(setName(draft.edit, clip, text))} />}
+      {scope === "clips" && !invalid && <PieceNames pieces={pieces} stem={outputName.stem} extension={format} lengthOf={clip => savedLength(slice(parts, clip.start, clip.end), draft.edit)} disabled={busy} onChange={(clip, text) => commit(setName(draft.edit, clip, text))} />}
     </DialogTransition>
     <DialogTransition transitionKey={busy ? "busy" : job?.failure ? "failure" : job?.cancelled ? "cancelled" : job?.files?.join() ?? ""} stageClassName="pt-2.5">
       {busy ? <JobBar value={job?.progress ?? 0} label={t("editor.export")} />
@@ -144,6 +146,7 @@ export function ExportPanel({ name, commit, draft, recording, busy, setBusy, sto
           <DoneMark /><span className="mr-auto min-w-0 truncate text-xs font-medium" role="status" title={job.files.join("\n")}>{job.files.length > 1 ? t("editor.saved_pieces", { count: job.files.length }) : job.files[0]}</span>
           {job.files.length === 1 && <Button size="sm" variant="ghost" disabled={recording} onClick={() => void output("play")}><Play />{t("item.play")}</Button>}
           <Button size="sm" variant="ghost" onClick={() => void output("reveal")}><FolderOpen />{t("item.reveal")}</Button>
+          {job.id && <Button variant="ghost" size="sm" data-testid="view-export" onClick={() => viewResults(job.id!)}>{t("results.view")}</Button>}
           {job.transcription && <ExportTranscription key={job.transcription.id} tool="audio" batch={job.transcription} api={api} stop={stop} />}
           <Button size="sm" variant="ghost" data-testid="editor-convert" onClick={() => void output("convert")}><Shuffle />{t("item.convert")}</Button>
         </div> : null}

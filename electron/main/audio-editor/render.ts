@@ -9,7 +9,8 @@ import { Stretcher } from '../../../src/audio-editor/stretch';
 import { curveAt, STEP } from '../../../src/audio-editor/loudness';
 import { denoise, LEAD, noiseProfile, TAIL } from './denoise';
 import { encoderArgs } from '../audio-recorder/finalize';
-import { pieceSuffix, publishGroup } from '../media-editing/publish';
+import { exportStem } from '../../../src/media-editing/names';
+import { pieceSuffix, publishGroup, type ReportPublication } from '../media-editing/publish';
 import { atPiece, checkExportSource, encoderFailure, ExportFailure } from '../media-editing/export-errors';
 import { wavHeader } from '../audio-recorder/wav';
 import type { MediaToolRunner } from '../media-converter/engine/runtime';
@@ -163,15 +164,18 @@ const RAMP = RATE / 100;
 const DIP = RATE / 200;
 
 /** The volume of every frame of a window of the output, or null when nothing changes it. */
-function envelope(edit: Edit, window: Span, curve?: Float32Array): Float64Array | null {
+function envelope(edit: Edit, window: Span, curve?: Float32Array, selectionEdges?: boolean): Float64Array | null {
   const master = edit.gain / 100;
   const total = duration(edit.parts);
-  if (master === 1 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.glue.length && !curve) return null;
+  const edges = selectionEdges && edit.selectionFade && length(edit.selection) > 0 ? edit.selection : null;
+  if (!edges && !edit.softenCuts && master === 1 && !edit.fadeIn && !edit.fadeOut && !edit.levels.length && !edit.glue.length && !curve) return null;
   const gains = new Float64Array(length(window));
-  const half = Math.max(1, Math.floor(total / 2));
-  const fadeIn = Math.min(edit.fadeIn, half), fadeOut = Math.min(edit.fadeOut, half);
+  const first = edges?.start ?? 0, end = edges?.end ?? total;
+  const half = Math.max(1, Math.floor((end - first) / 2));
+  const fadeIn = Math.min(edges ? edit.selectionFade! : edit.fadeIn, half);
+  const fadeOut = Math.min(edges ? edit.selectionFade! : edit.fadeOut, half);
   for (let i = 0, frame = window.start; i < gains.length; i++, frame++)
-    gains[i] = master * Math.min(1, fadeIn ? frame / fadeIn : 1, fadeOut ? (total - 1 - frame) / fadeOut : 1);
+    gains[i] = master * Math.max(0, Math.min(1, fadeIn ? (frame - first) / fadeIn : 1, fadeOut ? (end - 1 - frame) / fadeOut : 1));
   if (curve) for (let i = 0; i < gains.length; i++) gains[i] *= curveAt(curve, window.start + i);
   const glued = new Set(edit.glue);
   const runs: { source: Span; start: number; end: number }[] = [];
@@ -179,7 +183,7 @@ function envelope(edit: Edit, window: Span, curve?: Float32Array): Float64Array 
     const last = runs.at(-1);
     if (last?.source.end === source.start) { last.source.end = source.end; last.end = end; }
     else runs.push({ source: { ...source }, start, end });
-    if (glued.has(source.start) && start) for (let frame = Math.max(window.start, start - DIP); frame < Math.min(window.end, start + DIP); frame++)
+    if ((glued.has(source.start) || edit.softenCuts && last && last.end === start) && start) for (let frame = Math.max(window.start, start - DIP); frame < Math.min(window.end, start + DIP); frame++)
       gains[frame - window.start] *= Math.abs(frame - start) / DIP;
   }
   for (const { source, start, end } of edit.levels.length ? runs : []) {
@@ -300,7 +304,7 @@ function limit(sound: Float64Array, channels: number, start: number) {
 
 // Render the same timeline for audition and export. Selection exports keep the envelope
 // heard in that selection. Seams preview the proposed edit, including its new endpoints.
-export async function render(input: Input, edit: Edit, window: Span): Promise<Buffer> {
+export async function render(input: Input, edit: Edit, window: Span, selectionEdges = false): Promise<Buffer> {
   const channels = input.track.channels;
   const total = duration(edit.parts);
   if (length(window) <= 0 || length(window) > BLOCK || window.end > total) throw new Error('Invalid render window');
@@ -308,7 +312,7 @@ export async function render(input: Input, edit: Edit, window: Span): Promise<Bu
   if (edit.muted || edit.gain === 0) return Buffer.alloc(length(window) * channels * 2);
   const curve = edit.leveling ? input.curve : undefined;
   const wide = curve ? { start: Math.max(0, window.start - AROUND), end: Math.min(total, window.end + AROUND) } : window;
-  const gains = envelope(edit, wide, curve);
+  const gains = envelope(edit, wide, curve, selectionEdges);
   const ranges: Span[] = [];
   for (const part of slice(edit.parts, wide.start, wide.end)) {
     const last = ranges.at(-1);
@@ -341,11 +345,11 @@ function toPcm(samples: Float32Array) {
   return pcm;
 }
 
-export interface Output { format: Format; bitrate: number }
+export interface Output { outputName?: string; format: Format; bitrate: number; selectionEdges?: boolean }
 export interface Piece extends Span { name?: string }
 
 /** Writes one stretch of the edit into a checked file of ours; the caller publishes or removes it. */
-async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitrate }: Output, directory: string, prober: MediaProber,
+async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitrate, selectionEdges }: Output, directory: string, prober: MediaProber,
   scratch: string[], progress: (part: number) => void) {
   const { signal, track, runtime } = input;
   // Of this stretch alone, whose time begins at its start.
@@ -364,7 +368,7 @@ async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitr
     for (let start = range.start; start < range.end; start += BLOCK) {
       signal.throwIfAborted();
       const end = Math.min(start + BLOCK, range.end);
-      const sound = await render(input, edit, { start, end });
+      const sound = await render(input, edit, { start, end }, selectionEdges);
       await file.writeFile(stretcher ? toPcm(stretcher.push(samplesOf(sound))) : sound);
       progress((end - range.start) / length(range) * (format === 'wav' ? 1 : 0.87));
     }
@@ -389,8 +393,8 @@ async function encodePiece(input: Input, edit: Edit, range: Span, { format, bitr
 
 /** One file, or a numbered set. Nothing appears in the folder before every file is ready and checked. */
 export async function exportAudio(input: Input, edit: Edit, pieces: Piece[], output: Output, directory: string,
-  prober: MediaProber, verifySource: () => Promise<void>, progress: (value: number) => void) {
-  const base = path.parse(input.path).name + '-剪辑';
+  prober: MediaProber, verifySource: () => Promise<void>, progress: (value: number) => void, report?: ReportPublication) {
+  const base = exportStem(path.basename(input.path), 'audio', output.format, pieces.length === 1 ? output.outputName : undefined);
   const total = pieces.reduce((sum, piece) => sum + length(piece), 0);
   const scratch: string[] = [];
   let done = 0;
@@ -404,11 +408,11 @@ export async function exportAudio(input: Input, edit: Edit, pieces: Piece[], out
           throw atPiece(error, pieces.length > 1 ? i + 1 : undefined, 'encoding');
         });
       done += length(piece);
-      staged.push({ file, suffix: (pieces.length > 1 ? pieceSuffix(base, i, pieces.length, piece.name ?? '') : '') + '.' + output.format });
+      staged.push({ file, piece: pieces.length > 1 ? i + 1 : undefined, suffix: (pieces.length > 1 ? pieceSuffix(base, i, pieces.length, piece.name ?? '') : '') + '.' + output.format });
     }
     await checkExportSource(verifySource);
     input.signal.throwIfAborted();
-    return await publishGroup(directory, base, staged, input.signal).catch(error => { throw atPiece(error, undefined, 'publish'); });
+    return await publishGroup(directory, base, staged, input.signal, report).catch(error => { throw atPiece(error, undefined, 'publish'); });
   } finally {
     await Promise.allSettled(scratch.map(file => rm(file, { force: true })));
   }

@@ -77,9 +77,9 @@ const SHORTCUTS: ShortcutsState = {
 };
 
 function createService(finalizer = new RecordingFinalizer({ run: (tool, args, limits) => ffmpeg.run(tool, args, limits) }), heartbeatMs?: number,
-  sleep: (ms: number) => Promise<void> = async () => undefined) {
+  sleep: (ms: number) => Promise<void> = async () => undefined, maxPartFrames?: number) {
   return new RecorderService({
-    heartbeatMs, muteApp,
+    heartbeatMs, muteApp, maxPartFrames,
     source, store, finalizer, outputDirectory: () => ({ path: output, isDefault: false }),
     shortcuts: () => SHORTCUTS,
     power: { start: () => 7, stop: () => undefined },
@@ -133,6 +133,91 @@ describe('paired capture uses one timeline and recoverable stereo stems', () => 
       sampleRate: 48000, channels: 2, missing });
   }
   const done = (s: RecorderSnapshot) => s.recordings[0]?.status === 'done';
+  it('checks both real signal paths without a journal, playback, or a captured output', async () => {
+    const start = vi.spyOn(source, 'start');
+    const service = createService();
+    try {
+      await service.testInput('usb', undefined, pairRequest().mix, true);
+      expect(start).toHaveBeenCalledWith({ inputId: 'usb', dual: true, excludeOwnAudio: true });
+      emit(1, 0.5, 0, 2);
+      expect(levels.at(-1)?.dual).toMatchObject({ system: 0.5, input: 0, missing: 2 });
+      expect(service.snapshot()).toMatchObject({ activeId: null, testingInput: true, recordings: [] });
+      expect(await readdir(store.root)).toEqual([]);
+      source.endListener?.('track_ended');
+      await settle(service, state => !state.testingInput);
+      expect(service.snapshot().testEnded).toBe(true);
+      expect(source.stops).toBe(1);
+    } finally { await service.shutdown(); }
+  });
+
+  it('cleans up a prepared but unused dual volume on recovery and retains a started one', async () => {
+    const service = createService(undefined, undefined, undefined, 48000);
+    await service.start(pairRequest({ partMinutes: 15 }));
+    await vi.waitFor(async () => expect((await store.read('rec-2'))?.reservedPart).toBe(true));
+    const template = (await store.read('rec-2'))!;
+    await service.shutdown();
+    for (const id of ['unused', 'started']) {
+      await store.ensure(id);
+      await store.write({ ...template, id });
+      for (const name of ['audio.wav', 'system.wav', 'input.wav']) {
+        const file = path.join(store.directory(id), name);
+        const payload = id === 'unused' ? 0 : 48000;
+        await writeFile(file, Buffer.concat([wavHeader({ channels: 2, sampleRate: 48000 }, payload), Buffer.alloc(payload)]));
+      }
+    }
+    const recovered = createService();
+    try {
+      await recovered.initialize();
+      expect(recovered.snapshot().recordings).toMatchObject([{ id: 'started', durationMs: 250 }]);
+      expect(await readdir(store.root)).not.toContain('unused');
+    } finally { await recovered.shutdown(); }
+  });
+
+  it('keeps the first volume intact if exclusive preparation of the next fails', async () => {
+    const service = createService(undefined, undefined, undefined, 48_000 * 0.75);
+    await store.ensure('rec-2');
+    await writeFile(path.join(store.directory('rec-2'), 'keep'), 'existing');
+    try {
+      await service.start(pairRequest({ partMinutes: 15 }));
+      for (let i = 0; i < 10; i++) emit(i);
+      const result = await settle(service, done);
+      expect(result.recordings[0].durationMs).toBe(750);
+      expect(await readFile(path.join(store.directory('rec-2'), 'keep'), 'utf8')).toBe('existing');
+      expect(source.starts).toBe(1);
+    } finally { await service.shutdown(); }
+  });
+
+  it('crosses a volume boundary inside a block without a restart and keeps marks in local time', async () => {
+    const service = createService(undefined, undefined, undefined, 48_000 * 0.55);
+    try {
+      await service.start(pairRequest({ partMinutes: 15 }));
+      await vi.waitFor(async () => expect((await store.read('rec-2'))?.state).toBe('recording'));
+      for (let i = 0; i < 4; i++) emit(i);
+      expect(service.mark()).toBe(true);
+      for (let i = 4; i < 8; i++) emit(i, 0.5, i === 5 ? 0 : 0.25, i === 5 ? 2 : 0);
+      expect(service.mark()).toBe(true);
+      emit(8); emit(9);
+      expect(service.snapshot().partNumber).toBe(2);
+      await service.stop();
+      const { recordings } = await settle(service, s => s.recordings.length === 2 && s.recordings.every(r => r.status === 'done'));
+      const [first, second] = [...recordings].sort((a, b) => a.fileName.localeCompare(b.fileName));
+      expect(source.starts).toBe(1);
+      expect([first.durationMs, second.durationMs]).toEqual([550, 450]);
+      expect(first.marks).toEqual([400]);
+      expect(second.marks).toEqual([250]);
+      expect(first.gaps).toContainEqual({ role: 'input', start: 24000, frames: 2400 });
+      expect(second.gaps).toContainEqual({ role: 'input', start: 0, frames: 2400 });
+      expect(await service.transcriptionFile(second.id, 'input')).toBe(service.publishedPath(second.id, 'input'));
+      await service.editMarks(second.id, [150], ['Answer'], [250]);
+      expect((await store.read(second.id))?.markLabels).toEqual(['Answer']);
+      await expect(service.editMarks(second.id, [450], ['Bad'], [150], ['Answer'])).rejects.toMatchObject({ code: 'invalid_request' });
+      await expect(service.editMarks(second.id, [], [], [250])).rejects.toMatchObject({ code: 'busy' });
+      await expect(service.editMarks(second.id, [150], ['Stale label'], [150], ['Old'])).rejects.toMatchObject({ code: 'busy' });
+      await service.editMarks(second.id, [], [], [150], ['Answer']);
+      expect((await store.read(second.id))?.marks).toEqual([]);
+      expect(await readdir(store.root)).toHaveLength(2);
+    } finally { await service.shutdown(); }
+  });
   it.each(['input', 'system', 'dual', 'pre-roll'])('discards all paused worklet samples in %s capture, including incomplete blocks', async mode => {
     const paired = mode === 'dual' || mode === 'pre-roll';
     const service = createService();

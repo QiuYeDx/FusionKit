@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { SignalWatch, type RecorderAlert } from '@/audio-recorder/monitor';
 import {
   RECORDER_ERROR_CODES,
   recorderSnapshotSchema,
@@ -56,6 +57,7 @@ const EMPTY_STATE: RecorderState = Object.freeze({ phase: 'idle', error: null, s
 
 /** What the meter and the timer show; `recordedMs` is the main process's own count. */
 export interface RecorderLevel {
+  readonly alerts?: RecorderAlert[];
   readonly dual?: LevelEvent['dual'];
   readonly recordedMs: number;
   readonly peak: readonly [number, number];
@@ -83,6 +85,7 @@ export class RecorderController {
   readonly #levelListeners = new Set<Listener>();
   #state: RecorderState = EMPTY_STATE;
   #level: RecorderLevel = NO_LEVEL;
+  readonly #signals = new SignalWatch();
   #dualPeaks: [number, number][] = [];
   getDualPeaks = () => this.#dualPeaks;
   #peaks: (readonly [number, number])[] = [];
@@ -130,6 +133,10 @@ export class RecorderController {
   #apply(snapshot: RecorderSnapshot) {
     const current = this.#state.snapshot;
     if (current && snapshot.revision <= current.revision) return;
+    if (snapshot.phase !== 'recording' || snapshot.waitingForSound || snapshot.activeId !== current?.activeId) {
+      this.#signals.reset();
+      if (this.#level.alerts?.length) this.#emitLevel({ ...this.#level, alerts: undefined });
+    }
     // The meter is only meaningful while a recording runs.
     if (snapshot.phase === 'idle' && !snapshot.testingInput && (this.#level !== NO_LEVEL || this.#peaks.length > 0)) { this.#peaks = []; this.#dualPeaks = []; this.#heard = false; this.#emitLevel(NO_LEVEL); }
     this.#emit({ phase: 'ready', error: null, snapshot });
@@ -177,7 +184,10 @@ export class RecorderController {
     this.#marks = marks;
     if (this.#peaks.length > WAVEFORM_POINTS) this.#peaks.splice(0, this.#peaks.length - WAVEFORM_POINTS);
     if (this.#state.snapshot.testingInput ? Math.max(...event.peak) >= 0.008 : event.silentMs === 0) this.#heard = true;
-    this.#emitLevel({ recordedMs: event.recordedMs, ...(event.dual ? { dual: event.dual } : {}), peak: event.peak, silentMs: event.silentMs });
+    const snapshot = this.#state.snapshot;
+    const alerts = snapshot.phase === 'recording' && !snapshot.waitingForSound
+      ? this.#signals.update(event, snapshot.mix, snapshot.inputLabel !== undefined) : [];
+    this.#emitLevel({ recordedMs: event.recordedMs, ...(alerts.length && { alerts }), ...(event.dual ? { dual: event.dual } : {}), peak: event.peak, silentMs: event.silentMs });
   }
 
   #invoke<T>(send: (api: RecorderApi) => Promise<RecorderResult<T>>): Promise<T> {
@@ -189,7 +199,11 @@ export class RecorderController {
   }
 
   listInputs = () => this.#invoke(api => api.listInputs());
-  testInput = async (inputId: string): Promise<void> => { await this.#invoke(api => api.testInput({ inputId })); };
+  testInput = async (inputId: string, mix?: StartRequest['mix'], excludeOwnAudio?: boolean): Promise<void> => {
+    await this.#invoke(api => api.testInput({ inputId, ...mix && { mix, excludeOwnAudio } }));
+  };
+  storageBudget = () => this.#invoke(api => api.storageBudget());
+  editMarks = (request: Parameters<RecorderApi['editMarks']>[0]) => this.#invoke(api => api.editMarks(request));
   stopInputTest = async (): Promise<void> => { await this.#invoke(api => api.stopInputTest()); };
   start = async (request: StartRequest): Promise<void> => { await this.#invoke(api => api.start(request)); };
   pause = async (): Promise<void> => { await this.#invoke(api => api.pause()); };
@@ -208,7 +222,8 @@ export class RecorderController {
   listen = (id: string) => this.#invoke(api => api.listen({ id }));
   rename = (id: string, name: string) => this.#invoke(api => api.rename({ id, name }));
   /** Where a saved recording is, to hand it to Subtitle Studio. */
-  transcriptionSource = async (id: string): Promise<string> => (await this.#invoke(api => api.transcriptionSource({ id }))).path;
+  transcriptionSource = async (id: string, role?: 'system' | 'input'): Promise<string> =>
+    (await this.#invoke(api => api.transcriptionSource({ id, ...role && { role } }))).path;
   openPrivacySettings = async (): Promise<void> => { await this.#invoke(api => api.openPrivacySettings()); };
   openInConverter = (id: string) => this.#invoke(api => api.openInConverter({ id }));
   /** Moves the saved file to the recycle bin and removes the record. */
@@ -240,6 +255,11 @@ export function getRecorderController(): RecorderController {
 
 export function useRecorderState(target: RecorderController = getRecorderController()): RecorderState {
   return useSyncExternalStore(target.subscribe, target.getState, target.getState);
+}
+
+export function useCaptureActive(): boolean {
+  const { snapshot } = useRecorderState();
+  return !!snapshot?.activeId || !!snapshot?.testingInput || snapshot?.phase === 'starting';
 }
 
 export function useRecorderLevel(target: RecorderController = getRecorderController()): RecorderLevel {

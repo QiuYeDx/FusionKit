@@ -78,13 +78,14 @@ export function toAgentSettings(input: MediaConversionInput, defaults: MediaConv
     case 'compress': {
       const base = defaults.compress;
       const codec = input.codec ?? base.codec;
-      return { ...base, task: 'compress', tier: input.quality ?? base.tier, codec, container: input.container ?? base.container,
+      // Page-only choices (per-file size and track selections) never cross the agent boundary.
+      return { discardIfNotSmaller: base.discardIfNotSmaller, task: 'compress', tier: input.quality ?? base.tier, codec, container: input.container ?? base.container,
         maxShortSide: (input.maxShortSide as MaxShortSide | undefined) ?? base.maxShortSide, useGpuForAv1: codec === 'av1' && base.useGpuForAv1 };
     }
     case 'convert':
       return { ...defaults.convert, task: 'convert', target: input.format as Extract<AgentSettings, { task: 'convert' }>['target'], tier: input.quality ?? defaults.convert.tier };
     case 'extract_audio':
-      return { ...defaults.extract, task: 'extract-audio', format: (input.format as Extract<AgentSettings, { task: 'extract-audio' }>['format'] | undefined) ?? defaults.extract.format,
+      return { task: 'extract-audio', format: (input.format as Extract<AgentSettings, { task: 'extract-audio' }>['format'] | undefined) ?? defaults.extract.format,
         tier: input.quality ?? defaults.extract.tier, allTracks: input.allTracks ?? defaults.extract.allTracks };
   }
 }

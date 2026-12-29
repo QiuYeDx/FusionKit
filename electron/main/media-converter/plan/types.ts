@@ -109,6 +109,7 @@ export type OutputBaseName =
   | { rule: 'track'; number: number; language: string | null };
 
 export interface PlannedOutput {
+  target?: import('../../../../src/media-converter/size-target').SizeBudget;
   streams: StreamDecision[];
   container: {
     id: OutputContainer;

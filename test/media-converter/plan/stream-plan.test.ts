@@ -4,6 +4,8 @@ import {
   mediaInfoSchema, planSummarySchema, planWarningCodeSchema,
   type AudioStreamInfo, type ConversionSettings, type CoverStreamInfo, type MediaInfo, type SubtitleStreamInfo, type VideoStreamInfo,
 } from '../../../src/media-converter/contract';
+import { correctedRate, sizeBudget } from '../../../src/media-converter/size-target';
+import { completeSizedOutput } from '../../../electron/main/media-converter/plan/size-target';
 import { buildPlan } from '../../../electron/main/media-converter/plan/stream-plan';
 import { toFfmpegArgs, ffmpegSeconds, type FfmpegIo } from '../../../electron/main/media-converter/plan/args';
 import { CAP_POLICY } from '../../../electron/main/media-converter/plan/caps';
@@ -129,6 +131,70 @@ const warningsOf = (plan: ConversionPlan) => plan.summary.warnings.map(item => `
 const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 
 // ── Contract ───────────────────────────────────────────────────────────────────────────────────
+
+describe('explicit audio selection and sharing limits', () => {
+  it('maps the chosen absolute indices in source order, preserving track numbers and language', () => {
+    const settings = extract({ selection: { kind: 'indices', indices: [2, 1] } });
+    const outputs = ready(MULTI, settings).outputs;
+    expect(outputs.map(o => o.container.baseName)).toEqual([
+      { rule: 'track', number: 1, language: 'eng' }, { rule: 'track', number: 2, language: 'jpn' },
+    ]);
+    const selected = ready(MULTI, extract({ selection: { kind: 'match', channels: 6, language: 'JPN' } }));
+    expect(selected.outputs).toHaveLength(1);
+    expect(toFfmpegArgs(selected.outputs[0], IO)).toContain('0:2');
+    expect(conversionSettingsSchema.safeParse(extract({ selection: { kind: 'indices', indices: [1, 1] } })).success).toBe(false);
+  });
+
+  it('never substitutes a default if a selection is incomplete or ambiguous', () => {
+    const same = media({ video: [video(0, 0)], audio: [audio(1, 0, 'aac'), audio(4, 1, 'aac')] });
+    for (const settings of [
+      extract({ selection: { kind: 'match', channels: 2 } }),
+      extract({ selection: { kind: 'match', language: 'fra' } }),
+      extract({ selection: { kind: 'indices', indices: [1, 2] } }),
+      extract({ allTracks: true, selection: { kind: 'indices', indices: [1] } }),
+    ]) expect(buildPlan(same, settings, CPU_ONLY).status).toBe('not_applicable');
+  });
+
+  const limited = { ...defaultCompressSettings('h264'), targetBytes: 50_000_000, container: 'mp4' as const, discardIfNotSmaller: false };
+  it('uses a fixed audio budget and a separate safety cap on CPU and GPU', () => {
+    for (const caps of [CPU_ONLY, ALL_NVENC]) {
+      const output = ready(PLAIN_MP4, limited, caps).outputs[0];
+      const args = toFfmpegArgs(output, IO);
+      const budget = output.target!;
+      expect(output.capBytes).toBeGreaterThan(limited.targetBytes);
+      expect(output.capSemantics).toBe('output_cap_exceeded');
+      expect(budget.audioBitRate).toBe(128000);
+      expect((budget.videoBitRate + budget.audioBitRate) * 60 / 8 + budget.reserveBytes).toBeLessThanOrEqual(limited.targetBytes);
+      expect(args.filter(arg => arg === '-b:v:0')).toHaveLength(1);
+      expect(args[args.indexOf('-b:v:0') + 1]).toBe(String(budget.videoBitRate));
+      expect(args).not.toContain('-cq:v:0');
+      expect(args).toContain('-b:a:0');
+      expect(correctedRate(budget, limited.targetBytes)).toBeNull();
+      expect(correctedRate(budget, 54_000_000)).toBeLessThan(budget.videoBitRate);
+      expect(correctedRate({ ...budget, minimumBitRate: budget.videoBitRate }, 55_000_000)).toBeNull();
+    }
+  });
+  it('checks picture and sound independently even when a readable short MP4 fits the byte limit', () => {
+    const source = { ...PLAIN_MP4, durationUs: 2_000_000, video: [video(0, 0, { durationUs: 2_000_000 })],
+      audio: [audio(1, 0, 'aac', { durationUs: 2_000_000, durationIsEnd: true, startTimeUs: 500_000 })] };
+    const result = { ...source, audio: [audio(1, 0, 'aac', { durationUs: 1_511_000, startTimeUs: 500_000 })] };
+    expect(completeSizedOutput(source, result)).toBe(true);
+    expect(completeSizedOutput(source, { ...result, video: [video(0, 0, { durationUs: 1_500_000 })] })).toBe(false);
+    expect(completeSizedOutput(source, { ...result, audio: [audio(1, 0, 'aac', { durationUs: 900_000 })] })).toBe(false);
+    expect(completeSizedOutput(source, { ...result, video: [video(0, 0, { durationUs: null })] })).toBe(false);
+    expect(completeSizedOutput(source, { ...result, audio: [audio(1, 0, 'aac', { durationUs: null })] })).toBe(false);
+    expect(completeSizedOutput(source, { ...result, audio: [] })).toBe(false);
+  });
+  it('declines unsupported sources and targets with too few bits per frame', () => {
+    const hdr = video(0, 0);
+    hdr.hdr.format = 'hlg';
+    for (const source of [MULTI, SILENT_MP4, { ...PLAIN_MP4, video: [hdr] }, { ...PLAIN_MP4, durationUs: null }])
+      expect(buildPlan(source, limited, CPU_ONLY).status).toBe('not_applicable');
+    expect(sizeBudget(PLAIN_MP4, { ...limited, targetBytes: 1_000_000 })).toEqual({ ok: false, reason: 'small' });
+    expect(sizeBudget(PLAIN_MP4, { ...limited, targetBytes: 4_000_000, maxShortSide: 480 }).ok).toBe(true);
+    expect(compressSettingsSchema.safeParse({ ...limited, targetBytes: -1 }).success).toBe(false);
+  });
+});
 
 describe('the plan reason codes and settings', () => {
   it('form one closed snake_case list with every code of design §1, none shared with the engine', () => {

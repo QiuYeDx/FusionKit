@@ -1,3 +1,4 @@
+import { ReturnToEditor } from './ReturnToEditor';
 import { StudioRevealSource } from './StudioRevealSource';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type DragEvent } from 'react';
 import { AnimatePresence } from 'motion/react';
@@ -847,6 +848,7 @@ export default function SubtitleStudio() {
           className="studio-preview-panel"
           footer={page ? <div className="studio-reader-footer"><span className="flex items-center gap-1.5 text-[11px] text-muted-foreground studio-footer-status">{busy ? <LoaderCircle className="h-3.5 w-3.5 studio-spin" /> : <CheckCheck className="h-3.5 w-3.5" />}{busy ? t('studio:loading') : t(page.summary.capabilities.preserveSource ? 'studio:source_preserved' : 'studio:transcription_preserved')}</span><StudioPagination offset={page.offset} total={page.summary.cueCount} busy={busy} onChange={offset => void run('select', () => select(page.summary, offset))} /></div> : undefined}
         >
+          {page && page.summary.origin.format === 'media' && <ReturnToEditor key={page.summary.id + '-' + page.summary.revision} page={page} busy={busy} />}
           {page ? <div className="studio-document-view">
             {track && <div className="studio-translation-toolbar">
               <div className="studio-translation-track-controls">

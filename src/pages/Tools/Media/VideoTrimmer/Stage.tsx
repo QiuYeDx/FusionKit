@@ -75,7 +75,10 @@ function Cropper({ picture, look, ratio, onCrop, onDone }: { picture: Picture; l
   const least = { width: 64 / (sideways ? picture.height : picture.width), height: 64 / (sideways ? picture.width : picture.height) };
   const back = (next: Rect) => cropOf(unturned(next, look), picture);
   function begin(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary) return;
+    // The handles own the gesture. Chromium can otherwise start a native drag of the selection
+    // after the first move and send pointercancel before the edge reaches the pointer.
+    e.preventDefault();
     e.stopPropagation();
     drag.current = { handle: ((e.target as HTMLElement).dataset.handle as Handle) ?? null, rect, x: e.clientX, y: e.clientY, last: look.crop };
     setHeld(true);
@@ -94,7 +97,7 @@ function Cropper({ picture, look, ratio, onCrop, onDone }: { picture: Picture; l
     onCrop(drag.current.last, false);
   }
   const percent = (n: number) => n * 100 + "%";
-  return <div ref={surface} className="absolute inset-0">
+  return <div ref={surface} className="absolute inset-0 select-none" onDragStart={event => event.preventDefault()}>
     <motion.div role="group" tabIndex={0} aria-label={t("look.crop_area")} data-testid="trim-crop" className="absolute cursor-move touch-none text-white shadow-[0_0_0_9999px_rgb(0_0_0/0.58)] outline-none ring-1 ring-white/90 focus-visible:ring-2 focus-visible:ring-ring"
       initial={false} animate={{ left: percent(rect.x), top: percent(rect.y), width: percent(rect.width), height: percent(rect.height) }} transition={held || reduce ? { duration: 0 } : springFor(0.3)}
       onPointerDown={begin} onPointerMove={move} onLostPointerCapture={() => { if (drag.current) onCrop(drag.current.last, true); drag.current = null; setHeld(false); }}

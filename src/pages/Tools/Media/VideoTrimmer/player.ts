@@ -365,11 +365,13 @@ export class Player {
   }
 
   /** Plays `from` to `to` of the edit. `gap`: what a proposed cut takes out, for the position to jump over. */
-  play(parts: Span[], from: number, to: number, gap: Span | null = null) {
+  private ended?: () => void;
+  play(parts: Span[], from: number, to: number, gap: Span | null = null, ended?: () => void) {
     if (this.closed || this.mode === "opening" || this.mode === "stills") return;
     this.halt();
     this.runs = this.plan(parts, from, to);
     if (!this.runs.length) return;
+    this.ended = ended;
     this.gap = gap;
     this.index = 0;
     this.playing = true;
@@ -500,7 +502,7 @@ export class Player {
       this.cut = setTimeout(() => this.tick(false), (left - EARLY) * 1000);
     }
     if (left <= EARLY || front.video.ended) {
-      if (!next) { this.stop(); return; }
+      if (!next) { const ended = this.ended; this.stop(); ended?.(); return; }
       // Nothing that was cut out may be seen or heard, so the front waits here for the other to arrive.
       const arrived = !front.video.paused;
       const late = deck?.ready ? (next.start - this.at(deck)) / RATE : Infinity;
@@ -543,6 +545,7 @@ export class Player {
   }
 
   private halt() {
+    this.ended = undefined;
     cancelAnimationFrame(this.frame);
     clearTimeout(this.cut);
     clearTimeout(this.tuning);

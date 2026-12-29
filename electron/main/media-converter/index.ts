@@ -7,6 +7,8 @@ import { mediaConverterSupported } from '../../../src/media-converter/contract';
 import type { ApplicationShutdownReason } from '../app-shutdown';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
 import { serveMedia } from '../media-editing/stream';
+import { TrackPreview } from './track-preview';
+import { CompressionTrials } from './trial';
 import { FrameComparison } from './compare';
 import { MediaAgentService } from './agent/service';
 import { MediaCapabilities } from './engine/capabilities';
@@ -44,6 +46,7 @@ export const MEDIA_CONVERTER_POLICY = Object.freeze({
 });
 
 export interface RegisterMediaConverterOptions {
+  capturing?: () => boolean;
   getWindow: () => BrowserWindow | null;
   /** Where the verified transcription runtime is (development or packaged), as Subtitle Studio builds it. */
   environment: LocalSubtitleResourceEnvironment;
@@ -107,11 +110,12 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   const inputs = new InputRegistry({ platform });
   const outputs = new MediaOutputs({ root, trashItem: target => electronShell.trashItem(target), platform });
   let queue: MediaQueue | undefined;
+  let trialRunning = () => false;
   const capabilities = new MediaCapabilities({
     runtime, root, platform, override: hooks.caps, log,
     gpuInfo: options.gpuInfo ?? (() => app.getGPUInfo('basic')),
     // "Detect again" waits while a hardware encode runs (AC-ENGINE-03-2).
-    isHardwareEncodeRunning: () => queue?.isHardwareEncodeRunning() ?? false,
+    isHardwareEncodeRunning: () => trialRunning() || !!queue?.isHardwareEncodeRunning(),
   });
   const executor = new MediaConversionExecutor({ runtime, inputs, outputs, prober, capabilities, failure: hooks.fail, platform, log });
   queue = new MediaQueue({
@@ -137,15 +141,19 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
     queue: mediaQueue, prober, capabilities, platform, log,
     wouldReplace: (directory, baseName, extension) => outputs.wouldReplace(directory, baseName, extension),
   });
+  const trials = new CompressionTrials({ runtime, makeProber: () => new MediaProber({ runtime }), queue: mediaQueue, capabilities, outputs });
+  trialRunning = () => trials.encoding;
   const handlers = createMediaConverterHandlers({
-    queue: mediaQueue, agent, capabilities, dialog: options.dialog ?? dialog, getWindow, log,
+    queue: mediaQueue, agent, capabilities, trials, dialog: options.dialog ?? dialog, getWindow, log,
     reveal: mediaConverterRevealer(hooks.reveal, electronShell), open: filePath => shell.openPath(filePath),
-    drop: options.drop,
+    drop: options.drop, capturing: options.capturing,
   });
   const registration = registerMediaConverterIpc({ ipc, handlers, ready, trust, log });
 
   const comparison = new FrameComparison({ runtime, find: async (id, output) => stopping ? null : mediaQueue.compared(id, output) });
-  const unserve = serveMedia('convert', (id, rest) => comparison.read(id, rest));
+  const tracks = new TrackPreview(runtime, mediaQueue, () => !!stopping || !!options.capturing?.());
+  const unserve = serveMedia('convert', (id, rest) => rest[0] === 'listen'
+    ? tracks.read(id, rest.slice(1)) : rest[0] === 'trial' ? trials.read(id, rest.slice(1)) : comparison.read(id, rest));
 
   let stopping: Promise<void> | undefined;
   const addRecording = async (filePath: string) => {
@@ -164,9 +172,11 @@ export function registerMediaConverter(options: RegisterMediaConverterOptions): 
   const shutdown = (reason: ApplicationShutdownReason) => stopping ??= (async () => {
     registration.close();
     unserve();
+    tracks.stop();
     try {
       await Promise.all([
         mediaQueue.shutdown(reason),
+        settleWithin(trials.stop().then(() => undefined), MEDIA_CONVERTER_POLICY.detectionStopWaitMs),
         settleWithin(capabilities.dispose(), MEDIA_CONVERTER_POLICY.detectionStopWaitMs),
       ]);
     } catch (error) {

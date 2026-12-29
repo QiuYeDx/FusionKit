@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, open, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
-import { pieceSuffix, publishGroup } from './publish';
+import { correctedRate, safetyCap, type SizeBudget } from '../../../src/media-converter/size-target';
+import { exportStem } from '../../../src/media-editing/names';
+import { pieceSuffix, publishGroup, type ReportPublication } from './publish';
 import { atPiece, checkExportSource, encoderFailure, ExportFailure } from './export-errors';
 import path from 'node:path';
 import { BLOCK, duration, fadesOf, formatTime, initialEdit, length, RATE, timeline, treated, type Edit, type Span } from '../../../src/audio-editor/timeline';
@@ -10,7 +12,8 @@ import { CLOSEST, gifSize, outputSize, PLAIN, samePicture, savedFrames, type Gif
 import { savedLength, steadyTempo, stretches } from '../../../src/media-editing/pace';
 import type { VideoProject, VideoJob } from '../../../src/media-editing/contract';
 import { LOCAL_SUBTITLE_MEDIA_PROCESS_POLICY } from '../subtitle-studio/transcription/native/media-process';
-import type { MediaToolRunner } from '../media-converter/engine/runtime';
+import { MediaRuntime, type MediaToolRunner } from '../media-converter/engine/runtime';
+import { PacketIndex, streamPackets, IndexProblem } from './packet-index';
 import type { MediaProber } from '../media-converter/engine/probe';
 import { render as renderAudio, type DecodeCache, type Input as SoundInput } from '../audio-editor/render';
 import { editorTiming } from './timing';
@@ -35,47 +38,25 @@ async function run(runtime: MediaToolRunner, tool: 'ffprobe' | 'ffmpeg', args: s
   return result.stdout;
 }
 
-// Packet PTS in display order, never nominal fps * time. Keep only numbers after parsing.
-// An incomplete index must not be used for seeking or preview/export comparison.
-export async function indexVideo(runtime: MediaToolRunner, file: string, info: MediaInfo, signal: AbortSignal) {
+// Packet PTS in display order. Never substitute nominal fps for missing VFR timestamps.
+export async function indexVideo(runtime: MediaToolRunner, file: string, info: MediaInfo, signal: AbortSignal,
+  progress?: (frames: number) => void) {
   const video = info.video.find(v => v.index === info.primaryVideoIndex);
-  if (!video || !video.width || !video.height) throw new Error('No video');
-  const bytes = await run(runtime, 'ffprobe', ['-v', 'error', '-select_streams', String(video.index),
-    '-show_packets', '-show_entries', 'packet=pts_time,dts_time,duration_time,flags', '-of', 'csv=p=0',
-    ...input(file, info.container.demuxer)], signal, 48 * 1024 * 1024, 180000);
-  const positions: number[] = [];
-  const keyDts = new Map<number, number>();
-  const unsafe = new Set<number>();
-  let last = -Infinity, first = Infinity, tail = 0;
-  for (let at = 0; at < bytes.length;) {
-    const eol = bytes.indexOf(10, at);
-    const end = eol === -1 ? bytes.length : eol;
-    const [pts, dts, delta, attrs] = bytes.toString('utf8', at, end).trim().split(',', 4);
-    at = end + 1;
-    if (!attrs || attrs.includes('D')) continue;
-    const frame = Math.round(Number(pts) * RATE);
-    if (!Number.isSafeInteger(frame)) throw new Error('Missing presentation time');
-    positions.push(frame);
-    first = Math.min(first, frame);
-    if (frame > last) { last = frame; tail = Math.round(Number(delta) * RATE); }
-    if (attrs.includes('K')) {
-      const decode = Math.round(Number(dts) * RATE);
-      if (frame < last || !Number.isSafeInteger(decode) || decode > frame) unsafe.add(frame);
-      keyDts.set(frame, decode);
-    }
+  if (!video || !video.width || !video.height) throw new IndexProblem('codec');
+  const args = ['-v', 'error', '-select_streams', String(video.index), '-show_packets',
+    '-show_entries', 'packet=pts_time,dts_time,duration_time,flags', '-of', 'csv=p=0', ...input(file, info.container.demuxer)];
+  const table = new PacketIndex();
+  if (runtime instanceof MediaRuntime) {
+    await streamPackets(await runtime.acquire(), args, signal, data => { table.push(data); progress?.(table.count); });
+  } else {
+    const data = await run(runtime, 'ffprobe', args, signal, 48 * 1024 * 1024, 180000);
+    for (let at = 0; at < data.length; at += 65536) table.push(data.subarray(at, at + 65536));
   }
-  if (!positions.length) throw new Error('No timestamps');
-  // Packets arrive in decode order. A later packet displayed before a keyframe
-  // depends on the preceding GOP, so neither side of that cut is self-contained.
-  let earliest = Infinity;
-  for (let i = positions.length - 1; i >= 0; i--) {
-    const pts = positions[i];
-    if (keyDts.has(pts) && earliest < pts) unsafe.add(pts);
-    earliest = Math.min(earliest, pts);
-  }
-  const frames = Float64Array.from(positions, n => n - first).sort();
-  for (let i = 1; i < frames.length; i++) if (frames[i] <= frames[i - 1]) throw new Error('Ambiguous timestamps');
+  signal.throwIfAborted();
+  const frames = table.finish();
+  const { first, last, tail, unsafe, keyDts } = table;
   const total = last - first + (tail > 0 ? tail : Math.max(1, Math.round((video.durationUs ?? info.durationUs ?? 0) * RATE / 1e6) - (last - first)));
+  if (!Number.isSafeInteger(total) || total <= frames[frames.length - 1] || total > 100 * 24 * 3600 * RATE) throw new IndexProblem('timestamps');
   const ticks = new Float64Array(frames.length + 1);
   ticks.set(frames);
   ticks[frames.length] = total;
@@ -150,7 +131,7 @@ export function shownAs({ width, height, rotation, sampleAspectRatio }: VideoStr
 
 /** The edit a render is a part of, beginning at `start` of its timeline: fades and leveling belong to all of it. */
 export type Whole = { edit: Edit; start: number; curve?: Float32Array };
-export type Render = { gif?: Gif; whole?: Whole; parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
+export type Render = { budget?: SizeBudget; gif?: Gif; whole?: Whole; parts: Span[]; audio: number | null; mode: Mode; quality: 'high' | 'standard'; look?: Look; size?: Size; name?: string; glue?: number[] };
 /** Clips this close are read by one decoder that skips what is between them; more decoders than this never run at once. */
 const NEAR = 10 * RATE, DECODERS = 24;
 function decoders(parts: Span[]) {
@@ -249,13 +230,14 @@ function videoCommand(source: VideoInput, render: Render, preview: boolean, soun
     filters.push((even ? `[${videos.length}:a]` : paces.length > 1 ? '[t]' : '[t0]') + [
       ...preview || look.volume === 100 ? ['anull'] : ['volume=' + look.volume / 100, ...look.volume > 100 ? ['alimiter=limit=0.97:level=0:latency=1'] : []],
     ].join(',') + '[a]');
-    after.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');
+    after.push('-map', '[a]', '-c:a', 'aac', '-b:a', render.budget && !preview ? String(render.budget.audioBitRate) : '192k');
   }
   const bitrate = Math.round(Math.max(500000, Math.min(80000000, size.width * size.height * Math.min(fastest > 100 ? 60 : Infinity, project.fps * fastest / 100) * (render.quality === 'high' ? 0.20 : 0.10))));
   after.push('-bsf:v', 'setts=duration=' + (saved.total - saved.times[saved.times.length - 1]), '-c:v', mac ? 'h264_videotoolbox' : 'libopenh264', ...mac ? ['-bf', '0'] : [],
     // The page jumps around in a preview, which costs as many frames as there are since the last whole one.
-    '-b:v', preview ? '3000000' : String(bitrate), '-g', String(Math.max(1, Math.round(project.fps * (preview ? 0.5 : 2)))),
+    '-b:v', preview ? '3000000' : String(render.budget?.videoBitRate ?? bitrate), '-g', String(Math.max(1, Math.round(project.fps * (preview ? 0.5 : 2)))),
     '-pix_fmt', pixels, '-fps_mode:v', 'passthrough', '-enc_time_base:v', '1:' + RATE);
+  if (render.budget && !preview) after.push('-fs', String(safetyCap(render.budget.bytes)));
   return { before, filter: filters.join(';'), after };
 }
 
@@ -340,6 +322,7 @@ async function verifyGif({ runtime, signal, project }: VideoInput, { gif, look =
 export async function verifyOutput(source: VideoInput, render: Render, file: string, prober: MediaProber) {
   const result = await prober.probe(file);
   if (!result.ok || result.info.video.length !== 1 || result.info.audio.length !== (render.audio === null ? 0 : 1)) throw new Error('Missing stream');
+  if (render.budget && result.info.sizeBytes > render.budget.bytes) throw new ExportFailure('limit');
   const actual = await indexVideo(source.runtime, file, result.info, source.signal);
   const { times, total } = savedFrames(source.project.frames, render.parts, render.look ?? PLAIN);
   if (times.some((time, i) => i >= actual.frames.length - 1 || Math.abs(actual.frames[i] - time) > RATE * 0.002)) throw new Error('Unexpected frame timing');
@@ -353,12 +336,13 @@ export async function verifyOutput(source: VideoInput, render: Render, file: str
 }
 
 export async function exportVideos(source: VideoInput, prober: MediaProber, renders: Render[], directory: string,
-  verify: () => Promise<void>, job: VideoJob) {
+  verify: () => Promise<void>, job: VideoJob, outputName?: string, publication?: ReportPublication) {
   const { signal, runtime, project } = source;
   const temp = await mkdtemp(path.join(directory, '.fusionkit-cut-'));
-  const staged: { file: string; suffix: string }[] = [];
+  const staged: { file: string; suffix: string; piece?: number }[] = [];
   const scratch: string[] = [];
-  const base = path.parse(source.path).name + '-裁剪';
+  const base = exportStem(path.basename(source.path), 'video', renders[0]?.gif ? 'gif' : 'mp4',
+    renders.length === 1 ? outputName ?? renders[0].name : undefined);
   let piece: number | undefined;
   let stage: 'encoding' | 'verification' | 'publish' = 'encoding';
   try {
@@ -390,17 +374,34 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
         await verifyGif(source, render, file);
         done += own;
         report(0);
-        staged.push({ file, suffix: suffix + '.gif' });
+        staged.push({ file, piece, suffix: suffix + '.gif' });
         continue;
       }
       if (render.mode === 'copy') await run(runtime, 'ffmpeg', [...copyArgs(source, render), ...FILE, 'file:' + file], signal, 65536, timeout);
       else {
         // The sound takes a small part of the time, the picture nearly all of it.
         const sound = await renderSound(source, render, pcm, part => report(part * 0.08));
-        const command = videoCommand(source, render, false, sound);
-        const stop = watch(log, saved, part => report(0.08 + part * 0.88));
-        try { await encode(source, reporting(command, log), script, ['file:' + file], timeout); }
-        finally { stop(); }
+        // On a correction both passes read the original and the same edited PCM. Never transcode
+        // the first attempt or bypass the usual per-frame verification before publishing.
+        let budget = render.budget;
+        for (let pass = 0; pass < 2; pass++) {
+          const command = videoCommand(source, { ...render, budget }, false, sound);
+          const stop = watch(log, saved, part => report(0.08 + part * 0.88));
+          try { await encode(source, reporting(command, log), script, ['file:' + file], timeout); }
+          finally { stop(); }
+          signal.throwIfAborted();
+          if (!budget) break;
+          const actual = (await lstat(file)).size;
+          if (actual <= budget.bytes) break;
+          const videoBitRate = pass === 0 ? correctedRate(budget, actual) : null;
+          if (videoBitRate === null) throw new ExportFailure('limit');
+          await checkExportSource(verify);
+          await rm(file);
+          await rm(log, { force: true });
+          job.correcting = true;
+          job.progress = 8;
+          budget = { ...budget, videoBitRate };
+        }
         await rm(pcm, { force: true });
       }
       stage = 'verification';
@@ -408,7 +409,7 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
       stage = 'publish';
       done += own;
       report(0);
-      staged.push({ file, suffix: suffix + '.mp4' });
+      staged.push({ file, piece, suffix: suffix + '.mp4' });
       if (project.captions) {
         // The table of times comes only with the captions exported on their own.
         const { srt } = mappedFiles(project.captions, render.parts, render.look);
@@ -416,14 +417,14 @@ export async function exportVideos(source: VideoInput, prober: MediaProber, rend
           const side = path.join(temp, i + '.srt');
           scratch.push(side);
           await writeFile(side, srt, { flag: 'wx' });
-          staged.push({ file: side, suffix: suffix + '.srt' });
+          staged.push({ file: side, piece, suffix: suffix + '.srt' });
         }
       }
     }
     piece = undefined;
     await checkExportSource(verify);
     stage = 'publish';
-    return await publishGroup(directory, base, staged, signal);
+    return await publishGroup(directory, base, staged, signal, publication);
   } catch (error) {
     signal.throwIfAborted();
     if (stage !== 'publish' && !(error instanceof ExportFailure && error.reason === 'source')) await checkExportSource(verify);

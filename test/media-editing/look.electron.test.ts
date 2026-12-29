@@ -9,7 +9,7 @@ import { FIXTURE_H264 } from '../media-converter/helpers/real-runtime';
 const route = '/tools/media/trimmer';
 const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_TRIM_E2E === '1';
 const probe = (file: string) => JSON.parse(execFileSync(BUNDLED_FFPROBE, ['-v', 'error', '-show_streams', '-of', 'json', file], { windowsHide: true, encoding: 'utf8' })).streams;
-const nameOf = ([r, g, b]: ArrayLike<number>) => r > 128 && g > 128 && b > 128 ? 'white' : r > 128 ? 'red' : g > 128 ? 'green' : b > 128 ? 'blue' : 'black';
+const nameOf = ([r, g, b]: Uint8Array) => r > 128 && g > 128 && b > 128 ? 'white' : r > 128 ? 'red' : g > 128 ? 'green' : b > 128 ? 'blue' : 'black';
 function corners(file: string) {
   const rgb = execFileSync(BUNDLED_FFMPEG, ['-v', 'error', '-i', file, '-frames:v', '1', '-vf', 'scale=4:4:flags=area,format=rgb24', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
   return [0, 3, 12, 15].map(i => nameOf(rgb.subarray(i * 3, i * 3 + 3))).join(' ');
@@ -31,7 +31,7 @@ describe.runIf(enabled)('picture and speed of the video trimmer in Electron', ()
       await page.getByRole('option', { name: option }).click();
       await page.getByRole('listbox').waitFor({ state: 'detached' });
     };
-    /** The colours a user sees in the four corners of the picture on the page. */
+    /** The colours a user sees in the four quadrants of the picture on the page. */
     const seen = async () => {
       await id('trim-stage').evaluate(node => node.scrollIntoView({ block: 'center' }));
       await page.waitForTimeout(900);
@@ -45,9 +45,11 @@ describe.runIf(enabled)('picture and speed of the video trimmer in Electron', ()
       let left = 0, top = 0;
       while (left < width / 2 && nameOf(at(left, height * 0.3)) === 'black') left++;
       while (top < height / 2 && nameOf(at(width / 2 - 30, top)) === 'black') top++;
-      const inset = 12;
-      return { colours: [[left + inset, top + inset], [width - left - inset, top + inset], [left + inset, height - top - inset - 30], [width - left - inset, height - top - inset - 30]].map(([x, y]) => nameOf(at(x, y))).join(' '),
-        shape: (width - 2 * left) / (height - 2 * top) };
+      // Sample inside each quadrant. A constant bottom inset hits the source time badge at high DPI.
+      const pictureWidth = width - 2 * left, pictureHeight = height - 2 * top;
+      const colours = [0.25, 0.75].flatMap(y => [0.25, 0.75].map(x =>
+        nameOf(at(left + pictureWidth * x, top + pictureHeight * y))));
+      return { colours: colours.join(' '), shape: pictureWidth / pictureHeight };
     };
     const jobDone = async (count: number) => {
       await expect.poll(async () => {
@@ -87,21 +89,28 @@ describe.runIf(enabled)('picture and speed of the video trimmer in Electron', ()
       await expect.poll(() => page.evaluate(async () => { const p = await window.videoTrimmer!.resume(); return p && p !== 'missing' ? p.look.crop!.x : 0; })).toBeLessThan(450);
       await page.keyboard.press('Control+Shift+z');
       // A corner keeps the shape; the free shape does not.
-      const pullTo = async (handle: string, dx: number, dy: number) => {
+      await id('trim-crop').evaluate(element => {
+        element.addEventListener('pointercancel', () => element.setAttribute('data-cancelled', 'true'));
+      });
+      const pullTo = async (handle: string, dx: number, dy: number | 'bottom') => {
         await page.waitForTimeout(450);
         const box = (await id('trim-crop-' + handle).boundingBox())!;
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
-        await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 8 });
+        // Stay near the picture. A 300px overshoot can leave a short Electron window.
+        const end = dy === 'bottom' ? area.y + area.height + 5 : box.y + box.height / 2 + dy;
+        await page.mouse.move(box.x + box.width / 2 + dx, end, { steps: 8 });
         await page.mouse.up();
+        await settle(page, '[data-testid=trim-crop]');
       };
       await pullTo('sw', 40, -60);
       const [w, h] = (await id('trim-crop-size').innerText()).split(' × ').map(Number);
       expect(w / h).toBeCloseTo(9 / 16, 1);
       expect(h).toBeLessThan(720);
       await page.getByTestId('trim-shape-free').click();
-      await pullTo('s', 0, 300);
+      await pullTo('s', 0, 'bottom');
       const [w2, h2] = (await id('trim-crop-size').innerText()).split(' × ').map(Number);
+      expect(await id('trim-crop').getAttribute('data-cancelled')).toBeNull();
       expect([w2, h2]).toEqual([w, 720]);
       await page.keyboard.press('Escape');
       await id('trim-crop').waitFor({ state: 'detached' });

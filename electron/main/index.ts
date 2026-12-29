@@ -317,6 +317,7 @@ app.whenReady().then(async () => {
   } }); }
   catch { console.error("Long text translator initialization failed."); }
   try { mediaConverter = registerMediaConverter({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
+    capturing: () => audioRecorder?.capturing?.() ?? false,
     userDataPath: app.getPath("userData"), platform: process.platform }); }
   catch { console.error("Media converter initialization failed."); }
   try { audioRecorder = registerAudioRecorder({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
@@ -327,10 +328,15 @@ app.whenReady().then(async () => {
       : window.loadFile(path.join(RENDERER_DIST, "audio-recorder-host.html")),
     addToConverter: (filePath) => mediaConverter?.addRecording(filePath) ?? Promise.resolve(null) }); }
   catch { console.error("Audio recorder initialization failed."); }
-  try { videoTrimmer = registerVideoTrimmer({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
+  const studioForEditor = (id: string, file: string) => {
+    if (!subtitleStudio || !win || win.isDestroyed()) throw new Error('Studio unavailable');
+    return subtitleStudio.forEditor(win.webContents, id, file);
+  };
+  try { videoTrimmer = registerVideoTrimmer({ studioForEditor, convert: file => mediaConverter?.addRecording(file) ?? Promise.resolve(null),
+    getWindow: () => win, environment: localSubtitleResourceEnvironment,
     userDataPath: app.getPath("userData"), capturing: () => audioRecorder?.capturing?.() ?? false }); }
   catch { console.error("Video trimmer initialization failed."); }
-  try { audioEditor = registerAudioEditor({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
+  try { audioEditor = registerAudioEditor({ studioForEditor, getWindow: () => win, environment: localSubtitleResourceEnvironment,
     userDataPath: app.getPath("userData"), recording: id => audioRecorder?.publishedPath?.(id) ?? null,
     recordingMix: id => audioRecorder?.publishedMix?.(id),
     capturing: () => audioRecorder?.capturing?.() ?? false,

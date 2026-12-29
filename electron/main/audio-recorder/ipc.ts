@@ -137,7 +137,9 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
 
   return {
     listInputs: () => service.listInputs(),
-    testInput: async ({ inputId }) => {
+    storageBudget: () => service.storageBudget(),
+    editMarks: async ({ id, marks, labels, expected, expectedLabels }) => { await service.editMarks(id, marks, labels, expected, expectedLabels); return {}; },
+    testInput: async ({ inputId, mix, excludeOwnAudio }) => {
       // A renderer crash bypasses React cleanup.
       const owner = getWindow()?.webContents;
       const release = () => { void service.stopInputTest(); };
@@ -147,7 +149,7 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
       };
       owner?.once('render-process-gone', release);
       owner?.once('destroyed', release);
-      try { await service.testInput(inputId, cleanup); }
+      try { await service.testInput(inputId, cleanup, mix, excludeOwnAudio); }
       catch (error) { cleanup(); throw error; }
       return {};
     },
@@ -185,18 +187,20 @@ export function createRecorderHandlers(dependencies: RecorderHandlerDependencies
     remove: async ({ id }) => { await service.remove(id); return {}; },
     reveal: async ({ id, role }) => { shell.showItemInFolder(await existingFile(id, role)); return {}; },
     open: async ({ id }) => {
-      const problem = await shell.openPath(await existingFile(id));
+      const file = await existingFile(id);
+      if (service.capturing) throw new RecorderError('busy', 'Capture in progress.');
+      const problem = await shell.openPath(file);
       if (problem) throw new RecorderError('unknown', problem);
       return {};
     },
     listen: async ({ id }) => {
-      if (service.snapshot().activeId) throw new RecorderError('busy', 'A recording runs.');
       await existingFile(id);
+      if (service.capturing) throw new RecorderError('busy', 'Capture in progress.');
       if (!dependencies.mediaUrl) throw new RecorderError('platform_unsupported', 'No player.');
       return { url: dependencies.mediaUrl(id) };
     },
     rename: async ({ id, name }) => { await existingFile(id); return { fileName: await service.rename(id, name) }; },
-    transcriptionSource: async ({ id }) => ({ path: await existingFile(id) }),
+    transcriptionSource: async ({ id, role }) => ({ path: await service.transcriptionFile(id, role) }),
     openPrivacySettings: async () => {
       if (dependencies.platform !== 'darwin') throw new RecorderError('platform_unsupported', 'Only macOS asks for this permission.');
       await shell.openExternal(MAC_AUDIO_PRIVACY_URL);

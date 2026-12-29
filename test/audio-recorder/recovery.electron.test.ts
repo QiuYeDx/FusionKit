@@ -6,6 +6,7 @@ import { MEDIA_TOOLS_HOST, launchMediaApp, openRoute, setAppearance, settle, she
 import { createTestRun } from '../support/testRun';
 import { parseWavHeader, wavHeader, WAV_HEADER_BYTES } from '../../electron/main/audio-recorder/wav';
 import { SessionStore } from '../../electron/main/audio-recorder/store';
+import recorderLabels from '../../src/locales/zh/recorder.json';
 
 // Explicit opt-in. Only terminate the Electron child launched here, after verifying the profile and PID.
 const enabled = MEDIA_TOOLS_HOST && process.env.FUSIONKIT_RECORDER_RECOVERY_E2E === '1';
@@ -72,9 +73,10 @@ describe.runIf(enabled)('recorder process recovery', () => {
       await page.getByTestId('recorder-item-more').click();
       await page.getByTestId('recorder-item-trash').click();
       await page.getByRole('dialog').getByRole('button', { name: process.platform === 'darwin' ? '移到废纸篓' : '移到回收站' }).click();
-      await page.locator('[data-sonner-toast]', { hasText: '无法确认这是原来保存的文件' }).waitFor({ timeout: 6000 });
+      await page.locator('[data-sonner-toast]', { hasText: recorderLabels.errors.file_changed }).waitFor({ timeout: 6000 });
       expect((await shellCalls(app)).filter(call => call.kind === 'trashItem')).toEqual([]);
       expect((await readFile(target)).equals(mix)).toBe(true);
+      expect((await readFile(target + '.original')).equals(mix)).toBe(true);
       expect(await page.getByTestId('recorder-item').count()).toBe(1);
       expect(media.errors).toEqual([]);
     } finally { await media.close(); }

@@ -20,7 +20,8 @@ const manifest = JSON.parse(
 describe("project build metadata", () => {
   it("keeps current release documentation synchronized with package.json", () => {
     const appVersion = manifest.version;
-    const changelog = readProjectFile("CHANGELOG.md");
+    // Compare the same heading and version on LF and core.autocrlf checkouts.
+    const changelog = readProjectFile("CHANGELOG.md").replace(/\r\n/g, "\n");
     const readme = readProjectFile("README.md");
     const readmeEn = readProjectFile("README.en.md");
 

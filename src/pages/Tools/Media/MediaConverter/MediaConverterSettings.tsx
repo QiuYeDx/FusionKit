@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Cpu, Settings2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
+import { TrackRule } from "./TrackPicker";
 import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { cn } from "@/lib/utils";
 import {
@@ -86,6 +89,7 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
   const defaultCodec = state.defaults?.compressCodec ?? "h264";
   const codec = compressCodecOf(preferences, defaultCodec);
   const av1Hardware = ready && !!state.resolvedEncoders?.av1.gpuOn?.hardware;
+  const limited = !!compress.targetBytes;
   const gpuOn = codec === "av1" && av1Hardware && compress.useGpuForAv1;
   // The encoder this codec gets here; only a finished detection tells (before it, every chain is a CPU one).
   const resolved = ready ? state.resolvedEncoders?.[codec]?.[gpuOn ? "gpuOn" : "gpuOff"] ?? null : null;
@@ -151,16 +155,21 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
         <div key={task} data-testid={`media-settings-${task}`} className="animate-in fade-in-0 space-y-4 duration-200 motion-reduce:animate-none">
           {task === "compress" ? (
             <>
-              <ToolField label={t("settings.tier_label")}>
-                <ToolRadioButtonGroup
+              <ToolField label={limited ? "MP4 · H.264" : t("settings.tier_label")} action={
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px]">
+                  {t("limit.toggle")}<Switch size="sm" data-testid="media-size-limit" checked={limited}
+                    onCheckedChange={on => preferences.setCompress({ targetBytes: on ? 50_000_000 : undefined })} />
+                </label>
+              }>
+                {limited ? <p className={HINT}>{t("limit.hint")}</p> : <ToolRadioButtonGroup
                   value={compress.tier}
                   ariaLabel={t("settings.tier_label")}
                   options={TIERS.map(value => ({ value, label: t(TIER_LABELS[value]), testId: `media-tier-${value}` }))}
                   onValueChange={tier => preferences.setCompress({ tier })}
-                />
+                />}
               </ToolField>
 
-              <ToolField id={codecFieldId} label={t("settings.codec_label")} testId="media-codec-field">
+              {!limited && <ToolField id={codecFieldId} label={t("settings.codec_label")} testId="media-codec-field">
                 <ToolRadioButtonGroup
                   value={codec}
                   orientation="vertical"
@@ -176,18 +185,23 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
                     onUseAv1={useAv1}
                   />
                 ) : null}
-              </ToolField>
-
+              </ToolField>}
               {/* Two short choices share a row, so the folded panel fits a 1280×800 window (design 纵向预算). */}
               <div data-testid="media-format-row" className="grid grid-cols-2 gap-3">
-                <ToolField className="min-w-0" label={t("settings.container_label")} hint={t("settings.container_hint")}>
+                {compress.targetBytes ? <ToolField className="min-w-0" label={t("limit.size")} htmlFor="media-limit-mb">
+                  <Input data-testid="media-limit-mb" id="media-limit-mb" className="h-7 text-xs" type="number"
+                    min={1} max={4000} step={1} required value={preferences.invalidLimit ?? compress.targetBytes / 1e6}
+                    aria-invalid={preferences.invalidLimit !== undefined} aria-describedby={preferences.invalidLimit !== undefined ? "media-limit-error" : undefined}
+                    onChange={e => preferences.editLimit(e.target.value)} />
+                  {preferences.invalidLimit !== undefined && <span id="media-limit-error" role="alert" className="text-xs text-destructive">{t("limitInput.invalid")}</span>}
+                </ToolField> : <ToolField className="min-w-0" label={t("settings.container_label")} hint={t("settings.container_hint")}>
                   <ToolRadioButtonGroup
                     value={compress.container}
                     ariaLabel={t("settings.container_label")}
                     options={(["auto", "mp4", "mkv"] as const).map(value => ({ value, label: t(CONTAINER_LABELS[value]), testId: `media-container-${value}` }))}
                     onValueChange={container => preferences.setCompress({ container })}
                   />
-                </ToolField>
+                </ToolField>}
 
                 <ToolField className="min-w-0" label={t("settings.resolution_label")} htmlFor="media-resolution">
                   <Select
@@ -204,6 +218,7 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
                 </ToolField>
               </div>
 
+              {!limited && <>
               {/* The switch is about AV1 only, which no Mac encodes in hardware: there it could never be turned on. */}
               {isMacConverter() ? null : <GpuSwitch
                 checked={gpuOn}
@@ -221,6 +236,7 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
                 checked={compress.discardIfNotSmaller}
                 onCheckedChange={discardIfNotSmaller => preferences.setCompress({ discardIfNotSmaller })}
               />
+              </>}
             </>
           ) : task === "convert" ? (
             <>
@@ -274,8 +290,9 @@ export function MediaConverterSettings({ state, controller, onTallChange }: Medi
                 label={t("settings.all_tracks_label")}
                 hint={t("settings.all_tracks_hint")}
                 checked={extract.allTracks}
-                onCheckedChange={allTracks => preferences.setExtract({ allTracks })}
+                onCheckedChange={allTracks => preferences.setExtract({ allTracks, selection: undefined })}
               />
+              <TrackRule items={state.items} picks={state.trackPicks} />
             </>
           )}
         </div>

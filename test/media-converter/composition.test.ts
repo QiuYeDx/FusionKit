@@ -51,6 +51,9 @@ const REQUEST_CHANNELS = Object.entries(C).filter(([key]) => key !== 'changed').
 /** One valid request per channel. */
 const VALID_REQUESTS: Record<string, unknown> = {
   [C.getSnapshot]: {}, [C.addDroppedFiles]: { paths: ['C:\\Media\\clip.mp4'] }, [C.pickFiles]: { filter: 'all' }, [C.pickOutputDirectory]: {},
+  [C.trial]: { itemId: 'item', requestId: 'ec47ca8e-a822-4432-8236-9941ac038012', startMs: 0,
+    settings: { task: 'compress', tier: 'balanced', codec: 'h264', container: 'mp4', maxShortSide: null, useGpuForAv1: false, discardIfNotSmaller: true } },
+  [C.stopTrial]: { requestId: 'ec47ca8e-a822-4432-8236-9941ac038012' },
   [C.previewPlan]: { itemId: 'item', settings: { task: 'convert', target: 'mkv', preferRemux: true, tier: 'balanced' } },
   [C.start]: { itemIds: ['item'], settings: { task: 'convert', target: 'mkv', preferRemux: true, tier: 'balanced' }, output: { mode: 'source', conflict: 'number' },
     confirmed: { lossyToLossless: [], replaceExisting: false } },

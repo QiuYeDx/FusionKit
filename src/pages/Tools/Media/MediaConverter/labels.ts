@@ -265,6 +265,7 @@ export const ITEM_STATUS_LABELS = {
 export const ITEM_PHASE_LABELS = {
   preparing: "queue.phase.preparing",
   encoding: "queue.phase.encoding",
+  correcting: "queue.phase.correcting",
   pass1: "queue.phase.pass1",
   pass2: "queue.phase.pass2",
   finalizing: "queue.phase.finalizing",

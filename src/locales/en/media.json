@@ -1,4 +1,75 @@
 {
+  "manualTracks": {
+    "count": "{{amount}} files have manually selected tracks. Start them separately from the batch.",
+    "reset": "Use batch settings"
+  },
+  "limitInput": {
+    "invalid": "Enter a whole number from 1 to 4000.",
+    "changed": "Settings changed during the check. Review them and start again."
+  },
+  "trial": {
+    "open": "Try a sample",
+    "sample": "Sample",
+    "description": "Choose a busy or dark scene to test these settings. The temporary sample is removed when you close this window.",
+    "start": "Start (0–{{max}} s)",
+    "encode": "Encode {{seconds}} s",
+    "estimate": "Drag to compare. This scene’s bitrate gives a rough range. The full file may fall outside it.",
+    "elapsed": "Encoded in {{seconds}} s",
+    "range": "Full estimate {{low}} – {{high}}",
+    "failed": "The sample could not be encoded. Try another scene or a lower resolution."
+  },
+  "limit": {
+    "toggle": "Limit file size",
+    "hint": "One SDR video with one audio track. MP4 (H.264 + AAC). Retries once if too large. Quality depends on duration and content.",
+    "size": "Limit (1–4000 MB)",
+    "single": "Start one item at a time when limiting size.",
+    "budget": "≤ {{mb}} MB · Video {{video}} kb/s · Audio {{audio}} kb/s",
+    "alreadyFits": "The original already fits. Re-encoding may make it larger.",
+    "small": "Too little bitrate. Lower the resolution, shorten the clip or raise the limit.",
+    "unsupported": "Requires an SDR video of known duration with one audio track. You can turn off the limit.",
+    "over": "Still over the limit. Nothing saved. Raise the limit or lower the resolution.",
+    "adjust": "Return to queue to adjust"
+  },
+  "tracks": {
+    "separate": "Start these tracks here. Bulk actions skip this file.",
+    "default": "Use default track",
+    "specify": "Choose tracks",
+    "language": "Any language",
+    "channels": "Any layout",
+    "waiting": "Only unique matches start in a batch. Choose tracks for {{amount}} files.",
+    "choose": "Select tracks to extract",
+    "ambiguous": "Multiple matches. Choose tracks.",
+    "none": "No match. Choose manually.",
+    "from": "Preview from",
+    "preview": "Preview 6 seconds",
+    "blocked": "Unavailable during recording",
+    "failed": "Could not play preview. Check the file and start time.",
+    "start": "Extract selected ({{amount}})"
+  },
+  "bulk": {
+    "all": "All",
+    "pending": "Pending",
+    "active": "Active",
+    "attention": "Needs attention",
+    "done": "Done",
+    "search": "Search files or folders",
+    "searchHint": "Search queue",
+    "select": "Select",
+    "close": "Done selecting",
+    "chosen": "{{chosen}} of {{shown}} selected",
+    "start": "Start selected ({{amount}})",
+    "retry": "Retry ({{amount}})",
+    "stop": "Cancel selected ({{amount}})",
+    "remove": "Remove entries ({{amount}})",
+    "kept": "{{amount}} saved files will be kept. Retries use numbered names.",
+    "scope": "Showing {{shown}} of {{total}}. All and Clear completed apply to the entire queue.",
+    "reset": "Reset filters",
+    "cancel": "Back",
+    "confirm": "Confirm",
+    "removeHint": "Remove the selected entries from the queue. Source and saved files will be kept.",
+    "cancelHint": "Cancel {{count}} selected jobs? Saved files will be kept.",
+    "affected": "Updated {{amount}} entries"
+  },
   "title": "Media Converter",
   "description": "Compress videos, convert formats and extract audio, all on this computer. Files are never uploaded.",
   "unsupported": {
@@ -242,6 +313,7 @@
       "input_changed": "File changed"
     },
     "phase": {
+      "correcting": "Re-encoding to fit the size limit",
       "preparing": "Preparing",
       "encoding": "Encoding",
       "pass1": "Pass 1",

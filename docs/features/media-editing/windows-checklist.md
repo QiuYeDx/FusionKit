@@ -1,5 +1,7 @@
 # 0.6.0 媒体工具 Windows 测试清单
 
+12 月 27 日新增[导出范围和转写交接](export-handoff-2026-12-27.md)以及[双路会议、轻声录音和多音轨录播](media-followup-2026-12-27.md)三条验收路径。两批改动的结果及实机验证范围见[本轮 Windows 验收记录](windows-media-acceptance-2026-12-27.md)。
+
 12 月 21 日 Windows 第三轮验证之后，分支又增加了播放、变速、降噪、分段导出、录音标记、重命名和画质对比等功能。Apple 芯片 Mac 上的验证记录见相应提交。Windows 补测分四步。
 
 1. 准备环境
@@ -82,7 +84,13 @@ $env:FUSIONKIT_RECORDER_INPUT_E2E = '1'
 $env:FUSIONKIT_RECORDER_RECOVERY_E2E = '1'
 $env:FUSIONKIT_MEDIA_E2E = '1'
 $env:FUSIONKIT_TEST_RECORDER_SOURCE = 'synthetic'
+$env:FUSIONKIT_MEDIA_ACCEPTANCE = '1'
+$env:FUSIONKIT_RECORDER_VOLUME_E2E = '1'
 ```
+
+最后两项可按需要分别开启。第一项增加 12 分钟长视频、字幕工作台往返后分段导出、轻声应答保护、五种音频格式分段回读、文件夹交接、真实编码器和四语缩放检查。显示比例只作用于当前测试进程。第二项会用两路合成音**实际录满 15 分钟**，检查跨卷后的采样、标记和重启恢复。请为这条用例单独预留至少 1 GiB 临时空间。
+
+受控转写用例选择“标准转写”，使用测试提供的识别结果和本地文档存储，不下载模型。命令中的开关不会要求授权采集真实麦克风或当前桌面声音。需要保留通过用例的本地截图、读回成品和指标时，加设 `$env:FUSIONKIT_KEEP_TEST_RUNS = '1'`，并留意磁盘占用。
 
 开关只对当前这个 PowerShell 窗口有效。**第 3 步必须另开一个新窗口**，否则录音会一直录到合成音，而不是真实声音。
 
@@ -215,6 +223,7 @@ node scripts/media-tools/audit-windows.mjs --resources release\0.6.0\win-unpacke
 成品是 `release\0.6.0\FusionKit_0.6.0_x64.exe`。选用已备份的测试环境，确认允许安装后再覆盖安装 0.5.2 并检查以下项目。
 
 - 原来的设置、录音记录和字幕工作台的内容都还在。
+- 检查新用户首次启动。在解包版的独立测试进程中，将 `USERPROFILE` 指向空目录，用 `--user-data-dir` 指定独立配置。确认录音页可打开，选择测试保存位置后重启仍保留，恢复默认值时不会创建录音文件。不要删除真实用户的音乐目录来模拟这一情况。
 - 不开 `pnpm dev`，重做 V1、V4、A3、R1、C2。安装版读取 FFmpeg 的位置和开发版不同，所以要再试一次。
 
 这个安装包先不要公开发布，Windows 自带 FFmpeg 的分发方式还没定，见[许可核对记录](../media-converter/records/i6/licenses.md)。

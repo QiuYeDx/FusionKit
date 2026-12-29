@@ -18,6 +18,7 @@ import { DialogMotionRegion, DialogTransition } from "@/components/qiuye-ui/dial
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { RecordingPlayer } from "./RecordingPlayer";
+import { formatClock } from "./clock";
 import { TaskRow } from "../_shared/controls";
 import { StudioTaskQueue } from "../../Subtitle/SubtitleStudio/StudioTaskQueue";
 import { formatBytes, formatDurationMs } from "../MediaConverter/format";
@@ -39,9 +40,9 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   const [trashTracks, setTrashTracks] = useState<Role[]>([]);
   const [clearing, setClearing] = useState(false);
   /** One at a time is heard. */
-  const [heard, setHeard] = useState<{ id: string; url: string } | null>(null);
+  const [heard, setHeard] = useState<{ id: string; url: string; seek?: { at: number } } | null>(null);
   const [speed, setSpeed] = useState(1);
-  const recording = !!snapshot?.activeId;
+  const recording = !!snapshot?.activeId || !!snapshot?.testingInput;
   const items = snapshot?.recordings ?? [];
   const finished = items.filter(item => item.status === "done" && !item.cleanupPending).length;
 
@@ -65,9 +66,9 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
 
   /** Adds the file to Subtitle Studio's transcription drafts and shows them there; the user starts the transcription. */
   const addToStudio = useTranscribe();
-  const transcribe = async (item: RecordingItem) => {
+  const transcribe = async (item: RecordingItem, role?: Role) => {
     try {
-      await addToStudio(await controller.transcriptionSource(item.id));
+      await addToStudio(await controller.transcriptionSource(item.id, role));
     } catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); }
   };
 
@@ -102,10 +103,10 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
               item={item}
               language={language}
               onEdit={() => perform(async () => {
-                await window.audioEditor!.recording(item.id, item.marks);
+                await window.audioEditor!.recording(item.id, item.marks, item.markLabels);
                 navigate(AUDIO_EDITOR_ROUTE);
               })}
-              player={heard?.id === item.id ? <RecordingPlayer url={heard.url} seconds={item.durationMs / 1000} marks={(item.marks ?? []).map(at => at / 1000)} blocked={recording} speed={speed} setSpeed={setSpeed}
+              player={heard?.id === item.id ? <RecordingPlayer url={heard.url} seek={heard.seek} item={item} controller={controller} seconds={item.durationMs / 1000} marks={(item.marks ?? []).map(at => at / 1000)} blocked={recording} speed={speed} setSpeed={setSpeed}
                 failed={t("item.play_failed")} onOutside={() => perform(() => controller.open(item.id))} /> : null}
               quiet={recording}
               onPlay={() => { if (heard?.id === item.id) setHeard(null); else perform(async () => setHeard({ id: item.id, ...await controller.listen(item.id) })); }}
@@ -115,7 +116,12 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
                 try { await controller.rename(item.id, name); return true; }
                 catch (error) { showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error"); return false; }
               }}
-              onTranscribe={() => void transcribe(item)}
+              onTranscribe={role => void transcribe(item, role)}
+              onGap={at => {
+                const seek = { at: Math.max(0, at - 2) };
+                if (heard?.id === item.id) setHeard({ ...heard, seek });
+                else perform(async () => setHeard({ id: item.id, seek, ...await controller.listen(item.id) }));
+              }}
               onReveal={() => perform(() => controller.reveal(item.id))}
               onTrack={role => perform(() => controller.reveal(item.id, role))}
               onTrash={() => { setTrashTracks([]); setTrashing(item); }}
@@ -172,8 +178,8 @@ export function RecordingsList({ snapshot, controller, language }: { snapshot: R
   );
 }
 
-function RecordingRow({ item, language, player, quiet, onRename, onTrack, onEdit, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
-  item: RecordingItem; language: string; player: ReactNode; quiet: boolean; onRename: (name: string) => Promise<boolean>; onTrack: (role: Role) => void; onEdit: () => void; onPlay: () => void; onTranscribe: () => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
+function RecordingRow({ item, language, player, quiet, onGap, onRename, onTrack, onEdit, onPlay, onTranscribe, onReveal, onTrash, onConvert, onRecover, onRemove }: {
+  item: RecordingItem; language: string; player: ReactNode; quiet: boolean; onRename: (name: string) => Promise<boolean>; onTrack: (role: Role) => void; onEdit: () => void; onPlay: () => void; onGap: (seconds: number) => void; onTranscribe: (role?: Role) => void; onReveal: () => void; onTrash: () => void; onConvert: () => void; onRecover: () => void; onRemove: () => void;
 }) {
   const { t } = useTranslation("recorder");
   const statusIcon = item.status === "encoding" ? <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
@@ -216,7 +222,16 @@ function RecordingRow({ item, language, player, quiet, onRename, onTrack, onEdit
     {item.status === "done" && item.fileAvailable ? <>
       <StudioIconButton data-testid="recorder-item-play" label={player ? t("item.close_player") : t("item.play")} aria-expanded={!!player} disabled={quiet && !player} onClick={onPlay}>{player ? <ChevronUp /> : <Play />}</StudioIconButton>
       {typeof window !== "undefined" && window.audioEditor?.supported && <StudioIconButton data-testid="recorder-item-edit" label={t("editor.title")} onClick={onEdit}><Scissors /></StudioIconButton>}
-      <StudioIconButton data-testid="recorder-item-transcribe" label={t("item.transcribe")} onClick={onTranscribe}><Captions /></StudioIconButton>
+      {item.mix?.keepTracks ? <DropdownMenu>
+        <DropdownMenuTrigger asChild><Button type="button" size="icon-sm" variant="ghost" data-testid="recorder-item-transcribe" aria-label={t("item.transcribe")} title={t("item.transcribe")}><Captions /></Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => onTranscribe()}>{t("monitor.mix")}</DropdownMenuItem>
+          {(["system", "input"] as const).map(role => <DropdownMenuItem key={role} disabled={!item.tracks?.includes(role)}
+            data-testid={"recorder-transcribe-" + role} onSelect={() => onTranscribe(role)}>
+            {t(role === "system" ? "input.system" : "input.source")}{!item.tracks?.includes(role) && " · " + t("monitor.unavailable")}
+          </DropdownMenuItem>)}
+        </DropdownMenuContent>
+      </DropdownMenu> : <StudioIconButton data-testid="recorder-item-transcribe" label={t("item.transcribe")} onClick={() => onTranscribe()}><Captions /></StudioIconButton>}
       <StudioIconButton data-testid="recorder-item-reveal" label={t("item.reveal")} onClick={onReveal}><FolderOpen /></StudioIconButton>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -271,14 +286,14 @@ function RecordingRow({ item, language, player, quiet, onRename, onTrack, onEdit
           <FolderOpen />{role === "system" ? t("input.system") : t("input.source")} · WAV
         </Button>)}
       </div> : null}
-      {item.gaps?.length ? <Gaps gaps={item.gaps} /> : null}
+      {item.gaps?.length ? <Gaps gaps={item.gaps} jump={quiet || !item.fileAvailable ? undefined : onGap} /> : null}
       {note ? <p data-testid="recorder-item-note" className="mt-0.5 pl-[23px] text-[11px] leading-relaxed text-muted-foreground">{note}</p> : null}
     </TaskRow>
   );
 }
 
 /** Where one of the two sources was missing and silence stands in for it. */
-function Gaps({ gaps }: { gaps: NonNullable<RecordingItem["gaps"]> }) {
+function Gaps({ gaps, jump }: { jump?: (seconds: number) => void; gaps: NonNullable<RecordingItem["gaps"]> }) {
   const { t } = useTranslation("recorder");
   const [open, setOpen] = useState(false);
   return <div className="mt-0.5 pl-[17px] text-[11px] text-amber-700 dark:text-amber-400">
@@ -287,7 +302,12 @@ function Gaps({ gaps }: { gaps: NonNullable<RecordingItem["gaps"]> }) {
       {t("dual.gap")} · {gaps.length}<ChevronDown aria-hidden className={"size-3 transition-transform duration-200 motion-reduce:transition-none" + (open ? " rotate-180" : "")} />
     </button>
     <DialogMotionRegion open={open} fade innerClassName="px-1.5 py-1 leading-5 tabular-nums">
-      {gaps.map((gap, i) => <p key={i}>{gap.role === "system" ? t("input.system") : t("input.source")} · {(gap.start / 48000).toFixed(2)} s · +{(gap.frames / 48000).toFixed(2)} s</p>)}
+      <div className="max-h-40 overflow-auto">{gaps.map((gap, i) => <button type="button" key={i} data-testid="recorder-gap"
+        className="flex items-center gap-1 rounded-md px-1 py-1 text-left enabled:hover:bg-amber-500/10" disabled={!jump}
+        title={t("monitor.replay")} onClick={() => jump?.(gap.start / 48000)}>
+        {jump && <Play className="size-3" />}{t("monitor.missing", { source: t(gap.role === "system" ? "input.system" : "input.source"), seconds: +(gap.frames / 48000).toFixed(2) })}
+        <span>· {formatClock(gap.start / 48)}</span>
+      </button>)}</div>
     </DialogMotionRegion>
   </div>;
 }

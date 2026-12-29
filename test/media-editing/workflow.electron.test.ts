@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { stat } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { MEDIA_TOOLS_HOST, dropFiles, hasHorizontalOverflow, launchMediaApp, lavfi, makeMedia, openRoute, revealedFiles, setAppearance, setWindowSize, settle, shellCalls, stubShell } from '../media-converter/helpers/media-ui';
 import { createTestRun } from '../support/testRun';
@@ -36,15 +37,132 @@ describe.runIf(enabled)('the way through the editors in Electron', () => {
       await soon(() => revealedFiles(media)).toEqual([name]);
       await second.getByTestId('media-row-output-edit').click();
       await page.waitForURL(/media\/editor/);
-      await page.getByText(name, { exact: true }).first().waitFor();
+      await page.getByTestId('audio-editor').getByText(name, { exact: true }).first().waitFor();
       await openRoute(page, route);
       await second.getByTestId('media-row-output-transcribe').click();
       await page.waitForURL(/studio.*transcription/);
-      await page.getByText(name, { exact: true }).first().waitFor();
-      expect(await page.getByText('dual.track1.eng.m4a', { exact: true }).count()).toBe(0);
+      // The converter can still be visible during its exit animation and contains both outputs.
+      const drafts = page.getByTestId('studio-transcription-media-row');
+      await soon(() => drafts.count()).toBe(1);
+      await drafts.getByText(name, { exact: true }).first().waitFor();
+      expect(await drafts.getByText('dual.track1.eng.m4a', { exact: true }).count()).toBe(0);
       expect(media.errors).toEqual([]);
     } finally { await media.close(); }
   }, 90000);
+
+  it('keeps the chosen stream on a round trip to drafts and sends only one named favorite for a size-limited sample', async () => {
+    const run = await createTestRun(path.resolve('test-results/editor-workflow'), 'favorite-');
+    const file = await makeMedia(run, 'streams.mp4', [...lavfi.video({ seconds: 18, size: '640x360' }),
+      ...lavfi.tone({ seconds: 18 }), ...lavfi.tone({ seconds: 18, frequency: 880 }),
+      '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'mpeg4', '-q:v', '5', '-g', '50', '-c:a', 'aac',
+      '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn']);
+    const media = await launchMediaApp({ run, switches: { caps: 'cpu_only' } });
+    const { page } = media;
+    page.setDefaultTimeout(20000);
+    const id = (name: string) => page.getByTestId(name);
+    const route = '/tools/media/trimmer';
+    const favorite = async (start: number, end: number, name: string) => {
+      for (const [field, value] of [['editor-start', String(start)], ['editor-end', String(end)]]) {
+        await id(field).fill(value); await id(field).press('Enter');
+      }
+      await id('favorite-add').click();
+      const input = id('favorite-row').last().getByRole('textbox');
+      await input.fill(name); await input.press('Enter');
+    };
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route });
+      await dropFiles(page, '[data-testid=trim-picker]', [file]);
+      await id('trim-audio').click();
+      await page.getByRole('option').nth(1).click();
+      await id('caption-transcribe').click();
+      await id('editor-linked-draft').waitFor();
+      expect(await id('editor-linked-draft').innerText()).toContain('音轨 2');
+      expect(await id('studio-transcription-task-row').count()).toBe(0);
+      await openRoute(page, route);
+      await favorite(1, 13, '展示');
+      await favorite(14, 16, '结尾');
+      await id('favorite-export').click();
+      await id('trim-copy').click();
+      await soon(() => id('trim-review-row').count()).toBe(2);
+      await id('trim-review-row').last().click();
+      await id('trim-copy-frames').waitFor();
+      expect(await id('trim-export').isDisabled()).toBe(true);
+      await id('trim-exact').click();
+      await id('favorite-row').last().getByRole('checkbox').click();
+      expect(await id('export-planned-name').innerText()).toBe('展示.mp4');
+      await id('export-name').fill('样?片/测试');
+      expect(await id('export-planned-name').innerText()).toBe('样片测试.mp4');
+      await id('trim-quality').click();
+      await page.getByRole('option', { name: '限制文件大小', exact: true }).click();
+      await id('trim-limit-mb').fill('0');
+      expect(await id('trim-export').isDisabled()).toBe(true);
+      await id('trim-limit-mb').fill('5');
+      expect(await id('trim-size-budget').innerText()).toContain('5 MB');
+      await id('trim-export').click();
+      await id('trim-outputs').waitFor();
+      expect((await stat(path.join(path.dirname(file), '样片测试.mp4'))).size).toBeLessThanOrEqual(5_000_000);
+      await id('trim-compress').click();
+      await page.waitForURL(/media\/converter/);
+      await page.locator('[data-testid=media-queue-row][data-state=idle]').waitFor();
+      expect(await id('media-queue-row').innerText()).toContain('样片测试.mp4');
+      await id('media-size-limit').click();
+      await id('media-limit-mb').fill('3');
+      await soon(() => id('media-size-budget').innerText()).toContain('3 MB');
+      await id('trial-open').click();
+      await id('trial-start').fill('1');
+      await id('trial-encode').click();
+      await id('trial-result').waitFor({ timeout: 45000 });
+      await id('media-compare-line').waitFor();
+      await page.keyboard.press('Escape');
+      await id('trial-result').waitFor({ state: 'hidden' });
+      expect(await id('media-queue-row').getAttribute('data-state')).toBe('idle');
+      await id('media-row-start').click();
+      await page.locator('[data-testid=media-queue-row][data-state=succeeded]').waitFor({ timeout: 60000 });
+      const output = await page.evaluate(async () => {
+        const value = await window.mediaConverter!.getSnapshot();
+        return value.ok ? value.value.items[0].result?.outputs[0].sizeBytes : null;
+      });
+      expect(output).toBeGreaterThan(0);
+      expect(output).toBeLessThanOrEqual(3_000_000);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 180000);
+
+  it('manages selected rows without changing the rest of a batch, including explicit audio extraction', async () => {
+    const run = await createTestRun(path.resolve('test-results/editor-workflow'), 'subset-');
+    const dual = await makeMedia(run, 'dual.mp4', [...lavfi.video(), ...lavfi.tone(), ...lavfi.tone({ frequency: 880 }),
+      '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'mpeg4', '-c:a', 'aac',
+      '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn']);
+    const single = await makeMedia(run, 'other.mp4', [...lavfi.video(), ...lavfi.tone(), '-c:v', 'mpeg4', '-c:a', 'aac']);
+    const media = await launchMediaApp({ run, switches: { caps: 'cpu_only' } });
+    const { page } = media;
+    const id = (name: string) => page.getByTestId(name);
+    try {
+      await setAppearance(page, { theme: 'light', language: 'zh', route: '/tools/media/converter' });
+      await page.locator('[data-testid=media-engine-status][data-state=ready]').waitFor({ timeout: 30000 });
+      await id('media-task-extract-audio').click();
+      await dropFiles(page, '[data-testid=media-converter]', [dual, single]);
+      await soon(() => id('media-queue-row').count()).toBe(2);
+      await id('track-picker').click();
+      await id('track-choice').nth(1).getByRole('checkbox').click();
+      await openRoute(page, '/tools');
+      await openRoute(page, '/tools/media/converter');
+      await id('track-reset').click();
+      await soon(() => id('track-start').count()).toBe(0);
+      await id('track-choice').nth(1).getByRole('checkbox').click();
+      await id('track-start').click();
+      await soon(() => id('media-row-output-name').innerText()).toContain('dual.track2.jpn.m4a');
+      await id('queue-filter-pending').click();
+      await soon(() => id('media-queue-row').count()).toBe(1);
+      await id('queue-multi').click();
+      await id('queue-all-visible').click();
+      await id('queue-start-selected').click();
+      await soon(() => id('media-queue-row').count()).toBe(0);
+      await id('queue-filter-done').click();
+      await soon(() => id('media-row-output-name').count()).toBe(2);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 100000);
 
   it('ends one thing after the other with Escape, keeps the tools in sight and goes on after saving', async () => {
     const run = await createTestRun(path.resolve('test-results/editor-workflow'), 'flow-');
@@ -110,7 +228,13 @@ describe.runIf(enabled)('the way through the editors in Electron', () => {
       await page.evaluate(() => { location.hash = '#/tools'; });
       const notice = page.locator('[data-sonner-toast]', { hasText: '导出完成' });
       await notice.waitFor();
+      const notifiedId = await page.evaluate(async () => (await window.videoTrimmer!.status())?.id);
       await notice.getByRole('button', { name: '查看' }).click();
+      await id('export-result-file').first().waitFor();
+      expect(await id('export-results').innerText()).toContain('#' + notifiedId!.slice(0, 8));
+      expect(await id('export-results').getByTestId('trim-output-transcribe').count()).toBe(0);
+      await page.keyboard.press('Escape');
+      await id('export-results').waitFor({ state: 'hidden' });
       await id('trim-outputs').waitFor();
       expect(await id('trim-output-transcribe').count()).toBe(0);
       expect(await page.evaluate(async () => (await window.videoTrimmer!.status())?.transcription)).toBeUndefined();
@@ -163,7 +287,14 @@ describe.runIf(enabled)('the way through the editors in Electron', () => {
       await page.mouse.move(5, 400);
       await settle(page);
       expect(await dock.getAttribute('data-docked')).toBeNull();
-      const down = () => id('pause-row').first().evaluate(element => { for (let box = element.parentElement; box; box = box.parentElement) if (box.scrollHeight > box.clientHeight + 40 && getComputedStyle(box).overflowY !== 'visible') { box.scrollTop = box.scrollHeight; return; } });
+      const down = async () => {
+        // The animated pause panel briefly clips its content. Only the outer app viewport scrolls the page.
+        const viewport = page.locator('.app > [data-slot=scroll-area] [data-slot=scroll-area-viewport]').first();
+        await settle(page);
+        await viewport.evaluate(element => element.scrollTo({ top: element.scrollHeight, behavior: 'instant' }));
+        await soon(() => viewport.evaluate(element => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop))).toBeLessThan(2);
+        await soon(() => bar.evaluate(element => element.getBoundingClientRect().bottom)).toBeLessThan(44);
+      };
       if (tool === 'trimmer') await setWindowSize(media, { width: 1080, height: 660 });
       await down();
       await soon(() => dock.getAttribute('data-docked')).toBe('true');

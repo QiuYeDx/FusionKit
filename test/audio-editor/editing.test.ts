@@ -107,6 +107,18 @@ describe('rendered volumes', () => {
     const ends = cut({ ...quiet, selection: s(1, 3) }, 'keep')!;
     expect(at(await render(input, ends, s(0, 2)), 2 - 1 / RATE)).toBe(0);
   });
+  it('applies selection fades only to that audition and export and leaves full playback alone', async () => {
+    const edit = { ...base(s(4, 6)), selectionFade: RATE / 10 };
+    const full = await render(input, edit, edit.selection);
+    const copy = await render(input, edit, edit.selection, true);
+    expect([at(full, 0), at(copy, 0), at(copy, 0.05), at(copy, 1), at(copy, 2 - 1 / RATE)]).toEqual([10000, 0, 5000, 10000, 0]);
+    const half = await render(input, edit, s(5, 6), true);
+    expect(half.equals(copy.subarray(RATE * 2))).toBe(true);
+    const joined = cut(base(s(2, 3)), 'delete')!;
+    expect(at(await render(input, { ...joined, softenCuts: true }, s(1, 3)), 1)).toBe(0);
+    const split = cut({ ...base(), cursor: 2 * RATE }, 'split')!;
+    expect(at(await render(input, { ...split, softenCuts: true }, s(1, 3)), 1)).toBe(10000);
+  });
   it('dips at a shortened pause only', async () => {
     const joined = await render(input, takeOut(base(), [s(2, 3)])!, s(1, 3));
     expect(at(joined, 1)).toBe(0);

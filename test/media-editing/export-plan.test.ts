@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clips, initialEdit, muteRange, point, setLevel } from '../../src/audio-editor/timeline';
-import { exportMix, scopeIssue, toggleSolo } from '../../src/media-editing/export-plan';
+import { PLAIN } from '../../src/media-editing/look';
+import { cutBudget, exportMix, scopeIssue, toggleSolo } from '../../src/media-editing/export-plan';
 import { selectMatches, type Mapped } from '../../src/media-editing/timeline';
 
 const dual = () => initialEdit(100, { system: 75, input: 95 });
@@ -18,6 +19,28 @@ describe('the requested export range stays explicit', () => {
     expect(scopeIssue(scope, edit.selection, clips(edit).length)).toBeNull();
     edit.glue = [70];
     expect(scopeIssue(scope, edit.selection, clips(edit).length)).toBe('pieces');
+  });
+});
+
+describe('direct sharing limit on an exact cut', () => {
+  const project = {
+    frames: Float64Array.from({ length: 1501 }, (_, i) => i * 1920),
+    width: 1920, height: 1080, aspect: 1, hdr: 'none', exact: true,
+  };
+  const clip = { parts: [{ start: 0, end: 60 * 48000 }] };
+  it('counts the frames and duration actually kept with speed and scaling', () => {
+    const original = cutBudget(project, [clip], PLAIN, null, 1, 10_000_000);
+    const fast = cutBudget(project, [clip], { ...PLAIN, speed: 200 }, 720, 1, 10_000_000);
+    if (!original.ok || !fast.ok) throw new Error('Expected two usable budgets');
+    expect(fast.budget.audioBitRate).toBe(192000);
+    expect(fast.budget.videoBitRate).toBeGreaterThan(original.budget.videoBitRate);
+    expect(fast.budget.minimumBitRate).toBeLessThan(original.budget.minimumBitRate);
+    expect(cutBudget(project, [clip], PLAIN, null, 1, 1_000_000)).toMatchObject({ reason: 'small' });
+  });
+  it('rejects a multi-output plan, missing audio and any non-SDR source', () => {
+    expect(cutBudget(project, [clip, clip], PLAIN, null, 1, 50_000_000).ok).toBe(false);
+    expect(cutBudget(project, [clip], PLAIN, null, null, 50_000_000).ok).toBe(false);
+    expect(cutBudget({ ...project, hdr: 'hlg' }, [clip], PLAIN, null, 1, 50_000_000).ok).toBe(false);
   });
 });
 

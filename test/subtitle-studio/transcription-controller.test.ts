@@ -67,6 +67,38 @@ function fixture(sharedResources?: import('../../src/speech-resources/events').S
   return { controller, api, choose };
 }
 
+it('keeps the chosen audio ordinal through admission and associates only the completed result with the edit', async () => {
+  const f = fixture(), input = media('clip');
+  const editor = { tool: 'video' as const, ordinal: 2, token: '61b8100a-7410-4d72-a9df-8b5e535d4be9' };
+  f.api.authorizeTranscriptionPaths.mockResolvedValueOnce(ok({ ...selected(input), matched: 1 }));
+  expect(await f.controller.addEditorSource('clip.mkv', editor)).toBe('added');
+  expect(f.controller.getState().drafts[0]).toMatchObject({ audioStreamId: 'stream-2', editor });
+  expect(f.api.enqueueTranscription).not.toHaveBeenCalled();
+  const done = task(undefined, 'completed');
+  f.api.listTranscriptionTasks.mockResolvedValue(ok([done]));
+  await f.controller.enqueue();
+  await tick();
+  expect(f.api.enqueueTranscription.mock.calls[0][0].files).toEqual([{ fileToken: input.fileToken, audioStreamId: 'stream-2' }]);
+  expect(f.controller.editorFor(done.documentId!)).toEqual(editor);
+  expect(f.controller.editorFor('unrelated')).toBeUndefined();
+});
+
+it('does not replace a retained track, bind a different track, or guess a missing one', async () => {
+  const f = fixture(), input = media();
+  const editor = { tool: 'audio' as const, ordinal: 2, token: 'a363540f-4222-4f02-8eb4-42bfeebe49bb' };
+  await f.choose(input);
+  f.api.authorizeTranscriptionPaths.mockResolvedValueOnce(ok({ ...selected(input), matched: 1 }));
+  expect(await f.controller.addEditorSource('clip.mov', editor)).toBe('different_track');
+  expect(f.controller.getState().drafts[0].audioStreamId).toBe('stream-1');
+  const done = task(undefined, 'completed');
+  f.api.listTranscriptionTasks.mockResolvedValue(ok([done]));
+  await f.controller.enqueue(); await tick();
+  expect(f.controller.editorFor(done.documentId!)).toBeUndefined();
+  f.api.authorizeTranscriptionPaths.mockResolvedValueOnce(ok({ ...selected(media('missing')), matched: 1 }));
+  expect(await f.controller.addEditorSource('other.mov', { ...editor, ordinal: 5 })).toBe('failed');
+  expect(f.controller.getState().drafts).toHaveLength(0);
+});
+
 it('counts ready tool drafts, same-token and same-source duplicates, and failed probes separately', async () => {
   const f = fixture(), first = media('1'), alias = { ...media('2'), sourceKey: first.sourceKey }, bad = media('3');
   await f.choose(first);

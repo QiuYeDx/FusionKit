@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RotateCcw, Settings2 } from "lucide-react";
 import {
-  BITRATES_KBPS, MAX_DURATION_MINUTES, RECORDING_FORMATS, SILENCE_STOP_SECONDS, isLossyFormat,
+  BITRATES_KBPS, MAX_DURATION_MINUTES, PART_MINUTES, type PartMinutes, RECORDING_FORMATS, SILENCE_STOP_SECONDS, isLossyFormat,
   type BitrateKbps, type MaxDurationMinutes, type RecorderPhase, type RecorderSnapshot, type SilenceStopSeconds,
 } from "@/audio-recorder/contract";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
@@ -149,6 +149,16 @@ export function RecorderSettings({ snapshot, phase, controller }: { snapshot: Re
         </div>
 
         <ToolConfigDivider />
+        <ToolField label={t("volumes.title")} hint={t("volumes.hint")} htmlFor="recorder-parts">
+          <Select value={String(preferences.partMinutes ?? NEVER)} disabled={locked}
+            onValueChange={value => preferences.setPartMinutes(value === NEVER ? undefined : +value as PartMinutes)}>
+            <SelectTrigger id="recorder-parts" data-testid="recorder-parts" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NEVER}>{t("volumes.single")}</SelectItem>
+              {PART_MINUTES.map(value => <SelectItem key={value} value={String(value)}>{t("settings.minutes", { value })}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </ToolField>
         {/* Windows leaves FusionKit out of the capture; macOS cannot, so there FusionKit itself goes quiet while it records. */}
         {(!input || dual) && <ToolSwitchRow
           id="recorder-exclude-own"

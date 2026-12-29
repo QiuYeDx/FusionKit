@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { useTranslation } from "react-i18next";
 import { ChevronsLeftRight, LoaderCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { ItemSummary } from "@/media-converter/contract";
+import type { CompressionTrial, ItemSummary } from "@/media-converter/contract";
 import { mediaUrl } from "@/media-editing/media-url";
 import { cn } from "@/lib/utils";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
@@ -45,11 +45,12 @@ export function CompareDialog({ item, onClose }: { item: ItemSummary | null; onC
   </Dialog>;
 }
 
-function Compared({ item }: { item: ItemSummary }) {
+export function Compared({ item, sample }: { item: ItemSummary; sample?: CompressionTrial & { requestId: string } }) {
   const { t, i18n } = useTranslation("media");
   const { result } = item;
-  const output = result!.outputs[0];
-  const length = Math.max(1, Math.floor(item.media!.durationUs! / 1000) - 100);
+  const output = result?.outputs[0];
+  const length = Math.max(1, (sample?.durationMs ?? Math.floor(item.media!.durationUs! / 1000)) - 100);
+  const base = mediaUrl("convert", item.id) + (sample ? "trial/" + sample.requestId : output!.index);
   const [at, setAt] = useState(Math.round(length * 0.3));
   const [held, setHeld] = useState<number | null>(null);
   const [pair, setPair] = useState<Pair | null>(null);
@@ -63,7 +64,6 @@ function Compared({ item }: { item: ItemSummary }) {
   useEffect(() => {
     let live = true;
     setFailed(false);
-    const base = mediaUrl("convert", item.id) + output.index;
     const read = async (side: "source" | "output") => {
       const image = new Image();
       image.crossOrigin = "anonymous";
@@ -76,7 +76,7 @@ function Compared({ item }: { item: ItemSummary }) {
       if (live) setPair({ at, source: source.src, output: result.src, shape: source.naturalWidth / source.naturalHeight });
     }, () => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [item.id, output.index, at]);
+  }, [base, at]);
   const scale = Number(zoom);
   const inside = (value: number, by = scale) => Math.max(-(by - 1) / 2, Math.min((by - 1) / 2, value));
   function begin(event: PointerEvent<HTMLDivElement>) {
@@ -119,14 +119,14 @@ function Compared({ item }: { item: ItemSummary }) {
           <span className="absolute left-1/2 top-1/2 flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-black shadow-md group-focus-visible:ring-2 group-focus-visible:ring-ring"><ChevronsLeftRight className="size-4" /></span>
         </div>
       </>}
-      <span className={cn("pointer-events-none absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 text-[11px] tabular-nums text-white transition-opacity", line < 14 && "opacity-0")}>{t("compare.source")} · {formatBytes(result!.sourceBytes, i18n.language)}</span>
-      <span className={cn("pointer-events-none absolute right-2 top-2 rounded bg-black/65 px-1.5 py-0.5 text-[11px] tabular-nums text-white transition-opacity", line > 86 && "opacity-0")}>{t("compare.result")} · {formatBytes(output.sizeBytes, i18n.language)}</span>
+      <span className={cn("pointer-events-none absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 text-[11px] tabular-nums text-white transition-opacity", line < 14 && "opacity-0")}>{t("compare.source")}{!sample && " · " + formatBytes(result!.sourceBytes, i18n.language)}</span>
+      <span className={cn("pointer-events-none absolute right-2 top-2 rounded bg-black/65 px-1.5 py-0.5 text-[11px] tabular-nums text-white transition-opacity", line > 86 && "opacity-0")}>{t(sample ? "trial.sample" : "compare.result")} · {formatBytes(sample?.bytes ?? output!.sizeBytes, i18n.language)}</span>
       {waiting && <span role="status" aria-label={t("compare.loading")} className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/60 p-1.5 text-white"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /></span>}
       {failed && <p role="alert" className="absolute inset-x-4 bottom-4 rounded-md bg-black/75 px-3 py-2 text-center text-xs text-white">{t("compare.failed")}</p>}
     </div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-      <span className="w-14 text-right tabular-nums text-foreground">{clock(held ?? at)}</span>
-      <MediaSlider data-testid="media-compare-time" aria-label={t("compare.position")} aria-valuetext={clock(held ?? at)} className="min-w-40 flex-1" min={0} max={length} step={100} value={held ?? at}
+      <span className="w-14 text-right tabular-nums text-foreground">{clock((sample?.startMs ?? 0) + (held ?? at))}</span>
+      <MediaSlider data-testid="media-compare-time" aria-label={t("compare.position")} aria-valuetext={clock((sample?.startMs ?? 0) + (held ?? at))} className="min-w-40 flex-1" min={0} max={length} step={100} value={held ?? at}
         onChange={event => setHeld(+event.target.value)} onPointerUp={event => jump(+event.currentTarget.value)} onKeyUp={event => { if (held !== null) jump(+event.currentTarget.value); }}
         onBlur={event => { if (held !== null) jump(+event.target.value); }} onPointerCancel={() => setHeld(null)} />
       <div className="flex items-center gap-2"><span>{t("compare.zoom")}</span>

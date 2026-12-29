@@ -22,7 +22,7 @@ function available(file: string) {
 }
 
 /** The edits kept in a store, the one worked on last first. The page gets names, never paths. */
-export async function recentEdits(drafts: DraftStore, current?: string): Promise<Recent[]> {
+export async function recentEdits(drafts: DraftStore, current?: string, firstFrame?: string): Promise<Recent[]> {
   await drafts.pending;
   const names = (await readdir(drafts.root).catch(() => [])).filter(name => /^[a-f0-9]{64}\.json$/.test(name));
   const found = (await Promise.all(names.map(async name => {
@@ -33,7 +33,8 @@ export async function recentEdits(drafts: DraftStore, current?: string): Promise
     try {
       const draft = listed.parse(JSON.parse(await readFile(drafts.draft(key), 'utf8')));
       return { key, at, name: path.basename(draft.path), folder: path.basename(path.dirname(draft.path)), frames: savedLength(draft.edit.parts, draft.look),
-        current: key === current, missing: !await available(draft.path), picture: await drafts.picture(key) };
+        current: key === current, missing: !await available(draft.path),
+        picture: await drafts.picture(key) ?? (key === current ? firstFrame : undefined) };
     } catch { return null; }
   }))).filter(item => item !== null);
 }

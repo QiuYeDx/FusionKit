@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { History, X } from "lucide-react";
@@ -18,16 +18,25 @@ import { FADE, MOVE, Swap } from "./controls";
 export function useRecentEdits<Project>(api: RecentApi<Project> & { supported: boolean } | undefined, project: string | undefined) {
   const { t } = useTranslation("recorder");
   const [items, setItems] = useState<Recent[]>([]);
+  // A slow drive can finish a previous list request after a newer project or a forget action.
+  const revision = useRef(0);
   const refresh = useCallback(() => {
-    if (api?.supported) void api.recent().then(setItems, () => undefined);
+    const request = ++revision.current;
+    if (api?.supported) void api.recent().then(next => {
+      if (request === revision.current) setItems(next);
+    }, () => undefined);
   }, [api]);
   useEffect(refresh, [refresh, project]);
   function forget(key: string) {
-    setItems(items.filter(item => item.key !== key));
+    revision.current++;
+    setItems(previous => previous.filter(item => item.key !== key));
     api!.forget(key).catch(() => { showToast(t("editor.forget_error"), "error"); refresh(); });
   }
   /** The file is there but not the one that was edited: the next click asks for it. */
-  const lost = (key: string) => setItems(items.map(item => item.key === key ? { ...item, missing: true } : item));
+  const lost = (key: string) => {
+    revision.current++;
+    setItems(previous => previous.map(item => item.key === key ? { ...item, missing: true } : item));
+  };
   return { items, refresh, forget, lost };
 }
 type Edits = ReturnType<typeof useRecentEdits>;

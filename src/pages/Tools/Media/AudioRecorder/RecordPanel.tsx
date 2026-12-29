@@ -12,6 +12,8 @@ import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { MOVE, RowItem, Swap } from "../_shared/controls";
 import { DualMixer } from "./DualMixer";
+import { CheckSummary, DurationEstimate, alertText } from "./Monitor";
+import { accumulateCheck, type InputCheck } from "@/audio-recorder/monitor";
 import { InputPicker } from "./InputPicker";
 import { recorderErrorCodeOf, useRecorderLevel, type RecorderController } from "@/services/audio-recorder/controller";
 import { startRequestOf, useAudioRecorderPreferences } from "@/store/tools/media/useAudioRecorderPreferences";
@@ -48,9 +50,11 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const [testNote, setTestNote] = useState<"heard" | "silent" | null>(null);
   const [inputError, setInputError] = useState<ReturnType<typeof recorderErrorCodeOf> | null>(null);
   const heard = useRef(false);
+  const [check, setCheck] = useState<InputCheck | null>(null);
   const wasTesting = useRef(false);
   const startingHere = useRef(false);
   useEffect(() => {
+    if (testing && level.dual) setCheck(previous => accumulateCheck(previous, level.dual!));
     if (testing && Math.max(...level.peak) > 0.008) heard.current = true;
     if (!testing && wasTesting.current) setTestNote(heard.current ? "heard" : "silent");
     wasTesting.current = testing;
@@ -59,7 +63,8 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
     setTestNote(null);
     setInputError(null);
     setRefused(false);
-  }, [preferences.inputMode, preferences.inputId, preferences.dual]);
+    setCheck(null);
+  }, [preferences.inputMode, preferences.inputId, preferences.dual, preferences.mix]);
   useEffect(() => {
     const release = () => {
       if (startingHere.current) void controller.cancelStart().catch(() => undefined);
@@ -72,7 +77,8 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
     heard.current = false;
     setTestNote(null);
     setInputError(null);
-    try { await controller.testInput(preferences.inputId); }
+    setCheck(dual ? { system: 0, input: 0, missing: 0, clipped: false } : null);
+    try { await controller.testInput(preferences.inputId, dual ? preferences.mix : undefined, preferences.excludeOwnAudio); }
     catch (error) {
       setInputError(recorderErrorCodeOf(error));
     }
@@ -95,6 +101,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const start = () => run("start", () => {
     setTestNote(null);
     setInputError(null);
+    setCheck(null);
     const request = startRequestOf(preferences, t(dual ? "dual.prefix" : input ? "input.prefix" : "file_prefix"));
     if (dual) return controller.start({ ...request, channels: 2, inputId: preferences.inputId, mix: preferences.mix });
     return controller.start(input ? { ...request, inputId: preferences.inputId, excludeOwnAudio: false } : request);
@@ -110,7 +117,9 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
   const silenceStop = controller.getWaveform().heard ? preferences.silenceStopSec : null;
   const remainingMs = phase === "recording" && preferences.maxDurationMin ? preferences.maxDurationMin * 60_000 - level.recordedMs : null;
   /** What to say, and its kind: a new number in the same sentence is not a new hint. */
-  const [hintKind, hint] = testing ? ["testing", t("input.testing_hint")]
+  const [hintKind, hint] = testing ? ["testing", t(dual ? "monitor.prompt" : "input.testing_hint")]
+    : phase === "idle" && testNote && snapshot?.testEnded && !inputError ? ["lost", t("dual.lost")]
+    : phase === "idle" && dual && check && !inputError ? ["result", <CheckSummary check={check} />]
     : phase === "idle" && input && inputError ? ["error-" + inputError, t(ERROR_LABELS[inputError])]
     : phase === "starting" && input ? ["starting", t("input.connecting")]
     : phase === "starting" ? ["starting", mac ? t("record.starting_hint_mac") : t("record.starting_hint")]
@@ -150,6 +159,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
             {testing ? <span data-testid="input-peak" className="tabular-nums">
               {Math.max(...level.peak) > 0 ? Math.max(-60, 20 * Math.log10(Math.max(...level.peak))).toFixed(1) : "−∞"} dBFS
             </span> : <>
+              {snapshot?.partNumber && <span data-testid="recorder-volume">{t("volumes.part", { number: snapshot.partNumber })} · </span>}
               <span data-testid="recorder-format-badge">{formatLabel}</span>
               <span aria-hidden> · </span>
               <span data-testid="recorder-spec-value">{captureSummary(t, specShown)}</span>
@@ -166,9 +176,9 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
             {formatClock(testing ? Math.ceil(Math.max(0, INPUT_TEST_MS - level.recordedMs) / 1000) * 1000 : active ? level.recordedMs : 0)}
           </div>
           <div className="w-full" role="group" aria-label={t("record.meter_label")}>
-            <DialogTransition transitionKey={dual && !testing ? "mixer" : "wave"}>
-              {dual && !testing ? <DualMixer controller={controller} level={level} mix={snapshot?.mix ?? preferences.mix} change={preferences.setMix}
-                locked={phase !== "idle" || busy} live={phase === "recording"} /> : <Waveform controller={controller} live={testing || phase === "recording"} />}
+            <DialogTransition transitionKey={dual ? "mixer" : "wave"}>
+              {dual ? <DualMixer controller={controller} level={level} mix={snapshot?.mix ?? preferences.mix} change={preferences.setMix}
+                locked={phase !== "idle" || busy || testing} live={phase === "recording" || testing} /> : <Waveform controller={controller} live={testing || phase === "recording"} />}
             </DialogTransition>
             <Meter testId="recorder-meter-left" label={t("record.meter_left")} peak={testing || phase === "recording" ? level.peak[0] : 0} />
             <Meter testId="recorder-meter-right" label={t("record.meter_right")} peak={testing || phase === "recording" ? level.peak[1] : 0} />
@@ -195,6 +205,9 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
             <Button variant="outline" size="sm" onClick={() => preferences.setInputMode(false)}>{t("input.system")}</Button>
             <Button variant="outline" size="sm" onClick={() => preferences.setInputMode(true)}>{t("input.source")}</Button>
           </>}</DialogTransition>
+          {phase === "idle" && !testing && snapshot && <DurationEstimate controller={controller} snapshot={snapshot} />}
+          {phase === "recording" && !waiting && level.alerts?.map(issue => <p key={issue.kind + issue.role}
+            className="text-amber-700 dark:text-amber-400" data-testid="recorder-signal-alert">{alertText(t, issue)}</p>)}
           <DialogTransition transitionKey="disk" stageClassName="pt-1">{warning ? (
             <p data-testid="recorder-low-disk" role="alert" className="flex items-center justify-center gap-1.5 text-amber-700 dark:text-amber-400">
               <TriangleAlert aria-hidden className="size-3.5 shrink-0" />{t("record.low_disk")}
@@ -207,7 +220,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
             {input && phase === "idle" && <RowItem key="test"><Button data-testid="recorder-test-input" size="lg" variant="outline"
               disabled={busy || listing || !snapshot}
               onClick={() => testing ? void controller.stopInputTest().catch(error => showToast(t(ERROR_LABELS[recorderErrorCodeOf(error)]), "error")) : void tryInput()}>
-              {testing ? <Square /> : <Mic />}{t(testing ? "input.stop_test" : "input.test")}
+              {testing ? <Square /> : <Mic />}{t(testing ? "input.stop_test" : dual ? "monitor.checkBoth" : "input.test")}
             </Button></RowItem>}
             {active && <RowItem key="pause"><ShortcutTip label={phase === "paused" ? t("record.resume") : t("record.pause")} keys={keysOf("pause")}>
               <Button data-testid="recorder-pause" variant="outline" size="lg" disabled={busy} onClick={() => void run("pause", phase === "paused" ? controller.resume : controller.pause)}>
@@ -255,7 +268,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: RecorderSnapsh
           open={confirmDiscard}
           onOpenChange={setConfirmDiscard}
           title={t("record.discard_title")}
-          description={t("record.discard_description")}
+          description={t(snapshot?.partNumber && snapshot.partNumber > 1 ? "volumes.discard" : "record.discard_description")}
           confirmText={t("record.discard_confirm")}
           onConfirm={() => void run("discard", controller.discardActive)}
         />

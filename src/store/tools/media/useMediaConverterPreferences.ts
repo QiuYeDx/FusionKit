@@ -47,6 +47,9 @@ export interface MediaConverterPreferencesState extends MediaConverterPreference
   /** For this session only: "overwrite" is never saved, every start begins with numbering. */
   conflict: OutputConflict;
   setTask: (task: ConversionTask) => void;
+  /** Preserve invalid edits across filter changes, without forwarding them to the encoder. */
+  invalidLimit?: string;
+  editLimit: (value: string) => void;
   setCompress: (patch: Partial<CompressPreferences>) => void;
   setConvert: (patch: Partial<ConvertPreferences>) => void;
   setExtract: (patch: Partial<ExtractAudioPreferences>) => void;
@@ -124,6 +127,8 @@ export function toConversionSettings(preferences: MediaConverterPreferences, con
     case 'compress': {
       const codec = compressCodecOf(preferences, context.defaultCodec);
       const { codec: _codec, ...compress } = preferences.compress;
+      if (compress.targetBytes) return { task: 'compress', ...compress, codec: 'h264', container: 'mp4', tier: 'balanced',
+        discardIfNotSmaller: false, useGpuForAv1: false };
       return { task: 'compress', ...compress, codec, useGpuForAv1: codec === 'av1' && context.av1HardwareAvailable && compress.useGpuForAv1 };
     }
     case 'convert':
@@ -152,9 +157,31 @@ export const useMediaConverterPreferences = create<MediaConverterPreferencesStat
     ...DEFAULT_MEDIA_CONVERTER_PREFERENCES,
     conflict: 'number',
     setTask: task => { if (conversionTaskSchema.safeParse(task).success) set({ task }); },
-    setCompress: patch => set(state => ({ compress: patched(compressFields, state.compress, patch) })),
+    editLimit: value => {
+      if (!get().compress.targetBytes) return;
+      const mb = Number(value);
+      if (!Number.isInteger(mb) || mb < 1 || mb > 4000) set({ invalidLimit: value });
+      else get().setCompress({ targetBytes: mb * 1e6 });
+    },
+    setCompress: patch => set(state => {
+      const next = patched(compressFields, state.compress, patch);
+      if (Object.hasOwn(patch, 'targetBytes')) {
+        const target = compressShape.targetBytes.safeParse(patch.targetBytes);
+        if (target.success) next.targetBytes = target.data;
+      }
+      if (!next.targetBytes) delete next.targetBytes;
+      return { compress: next, ...(Object.hasOwn(patch, 'targetBytes') && { invalidLimit: undefined }) };
+    }),
     setConvert: patch => set(state => ({ convert: patched(convertShape as Record<keyof ConvertPreferences, z.ZodType>, state.convert, patch) })),
-    setExtract: patch => set(state => ({ extract: patched(extractShape as Record<keyof ExtractAudioPreferences, z.ZodType>, state.extract, patch) })),
+    setExtract: patch => set(state => {
+      const next = patched(extractShape as Record<keyof ExtractAudioPreferences, z.ZodType>, state.extract, patch);
+      if (Object.hasOwn(patch, 'selection')) {
+        const chosen = extractShape.selection.safeParse(patch.selection);
+        if (chosen.success) next.selection = chosen.data;
+      }
+      if (next.allTracks || !next.selection) delete next.selection;
+      return { extract: next };
+    }),
     setOutputSource: () => set({ output: { mode: 'source' } }),
     setOutputDirectory: directory => {
       const parsed = outputDirectorySchema.safeParse(directory);

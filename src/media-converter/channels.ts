@@ -12,6 +12,8 @@ export const MEDIA_CONVERTER_CHANNELS = {
   pickFiles: 'media-converter:pick-files',
   pickOutputDirectory: 'media-converter:pick-output-directory',
   previewPlan: 'media-converter:preview-plan',
+  trial: 'media-converter:trial',
+  stopTrial: 'media-converter:stop-trial',
   start: 'media-converter:start',
   cancel: 'media-converter:cancel',
   remove: 'media-converter:remove',

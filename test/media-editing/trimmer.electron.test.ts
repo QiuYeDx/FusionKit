@@ -126,6 +126,12 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       await id('caption-match-options').click();
       await id('caption-replace').click();
       expect(await id('caption-picked').innerText()).toContain('已选 2 句');
+      await id('caption-adjust').click();
+      await id('caption-after').click();
+      await page.getByRole('option', { name: '200 ms', exact: true }).click();
+      expect(await id('caption-picked').innerText()).toContain('00:04.400');
+      await id('caption-after').click();
+      await page.getByRole('option', { name: '0 ms', exact: true }).click();
       await id('caption-keep').click();
       expect(await id('editor-duration').innerText()).toBe('00:04.000');
       await id('trim-scope').click();
@@ -137,6 +143,13 @@ describe.runIf(enabled)('video trimmer in Electron', () => {
       expect(batch?.count).toBe(2);
       const files = await page.evaluate(id => window.videoTrimmer!.transcriptionFiles({ id, indices: [1, 0] }), batch!.id);
       expect(files).toEqual(split.filter(f => f.endsWith('.mp4')).reverse());
+      await id('view-export').click();
+      await id('export-groups').waitFor();
+      expect(await id('export-groups').getByRole('listitem').count()).toBe(2);
+      expect(await id('export-result-file').count()).toBe(4);
+      expect(await id('export-result-convert').count()).toBe(2);
+      await page.keyboard.press('Escape');
+      await id('export-results').waitFor({ state: 'hidden' });
       await id('trim-undo').click();
       await id('export-scope-issue').waitFor();
       expect(await id('trim-export').isDisabled()).toBe(true);

@@ -8,6 +8,8 @@ export const RECORDER_CHANNEL_PREFIX = 'audio-recorder:';
 export const RECORDER_CHANNELS = {
   listInputs: 'audio-recorder:list-inputs',
   testInput: 'audio-recorder:test-input',
+  storageBudget: 'audio-recorder:storage-budget',
+  editMarks: 'audio-recorder:edit-marks',
   stopInputTest: 'audio-recorder:stop-input-test',
   getSnapshot: 'audio-recorder:get-snapshot',
   start: 'audio-recorder:start',

@@ -1,3 +1,4 @@
+import { targetAudioRate } from '../../../../src/media-converter/size-target';
 import type {
   AudioEncoderId, AudioFormat, AudioStreamInfo, ConversionSettings, OutputContainer, PlanWarning, Tier, VideoContainer,
 } from '../../../../src/media-converter/contract';
@@ -473,6 +474,8 @@ export function planExtractCopy(stream: AudioStreamInfo): { container: OutputCon
  */
 export function planVideoAudio(container: VideoContainer, stream: AudioStreamInfo, settings: ConversionSettings): AudioPlan {
   const encoder = container === 'mp4' || container === 'mov' ? 'aac' : 'libopus';
+  if (settings.task === 'compress' && settings.targetBytes)
+    return encoded(lossyEncode('aac', stream, targetAudioRate(stream.channels) / 1000));
   const rate = inVideoBitRate(encoder, settings.tier, stream.channels);
   if (canCopyAudio(container, stream.codec) && (container !== 'mkv' || matroskaTakesAudio(stream.codec))) {
     if (settings.task !== 'compress') return copied();

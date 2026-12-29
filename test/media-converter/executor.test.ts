@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -652,6 +652,61 @@ describe.skipIf(!available)('the executor with the real ffmpeg', () => {
     const outcome = await h.executor.run(await jobFor(h, clip, { ...DEFAULT_CONVERT_SETTINGS, target: 'mp4' }), watch().hooks);
     expect(outcome).toMatchObject({ status: 'failed', code: 'output_publish_failed', outputs: [] });
     expect(h.runs[0].result).toMatchObject({ exitCode: 0, sawEnd: true });
+    expect(await readdir(h.out)).toEqual([]);
+    expect(await leftovers(h)).toEqual(NOTHING_LEFT);
+  }, REAL_TIMEOUT);
+
+  it.each([true, false])('publishes a limited MP4 only after a complete in-budget pass (fits on retry: %s)', async fits => {
+    let passes = 0;
+    const targetBytes = 1_000_000;
+    const h = await harness('size-correction-' + String(fits), {
+      probe: partialOnly(info => (++passes === 2 && fits ? info : { ...info, sizeBytes: targetBytes + 1 })),
+    });
+    const job = await jobFor(h, rich, { ...defaultCompressSettings('h264'), targetBytes, discardIfNotSmaller: false, container: 'mp4' });
+    const events = watch();
+    const outcome = await h.executor.run(job, events.hooks);
+    expect(events.phases.filter(phase => phase === 'correcting')).toHaveLength(1);
+    expect(h.runs).toHaveLength(2);
+    const [initial, corrected] = h.spawns.map(({ args }) => Number(args[args.indexOf('-b:v:0') + 1]));
+    expect(corrected).toBeLessThan(initial);
+    if (fits) {
+      if (!isSucceeded(outcome)) throw new Error(JSON.stringify(outcome));
+      expect(outcome.outputs[0].sizeBytes).toBeLessThanOrEqual(targetBytes);
+    } else {
+      expect(outcome).toMatchObject({ status: 'failed', code: 'output_cap_exceeded', outputs: [] });
+      expect(await readdir(h.out)).toEqual([]);
+    }
+    expect(await leftovers(h)).toEqual(NOTHING_LEFT);
+  }, REAL_TIMEOUT);
+
+  it.each(['audio', 'video'] as const)('rejects an in-budget MP4 with a shortened %s track without retrying it', async kind => {
+    const h = await harness('limit-incomplete-' + kind, {
+      probe: partialOnly(info => ({ ...info, [kind]: info[kind].map(track => ({ ...track, durationUs: 900_000 })) })),
+    });
+    const job = await jobFor(h, rich, {
+      ...defaultCompressSettings('h264'), targetBytes: 1_000_000, discardIfNotSmaller: false, container: 'mp4',
+    });
+    expect(await h.executor.run(job, watch().hooks)).toMatchObject({ status: 'failed', outputs: [] });
+    expect(h.runs).toHaveLength(1);
+    expect(await readdir(h.out)).toEqual([]);
+    expect(await leftovers(h)).toEqual(NOTHING_LEFT);
+  }, REAL_TIMEOUT);
+
+  it.each([true, false])('will not publish or correct a changed input after the first encode (over limit: %s)', async over => {
+    let copy: string;
+    const h = await harness('limit-source-changed', {
+      probe: partialOnly(info => {
+        appendFileSync(copy, 'changed during compression');
+        return over ? { ...info, sizeBytes: 1_000_001 } : info;
+      }),
+    });
+    copy = path.join(h.dir, 'changed.mkv');
+    await writeFile(copy, await readFile(rich.path));
+    const job = await jobFor(h, { path: copy, info: await probed(copy) }, {
+      ...defaultCompressSettings('h264'), targetBytes: 1_000_000, discardIfNotSmaller: false, container: 'mp4',
+    });
+    expect(await h.executor.run(job, watch().hooks)).toMatchObject({ status: 'failed', code: 'input_changed', outputs: [] });
+    expect(h.runs).toHaveLength(1);
     expect(await readdir(h.out)).toEqual([]);
     expect(await leftovers(h)).toEqual(NOTHING_LEFT);
   }, REAL_TIMEOUT);

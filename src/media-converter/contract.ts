@@ -348,6 +348,7 @@ export const CONVERSION_TASKS = ['compress', 'convert', 'extract-audio'] as cons
 export const conversionTaskSchema = z.enum(CONVERSION_TASKS);
 export type ConversionTask = z.infer<typeof conversionTaskSchema>;
 
+export const targetBytesSchema = z.number().int().min(1_000_000).max(4_000_000_000);
 export const compressSettingsSchema = z.strictObject({
   task: z.literal('compress'),
   tier: tierSchema,
@@ -358,6 +359,8 @@ export const compressSettingsSchema = z.strictObject({
   useGpuForAv1: z.boolean(),
   /** Publish nothing that is not below 98 % of the source size (AC-ENCODE-06-1). */
   discardIfNotSmaller: z.boolean(),
+  /** Per-job sharing limit, in decimal bytes. Not part of the automatic converter. */
+  targetBytes: targetBytesSchema.optional(),
 });
 export const convertSettingsSchema = z.strictObject({
   task: z.literal('convert'),
@@ -373,6 +376,11 @@ export const extractAudioSettingsSchema = z.strictObject({
   tier: tierSchema,
   /** One output per audio track instead of the default track only. */
   allTracks: z.boolean(),
+  selection: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('indices'), indices: z.array(z.number().int().min(0).max(65535)).min(1).max(MAX_STREAMS)
+      .refine(list => new Set(list).size === list.length) }),
+    z.strictObject({ kind: z.literal('match'), language: z.string().max(64).optional(), channels: z.number().int().min(1).max(1024).optional() }),
+  ]).optional(),
 });
 export const conversionSettingsSchema = z.discriminatedUnion('task', [compressSettingsSchema, convertSettingsSchema, extractAudioSettingsSchema]);
 export type CompressSettings = z.infer<typeof compressSettingsSchema>;
@@ -621,7 +629,7 @@ export type QueueOptionsPatch = z.infer<typeof queueOptionsPatchSchema>;
 export const DEFAULT_QUEUE_OPTIONS: Readonly<QueueOptions> = Object.freeze({ concurrency: 1, lowUsage: false });
 
 /** What a running item is doing; I2 adds `analyzing`. */
-export const ITEM_PHASES = ['preparing', 'encoding', 'pass1', 'pass2', 'finalizing'] as const;
+export const ITEM_PHASES = ['preparing', 'encoding', 'correcting', 'pass1', 'pass2', 'finalizing'] as const;
 export const itemPhaseSchema = z.enum(ITEM_PHASES);
 export type ItemPhase = z.infer<typeof itemPhaseSchema>;
 
@@ -735,6 +743,7 @@ export type ItemJob = z.infer<typeof itemJobSchema>;
 export const itemSummarySchema = z.strictObject({
   id: itemIdSchema,
   fromRecorder: z.literal(true).optional(),
+  folderHint: z.string().max(1024).optional(),
   displayName,
   folderName: z.string().max(1024),
   /** Null while analyzing and when the probe failed. */
@@ -872,7 +881,7 @@ const agentPathsSchema = z.array(agentPathSchema).min(1).max(AGENT_MEDIA_LIMITS.
 export const agentInspectRequestSchema = z.strictObject({ paths: agentPathsSchema, recursive: z.boolean() });
 /** The settings of the page, with `auto` for the codec this computer defaults to: no ffmpeg argument or encoder name can be given. */
 export const agentSettingsSchema = z.discriminatedUnion('task', [
-  compressSettingsSchema.extend({ codec: z.enum([...COMPRESS_CODECS, 'auto']) }), convertSettingsSchema, extractAudioSettingsSchema,
+  compressSettingsSchema.omit({ targetBytes: true }).extend({ codec: z.enum([...COMPRESS_CODECS, 'auto']) }), convertSettingsSchema, extractAudioSettingsSchema.omit({ selection: true }),
 ]);
 export type AgentSettings = z.infer<typeof agentSettingsSchema>;
 /** Beside each source, a folder given by path (for these tasks only), or one the page knows. */
@@ -961,6 +970,8 @@ export const mediaConverterRequestSchemas = {
   pickFiles: z.strictObject({ filter: z.enum(PICK_FILE_FILTERS) }),
   pickOutputDirectory: z.strictObject({}),
   previewPlan: z.strictObject({ itemId: itemIdSchema, settings: conversionSettingsSchema }),
+  trial: z.strictObject({ itemId: itemIdSchema, requestId: z.uuid(), startMs: z.number().int().min(0).max(1e12), settings: compressSettingsSchema }),
+  stopTrial: z.strictObject({ requestId: z.uuid() }),
   start: startRequestSchema,
   cancel: itemIdsRequestSchema,
   remove: itemIdsRequestSchema,
@@ -1007,6 +1018,19 @@ export const previewPlanResultSchema = z.discriminatedUnion('status', [
 ]);
 export type PreviewPlanResult = z.infer<typeof previewPlanResultSchema>;
 
+export interface CompressionTrial {
+  startMs: number;
+  durationMs: number;
+  elapsedMs: number;
+  bytes: number;
+  width: number;
+  height: number;
+  encoder: EncoderId;
+  variant: VariantKey | null;
+  /** Extrapolated from one scene. The range has no statistical guarantee. */
+  estimate: { low: number; high: number };
+}
+
 /** `pick-output-directory`: the folder under the id the main process gave it; null when the dialog was cancelled. */
 export const pickOutputDirectoryResultSchema = z.strictObject({ directory: outputDirectorySchema.nullable() });
 export type PickOutputDirectoryResult = z.infer<typeof pickOutputDirectoryResultSchema>;
@@ -1030,6 +1054,8 @@ export interface MediaConverterValues {
   pickFiles: AddFilesResult;
   pickOutputDirectory: PickOutputDirectoryResult;
   previewPlan: PreviewPlanResult;
+  trial: CompressionTrial;
+  stopTrial: { stopped: boolean };
   start: StartResult;
   cancel: { affected: number };
   remove: { affected: number };

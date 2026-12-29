@@ -91,6 +91,14 @@ describe.runIf(enabled)('dual audio capture and linked editing in Electron', () 
       await id('recorder-device').click();
       await page.getByRole('option', { name: 'USB Microphone' }).click();
       expect(await id('dual-keep').isChecked()).toBe(true);
+      await id('recorder-estimate').waitFor();
+      await id('recorder-test-input').click();
+      await expect.poll(() => id('dual-level-system').innerText()).toMatch(/^-?\d/);
+      await expect.poll(() => id('dual-level-input').innerText()).toMatch(/^-?\d/);
+      await id('recorder-test-input').click();
+      await id('dual-check-result').waitFor();
+      expect(await id('recorder-item').count()).toBe(0);
+      expect(await readdir(output)).toEqual([]);
       await id('recorder-start').click();
       await page.waitForSelector('[data-testid=recorder-panel][data-phase=recording]');
       await openRoute(page, '/tools');
