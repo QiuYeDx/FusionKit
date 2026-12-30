@@ -9,10 +9,11 @@ import {
   Clapperboard,
   FileVideoCamera,
   Mic,
+  MonitorDot,
   Scissors,
   Film,
 } from "lucide-react";
-import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, SCREEN_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 
 export type ToolKey =
   | "translationKnowledge"
@@ -26,7 +27,8 @@ export type ToolKey =
   | "mediaConverter"
   | "videoTrimmer"
   | "audioEditor"
-  | "audioRecorder";
+  | "audioRecorder"
+  | "screenRecorder";
 
 export type ToolMeta = {
   id: ToolKey;
@@ -130,6 +132,10 @@ export const TOOL_META: Record<ToolKey, ToolMeta> = {
     category: "media",
     status: "stable",
     route: AUDIO_RECORDER_ROUTE,
+  },
+  screenRecorder: {
+    id: "screenRecorder", toneVar: "--tool-media", icon: MonitorDot, category: "media",
+    status: "stable", route: SCREEN_RECORDER_ROUTE,
   },
 };
 

@@ -80,6 +80,7 @@ import { registerVideoTrimmer } from "./media-editing";
 import { registerAudioEditor } from "./audio-editor";
 import { registerMediaConverter } from "./media-converter";
 import { registerAudioRecorder, isCaptureWindow } from "./audio-recorder";
+import { registerScreenRecorder } from "./screen-recorder";
 import { createSharedResourceApplicationShutdown, createResourceConsumerLifecycle } from "./app-shutdown";
 import { SpeechResourceService } from "./speech-resources/service";
 import { SPEECH_CUDA_RESOURCE_ID } from "./speech-resources/catalog";
@@ -137,6 +138,7 @@ let videoTrimmer: ReturnType<typeof registerVideoTrimmer> | undefined;
 let audioEditor: ReturnType<typeof registerAudioEditor> | undefined;
 let mediaConverter: ReturnType<typeof registerMediaConverter> | undefined;
 let audioRecorder: ReturnType<typeof registerAudioRecorder> | undefined;
+let screenRecorder: ReturnType<typeof registerScreenRecorder> | undefined;
 let localSubtitleServerLifecycle: LocalSubtitleServerAppLifecycle | undefined;
 let translationService: TranslationService = new TranslationService();
 const subtitleTranslationDirectoryCapabilities =
@@ -328,6 +330,13 @@ app.whenReady().then(async () => {
       : window.loadFile(path.join(RENDERER_DIST, "audio-recorder-host.html")),
     addToConverter: (filePath) => mediaConverter?.addRecording(filePath) ?? Promise.resolve(null) }); }
   catch { console.error("Audio recorder initialization failed."); }
+  try { screenRecorder = registerScreenRecorder({ getWindow: () => win, environment: localSubtitleResourceEnvironment,
+    userDataPath: app.getPath("userData"), preloadDirectory: path.join(__dirname, "../preload"),
+    loadPage: (window, page) => VITE_DEV_SERVER_URL
+      ? window.loadURL(new URL(page, VITE_DEV_SERVER_URL).href)
+      : window.loadFile(path.join(RENDERER_DIST, page)),
+    addToConverter: (filePath) => mediaConverter?.addRecording(filePath) ?? Promise.resolve(null) }); }
+  catch { console.error("Screen recorder initialization failed."); }
   const studioForEditor = (id: string, file: string) => {
     if (!subtitleStudio || !win || win.isDestroyed()) throw new Error('Studio unavailable');
     return subtitleStudio.forEditor(win.webContents, id, file);
@@ -467,6 +476,7 @@ app.whenReady().then(async () => {
         { shutdown: () => videoTrimmer?.shutdown() ?? Promise.resolve() },
         { shutdown: () => audioEditor?.shutdown() ?? Promise.resolve() },
         { shutdown: () => audioRecorder?.shutdown() ?? Promise.resolve() },
+        { shutdown: () => screenRecorder?.shutdown() ?? Promise.resolve() },
         { shutdown: reason => mediaConverter?.shutdown(reason) ?? Promise.resolve() }],
       smokeServer: speechResourceSmoke,
     }),
@@ -581,7 +591,7 @@ app.whenReady().then(async () => {
   });
 });
 
-// The hidden audio-capture window must not keep the application alive once its last real window is gone.
+// The recorders' hidden windows must not keep the application alive once its last real window is gone.
 app.on("browser-window-created", (_event, created) => {
   created.once("closed", () => {
     if (process.platform !== "darwin" && BrowserWindow.getAllWindows().every((window) => isCaptureWindow(window))) app.quit();

@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>FusionKit screen region</title>
+    <link rel="stylesheet" href="./screen-recorder-region.css" />
+  </head>
+  <body>
+    <div id="frame" hidden>
+      <span id="size"></span>
+      <i data-edge="nw"></i><i data-edge="n"></i><i data-edge="ne"></i><i data-edge="e"></i>
+      <i data-edge="se"></i><i data-edge="s"></i><i data-edge="sw"></i><i data-edge="w"></i>
+    </div>
+    <p id="hint"></p>
+    <div id="actions">
+      <button id="cancel" type="button"></button>
+      <button id="confirm" type="button" disabled></button>
+    </div>
+    <script src="./screen-recorder-region.js"></script>
+  </body>
+</html>

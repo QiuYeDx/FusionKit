@@ -1,0 +1,76 @@
+import { constants } from 'node:fs';
+import { copyFile, mkdir, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import type { ScreenErrorCode } from '../../../src/screen-recorder/contract';
+import { FinalizeError, publishWithoutOverwrite, type FfmpegRunner } from '../audio-recorder/finalize';
+import { recordingIdentity } from '../audio-recorder/ownership';
+import { MediaRuntimeError } from '../media-converter/engine/runtime';
+import { ScreenRecorderError } from './errors';
+import type { ScreenJournal } from './store';
+
+/**
+ * Turns the captured file into the published one. The capture is written in fragments, which survive a crash but
+ * leave the length and the index out; ffmpeg copies the picture as it is into a plain MP4 with both. The file
+ * appears in the output folder under a name of its own only when it is complete.
+ */
+export interface Saved { filePath: string; sizeBytes: number; identity?: string; warning: ScreenErrorCode | null;
+  /** What the file itself says; null when it could not be read. */
+  durationMs: number | null }
+
+export function saveArgs(source: string, journal: Pick<ScreenJournal, 'container' | 'audio'>, target: string): string[] {
+  const sound = journal.container === 'mp4' && journal.audio === 'opus' ? ['-c:a', 'aac', '-b:a', '192k'] : ['-c:a', 'copy'];
+  return ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', 'file:' + source,
+    '-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1', '-c:v', 'copy', ...sound,
+    ...(journal.container === 'mp4' ? ['-movflags', '+faststart', '-f', 'mp4'] : ['-f', 'webm']), 'file:' + target];
+}
+
+const codeOf = (error: unknown): ScreenErrorCode => {
+  if (error instanceof ScreenRecorderError) return error.code;
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOSPC' || code === 'EDQUOT') return 'disk_space_low';
+  return ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EROFS', 'EISDIR'].includes(code ?? '') ? 'output_dir_unwritable' : 'save_failed';
+};
+
+async function lengthOf(runtime: FfmpegRunner, file: string, signal: AbortSignal): Promise<number | null> {
+  try {
+    const { stdout } = await runtime.run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration', '-of', 'csv=p=0', 'file:' + file],
+      { timeoutMs: 30_000, stdoutMaxBytes: 64 * 1024, stderrMaxBytes: 64 * 1024, signal });
+    const seconds = Number.parseFloat(stdout.toString('utf8'));
+    return seconds > 0 ? Math.round(seconds * 1000) : null;
+  } catch { return null; }
+}
+
+export async function saveRecording(runtime: FfmpegRunner, source: string, journal: ScreenJournal, freeBytes: (directory: string) => Promise<number>, signal: AbortSignal): Promise<Saved> {
+  const partial = path.join(journal.outputDirectory, `.fusionkit-screen-${journal.id}.partial`);
+  try {
+    const captured = await stat(source).catch(() => null);
+    if (!captured?.size) throw new ScreenRecorderError('empty_recording', 'Nothing was captured.');
+    await mkdir(journal.outputDirectory, { recursive: true });
+    if (await freeBytes(journal.outputDirectory).catch(() => Infinity) < captured.size + 16 * 1024 ** 2) throw new ScreenRecorderError('disk_space_low', 'No room for the file.');
+    let warning: ScreenErrorCode | null = null;
+    try {
+      const result = await runtime.run('ffmpeg', saveArgs(source, journal, partial),
+        { timeoutMs: Math.max(300_000, journal.durationMs), stdoutMaxBytes: 64 * 1024, stderrMaxBytes: 1024 * 1024, signal });
+      if (result.aborted) throw new ScreenRecorderError('busy', 'Saving was cancelled.');
+      if (result.status !== 'closed' || result.exitCode !== 0 || result.timedOut) throw new ScreenRecorderError('save_failed', 'ffmpeg failed.');
+      const written = await stat(partial).catch(() => null);
+      // The picture is copied, so a file that lost most of it was cut short.
+      if (!written || written.size < captured.size * 0.5) throw new ScreenRecorderError('save_failed', 'The file is incomplete.');
+    } catch (error) {
+      if (!(error instanceof MediaRuntimeError)) throw error;
+      // Without ffmpeg the capture itself still plays; only jumping around in it is slower.
+      await rm(partial, { force: true });
+      await copyFile(source, partial, constants.COPYFILE_EXCL);
+      warning = 'runtime_unavailable';
+    }
+    signal.throwIfAborted();
+    const filePath = await publishWithoutOverwrite(partial, journal.outputDirectory, journal.baseName, journal.container, signal);
+    return { filePath, sizeBytes: (await stat(filePath)).size, identity: await recordingIdentity(filePath).catch(() => undefined), warning,
+      durationMs: warning ? null : await lengthOf(runtime, filePath, signal) };
+  } catch (error) {
+    await rm(partial, { force: true }).catch(() => undefined);
+    if (signal.aborted) throw new ScreenRecorderError('busy', 'Saving was cancelled.', { cause: error });
+    if (error instanceof FinalizeError) throw new ScreenRecorderError('save_failed', error.message, { cause: error });
+    throw new ScreenRecorderError(codeOf(error), 'The recording could not be saved.', { cause: error });
+  }
+}

@@ -33,6 +33,7 @@ import { LATEST_RELEASE_URL, type AppUpdateError, type AppUpdateState } from '@/
 import { settingPath } from '@/pages/Setting/settingNavigation'
 import useOnboardingStore from '@/store/useOnboardingStore'
 import { useCaptureActive } from '@/services/audio-recorder/controller'
+import { useScreenRecording } from '@/services/screen-recorder/controller'
 import { UpdateRequests } from './update-requests'
 import { showToast } from '@/utils/toast'
 import { useChangelog, type ChangelogEntry } from './useChangelog'
@@ -110,7 +111,8 @@ const Update = ({
   const [requests] = useState(() => new UpdateRequests())
   const [commandUncertain, setCommandUncertain] = useState(false)
   const checkRef = useRef(0)
-  const captureActive = useCaptureActive()
+  const audioCapture = useCaptureActive()
+  const captureActive = useScreenRecording() || audioCapture
   const captureRef = useRef(captureActive)
   captureRef.current = captureActive
   const wizardOpen = useOnboardingStore(state => state.open)

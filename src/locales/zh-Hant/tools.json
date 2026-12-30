@@ -24,7 +24,8 @@
     "name_translator": "檔案名稱/資料夾名稱翻譯",
     "text_translator": "長文本翻譯",
     "media_converter": "影音轉換",
-    "audio_recorder": "錄音"
+    "audio_recorder": "錄音",
+    "screen_recorder": "錄屏"
   },
   "field_desc": {
     "video_trimmer": "依畫面或字幕選取片段，合併或分段匯出，保留原始檔案。",
@@ -37,6 +38,7 @@
     "text_translator": "匯入 TXT、Markdown 或貼上文字，原文譯文逐段對照，可試譯、暫停續譯、校對後匯出",
     "media_converter": "壓縮影片、轉換影音格式、擷取音訊，全程在本機完成，不上傳檔案",
     "audio_recorder": "錄製系統聲音或輸入裝置，也可同時錄製，儲存混音和獨立原軌。",
+    "screen_recorder": "錄製螢幕、視窗或框選區域，可帶系統聲音和麥克風，錄完直接裁剪或轉寫。",
     "subtitle_studio": "本機轉寫音訊影片、AI 翻譯字幕，批次匯出雙語檔案"
   },
   "chips": {
@@ -50,6 +52,8 @@
     "media_converter_local": "本機處理 · 不上傳",
     "audio_recorder_source": "系統聲音 · 麥克風 · 線路輸入",
     "audio_recorder_formats": "M4A · FLAC · WAV",
+    "screen_recorder_source": "螢幕 · 視窗 · 框選區域",
+    "screen_recorder_sound": "系統聲音 · 麥克風",
     "local_offline": "離線轉寫",
     "local_batch_formats": "批次 · SRT/LRC",
     "studio_transcription": "本機轉寫",

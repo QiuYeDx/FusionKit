@@ -22,7 +22,8 @@
       "converter": "Media Converter",
       "trimmer": "Video trimmer",
       "editor": "Audio editor",
-      "recorder": "Audio Recorder"
+      "recorder": "Audio Recorder",
+      "screen_recorder": "Screen Recorder"
     },
     "help": "Help"
   },

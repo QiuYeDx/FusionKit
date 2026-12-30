@@ -24,7 +24,8 @@
     "name_translator": "Name Translator",
     "text_translator": "Long Text Translator",
     "media_converter": "Media Converter",
-    "audio_recorder": "Audio Recorder"
+    "audio_recorder": "Audio Recorder",
+    "screen_recorder": "Screen Recorder"
   },
   "field_desc": {
     "video_trimmer": "Select by frame or caption. Export a combined video or separate clips and keep the original.",
@@ -37,6 +38,7 @@
     "text_translator": "Import TXT or Markdown or paste text, compare source and translation segment by segment, try a sample, pause and resume, then review and export",
     "media_converter": "Compress videos, convert audio and video formats or extract audio, all on this computer with nothing uploaded",
     "audio_recorder": "Record system sound, an audio input or both. Save a mix and separate tracks locally.",
+    "screen_recorder": "Record a screen, a window or an area with system sound and microphone, then trim or transcribe it.",
     "subtitle_studio": "Transcribe, translate and batch export bilingual subtitles"
   },
   "chips": {
@@ -50,6 +52,8 @@
     "media_converter_local": "On this computer · No upload",
     "audio_recorder_source": "System sound · Microphone · Line in",
     "audio_recorder_formats": "M4A · FLAC · WAV",
+    "screen_recorder_source": "Screen · Window · Area",
+    "screen_recorder_sound": "System sound · Microphone",
     "local_offline": "Offline transcription",
     "local_batch_formats": "Batch · SRT/LRC",
     "studio_transcription": "Local transcription",

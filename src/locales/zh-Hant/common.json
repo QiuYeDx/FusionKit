@@ -22,7 +22,8 @@
       "converter": "影音轉換",
       "trimmer": "影片裁剪",
       "editor": "音訊剪輯",
-      "recorder": "錄音"
+      "recorder": "錄音",
+      "screen_recorder": "錄屏"
     },
     "help": "說明"
   },

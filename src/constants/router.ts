@@ -6,6 +6,7 @@ export const MEDIA_CONVERTER_ROUTE = "/tools/media/converter" as const;
 export const VIDEO_TRIMMER_ROUTE = "/tools/media/trimmer" as const;
 export const AUDIO_EDITOR_ROUTE = "/tools/media/editor" as const;
 export const AUDIO_RECORDER_ROUTE = "/tools/media/recorder" as const;
+export const SCREEN_RECORDER_ROUTE = "/tools/media/screen-recorder" as const;
 
 export const ToolNameMap: { [key: string]: string } = {
   "/tools/translation-knowledge": "knowledge:title",
@@ -20,5 +21,6 @@ export const ToolNameMap: { [key: string]: string } = {
   [VIDEO_TRIMMER_ROUTE]: "menu.media.trimmer",
   [AUDIO_EDITOR_ROUTE]: "menu.media.editor",
   [AUDIO_RECORDER_ROUTE]: "menu.media.recorder",
+  [SCREEN_RECORDER_ROUTE]: "menu.media.screen_recorder",
   "/external-agent": "setting:external_agent.activity.title",
 };

@@ -24,7 +24,8 @@
     "name_translator": "ファイル/フォルダ名翻訳",
     "text_translator": "長文翻訳",
     "media_converter": "音声・動画変換",
-    "audio_recorder": "録音"
+    "audio_recorder": "録音",
+    "screen_recorder": "画面録画"
   },
   "field_desc": {
     "video_trimmer": "映像や字幕から範囲を選び、元動画を残して結合または分割して書き出します。",
@@ -37,6 +38,7 @@
     "text_translator": "TXT・Markdown のインポートや貼り付けに対応。原文と訳文を段落ごとに対照し、試訳、一時停止と再開、見直し後の書き出しができます",
     "media_converter": "動画の圧縮、音声・動画の形式変換、音声の抽出をこのパソコン上で行います。ファイルはアップロードされません",
     "audio_recorder": "システム音声とマイクなどの入力を個別または同時に録音し、ミックスと各音源を保存できます。",
+    "screen_recorder": "画面、ウィンドウ、選択範囲をシステム音声やマイクと一緒に録画し、そのままトリミングや文字起こしができます。",
     "subtitle_studio": "音声・動画の文字起こし、AI 字幕翻訳、対訳字幕の一括出力"
   },
   "chips": {
@@ -50,6 +52,8 @@
     "media_converter_local": "ローカル処理 · アップロードなし",
     "audio_recorder_source": "システム音声 · マイク · ライン入力",
     "audio_recorder_formats": "M4A · FLAC · WAV",
+    "screen_recorder_source": "画面 · ウィンドウ · 範囲",
+    "screen_recorder_sound": "システム音声 · マイク",
     "local_offline": "オフライン文字起こし",
     "local_batch_formats": "一括 · SRT/LRC",
     "studio_transcription": "ローカル文字起こし",

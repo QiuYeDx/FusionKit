@@ -28,6 +28,7 @@ import MediaConverter from "./pages/Tools/Media/MediaConverter";
 import VideoTrimmer from "./pages/Tools/Media/VideoTrimmer";
 import AudioEditor from "./pages/Tools/Media/AudioEditor";
 import AudioRecorder from "./pages/Tools/Media/AudioRecorder";
+import ScreenRecorder from "./pages/Tools/Media/ScreenRecorder";
 import ExternalAgentActivity from "./pages/ExternalAgentActivity";
 import { EXTERNAL_ACTIVITY_ROUTE } from "./pages/ExternalAgentActivity/route";
 import { Toaster } from "@/components/ui/sonner";
@@ -36,7 +37,7 @@ import Update from "@/components/update";
 import WelcomeWizard from "@/components/onboarding/WelcomeWizard";
 import { VcRuntimePageNotice } from "@/components/system-setup/VcRuntimeNotice";
 import LocalSubtitleOverwriteRecoveryPrompt from "@/components/local-subtitle/LocalSubtitleOverwriteRecoveryPrompt";
-import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, SCREEN_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
 import { ToolFileDropScope } from "@/pages/Tools/_shared/ui/ToolFileDropScope";
 
 
@@ -173,6 +174,7 @@ function App() {
                 <Route path={VIDEO_TRIMMER_ROUTE} element={<VideoTrimmer />} />
                 <Route path={AUDIO_EDITOR_ROUTE} element={<AudioEditor />} />
                 <Route path={AUDIO_RECORDER_ROUTE} element={<AudioRecorder />} />
+                <Route path={SCREEN_RECORDER_ROUTE} element={<ScreenRecorder />} />
               </Routes>
               </ToolFileDropScope>
             </motion.div>

@@ -20,9 +20,13 @@ import jaMedia from "@/locales/ja/media.json";
 import zhMedia from "@/locales/zh/media.json";
 import zhHantMedia from "@/locales/zh-Hant/media.json";
 import enRecorder from "@/locales/en/recorder.json";
+import enScreen from "@/locales/en/screen.json";
 import jaRecorder from "@/locales/ja/recorder.json";
+import jaScreen from "@/locales/ja/screen.json";
 import zhRecorder from "@/locales/zh/recorder.json";
+import zhScreen from "@/locales/zh/screen.json";
 import zhHantRecorder from "@/locales/zh-Hant/recorder.json";
+import zhHantScreen from "@/locales/zh-Hant/screen.json";
 import { LangEnum } from "@/type/lang";
 
 import enAbout from "@/locales/en/about.json";
@@ -77,6 +81,7 @@ export const resources: Resource = {
     text: enText,
     media: enMedia,
     recorder: enRecorder,
+    screen: enScreen,
   },
   [LangEnum.JA]: {
     materials: jaMaterials,
@@ -93,6 +98,7 @@ export const resources: Resource = {
     text: jaText,
     media: jaMedia,
     recorder: jaRecorder,
+    screen: jaScreen,
   },
   [LangEnum.ZH]: {
     materials: zhMaterials,
@@ -109,6 +115,7 @@ export const resources: Resource = {
     text: zhText,
     media: zhMedia,
     recorder: zhRecorder,
+    screen: zhScreen,
   },
   [LangEnum.ZH_HANT]: {
     materials: zhHantMaterials,
@@ -125,5 +132,6 @@ export const resources: Resource = {
     text: zhHantText,
     media: zhHantMedia,
     recorder: zhHantRecorder,
+    screen: zhHantScreen,
   },
 };

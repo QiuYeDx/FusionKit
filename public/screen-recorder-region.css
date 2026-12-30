@@ -1,0 +1,24 @@
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; user-select: none; }
+body { background: rgb(0 0 0 / 0.42); cursor: crosshair; color: #fff; font: 13px/1.5 system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif; }
+body.chosen { background: transparent; }
+[hidden] { display: none !important; }
+/* The shade around the frame is its own shadow: what is inside stays clear. */
+#frame { position: fixed; border: 1.5px solid #fff; box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.42), 0 0 0 1px rgb(0 0 0 / 0.35) inset; cursor: move; }
+#frame i { position: absolute; width: 12px; height: 12px; margin: -6px; }
+#frame i::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 0.6); }
+[data-edge="nw"] { left: 0; top: 0; cursor: nwse-resize; } [data-edge="n"] { left: 50%; top: 0; cursor: ns-resize; }
+[data-edge="ne"] { left: 100%; top: 0; cursor: nesw-resize; } [data-edge="e"] { left: 100%; top: 50%; cursor: ew-resize; }
+[data-edge="se"] { left: 100%; top: 100%; cursor: nwse-resize; } [data-edge="s"] { left: 50%; top: 100%; cursor: ns-resize; }
+[data-edge="sw"] { left: 0; top: 100%; cursor: nesw-resize; } [data-edge="w"] { left: 0; top: 50%; cursor: ew-resize; }
+#size { position: absolute; left: 8px; top: 8px; padding: 1px 7px; border-radius: 6px; background: rgb(0 0 0 / 0.65); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+#hint { position: fixed; left: 50%; top: 50%; margin: 0; padding: 10px 16px; border-radius: 12px; background: rgb(0 0 0 / 0.65); transform: translate(-50%, -50%); pointer-events: none; }
+.chosen #hint { display: none; }
+#actions { position: fixed; display: flex; gap: 6px; padding: 6px; border-radius: 12px; background: rgb(24 24 27 / 0.92); left: 50%; bottom: 72px; transform: translateX(-50%); cursor: default; }
+.chosen #actions { bottom: auto; transform: none; }
+button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; font: inherit; color: #fff; background: rgb(255 255 255 / 0.14); }
+button:hover { background: rgb(255 255 255 / 0.24); }
+button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+#confirm { background: #fff; color: #18181b; font-weight: 600; }
+#confirm:hover { background: #e4e4e7; }
+#confirm:disabled { opacity: 0.4; }

@@ -37,8 +37,8 @@
   "beforePack": "scripts/packaging/subtitle-studio-before-pack.cjs",
   "mac": {
     "extendInfo": {
-      "NSMicrophoneUsageDescription": "FusionKit uses your selected microphone or audio input only when you test it or start an input recording. Audio stays on this Mac.",
-      "NSAudioCaptureUsageDescription": "FusionKit records the sound your Mac plays when you choose system sound in Audio Recorder. Recordings stay on this Mac."
+      "NSMicrophoneUsageDescription": "FusionKit uses your selected microphone or audio input only when you test it, start an input recording, or turn on the microphone in Screen Recorder. Audio stays on this Mac.",
+      "NSAudioCaptureUsageDescription": "FusionKit records the sound your Mac plays when you choose system sound in Audio Recorder or Screen Recorder. Recordings stay on this Mac."
     },
     "artifactName": "${productName}_${version}_${arch}.${ext}",
     "target": [

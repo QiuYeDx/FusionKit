@@ -44,12 +44,15 @@ const MEDIA_TOOLS: ToolTileItem[] = [
     chips: ["tools:chips.audio_editor", "tools:chips.media_converter_local"], translateChips: true },
   { id: "audioRecorder", titleKey: "tools:fields.audio_recorder", descKey: "tools:field_desc.audio_recorder",
     chips: ["tools:chips.audio_recorder_source", "tools:chips.audio_recorder_formats"], translateChips: true },
+  { id: "screenRecorder", titleKey: "tools:fields.screen_recorder", descKey: "tools:field_desc.screen_recorder",
+    chips: ["tools:chips.screen_recorder_source", "tools:chips.screen_recorder_sound"], translateChips: true },
 ];
 
 /** Each media tool shows only where its own engine runs. */
 const mediaToolSupported = (item: ToolTileItem): boolean =>
   item.id === "videoTrimmer" ? typeof window !== "undefined" && window.videoTrimmer?.supported === true :
   item.id === "audioEditor" ? typeof window !== "undefined" && window.audioEditor?.supported === true :
+  item.id === "screenRecorder" ? typeof window !== "undefined" && window.screenRecorder?.supported === true :
   item.id === "audioRecorder" ? isAudioRecorderSupported() : isMediaConverterSupported();
 
 type FeaturedItem = { id: "subtitleStudio" | "translationKnowledge"; kind: FeaturedKind; titleKey: string; descKey: string; chipKeys: readonly string[]; details: readonly (readonly [string, string])[]; ctaKey: string };

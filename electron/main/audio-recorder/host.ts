@@ -22,6 +22,10 @@ const CAPTURE_WINDOWS = new WeakSet<BrowserWindow>();
 export function isCaptureWindow(window: BrowserWindow): boolean {
   return CAPTURE_WINDOWS.has(window);
 }
+/** The same for the hidden windows of the screen recorder. */
+export function markCaptureWindow(window: BrowserWindow): void {
+  CAPTURE_WINDOWS.add(window);
+}
 const READY_TIMEOUT_MS = 10_000;
 const START_TIMEOUT_MS = 15_000;
 /** The first time, macOS asks the user whether the application may record the system sound: that takes as long as they need. */

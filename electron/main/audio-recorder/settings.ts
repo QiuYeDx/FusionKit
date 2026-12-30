@@ -9,11 +9,11 @@ import {
 
 /** Electron can throw when the OS music folder is missing, even if a custom output was saved.
  * Resolve a default without writing to disk. Only the finalizer creates the selected directory. */
-export function defaultRecordingDirectory(music: () => string, home = homedir): string {
+export function defaultRecordingDirectory(music: () => string, home = homedir, fallback = { folder: 'Music', name: 'FusionKit 录音' }): string {
   let folder: string | undefined;
   try { folder = music(); } catch { /* A fresh profile can have no Music directory yet. */ }
-  const base = folder && path.isAbsolute(folder) && !folder.includes('\0') ? folder : path.join(home(), 'Music');
-  return path.join(base, 'FusionKit 录音');
+  const base = folder && path.isAbsolute(folder) && !folder.includes('\0') ? folder : path.join(home(), fallback.folder);
+  return path.join(base, fallback.name);
 }
 
 /**

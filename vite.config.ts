@@ -77,8 +77,9 @@ export default defineConfig(async ({ command }) => {
         preload: {
           // Shortcut of `build.rollupOptions.input`.
           // Preload scripts may contain Web assets, so use the `build.rollupOptions.input` instead `build.lib.entry`.
-          // `audio-recorder-host` is the hidden capture window's own bridge; it imports nothing shared.
-          input: { index: 'electron/preload/index.ts', 'audio-recorder-host': 'electron/preload/audio-recorder-host.ts' },
+          // The others are the bridges of the recorders' hidden pages; they import nothing shared.
+          input: { index: 'electron/preload/index.ts', 'audio-recorder-host': 'electron/preload/audio-recorder-host.ts',
+            'screen-recorder-host': 'electron/preload/screen-recorder-host.ts', 'screen-recorder-region': 'electron/preload/screen-recorder-region.ts' },
           vite: {
             resolve: {
               alias: {
@@ -93,7 +94,7 @@ export default defineConfig(async ({ command }) => {
                 // Sandboxed preloads cannot require arbitrary npm packages.
                 // Bundle every imported runtime dependency and leave Electron external.
                 external: ['electron'],
-                // Two inputs cannot be inlined into one file. The bundles share no module, so each stays one file.
+                // Several inputs cannot be inlined into one file. The bundles share no module, so each stays one file.
                 output: { inlineDynamicImports: false },
               },
             },

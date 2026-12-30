@@ -174,6 +174,7 @@ export const I18N_USAGE_MANIFEST = [
       "tools:fields.video_trimmer",
       "tools:fields.audio_editor",
       "tools:fields.audio_recorder",
+      "tools:fields.screen_recorder",
     ],
   },
   {
@@ -189,6 +190,7 @@ export const I18N_USAGE_MANIFEST = [
       "tools:field_desc.video_trimmer",
       "tools:field_desc.audio_editor",
       "tools:field_desc.audio_recorder",
+      "tools:field_desc.screen_recorder",
     ],
   },
   {
@@ -207,6 +209,8 @@ export const I18N_USAGE_MANIFEST = [
       "tools:chips.audio_editor",
       "tools:chips.audio_recorder_source",
       "tools:chips.audio_recorder_formats",
+      "tools:chips.screen_recorder_source",
+      "tools:chips.screen_recorder_sound",
     ],
   },
   {
@@ -226,6 +230,7 @@ export const I18N_USAGE_MANIFEST = [
       "common:menu.media.trimmer",
       "common:menu.media.editor",
       "common:menu.media.recorder",
+      "common:menu.media.screen_recorder",
     ],
   },
   {
