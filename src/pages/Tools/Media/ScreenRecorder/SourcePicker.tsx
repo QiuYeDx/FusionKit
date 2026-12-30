@@ -37,9 +37,10 @@ export function SourcePicker({ mode, setMode, sources, loading, chosen, choose, 
             active ? "border-[var(--tool-media)] bg-[color-mix(in_oklab,var(--tool-media)_9%,transparent)]" : "hover:bg-muted/60")}>
           <span className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-smooth-md bg-muted">
             {source.thumbnail ? <img src={source.thumbnail} alt="" draggable={false} className="size-full object-contain" /> : <Icon aria-hidden className="size-6 text-muted-foreground/60" />}
+            {active && region && source.size && <Frame region={region} size={source.size} />}
             {active && <span className="absolute right-1 top-1 flex size-4 items-center justify-center rounded-full bg-[var(--tool-media)] text-white"><Check aria-hidden className="size-3" /></span>}
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 px-0.5 text-xs"><Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" /><span className="truncate">{source.name}</span></span>
+          <span className="flex min-w-0 items-center gap-1.5 px-0.5 text-xs">{source.icon ? <img src={source.icon} alt="" draggable={false} className="size-3.5 shrink-0" /> : <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />}<span className="truncate">{source.name}</span></span>
         </button>;
       })}
     </div>
@@ -50,4 +51,13 @@ export function SourcePicker({ mode, setMode, sources, loading, chosen, choose, 
       </Button>
     </div>}
   </div>;
+}
+
+/** Where the frame lies on the small picture, which keeps the shape of the screen inside a box of 16:10. */
+function Frame({ region, size }: { region: Region; size: { width: number; height: number } }) {
+  const shape = size.width / size.height, box = 16 / 10;
+  const [wide, tall] = shape > box ? [1, box / shape] : [shape / box, 1];
+  const percent = (value: number) => `${value * 100}%`;
+  return <span aria-hidden data-testid="screen-region-frame" className="pointer-events-none absolute rounded-[2px] border-[1.5px] border-[var(--tool-media)] shadow-[0_0_0_999px_rgb(0_0_0/0.28)]"
+    style={{ left: percent((1 - wide) / 2 + region.x * wide), top: percent((1 - tall) / 2 + region.y * tall), width: percent(region.width * wide), height: percent(region.height * tall) }} />;
 }

@@ -28,7 +28,7 @@
     "region_again": "Select again"
   },
   "region": {
-    "hint": "Drag to select the area to record. Press Esc to cancel.",
+    "hint": "Drag to select the area to record. Press Esc to cancel. Arrow keys fine-tune a selected area.",
     "confirm": "Use this area"
   },
   "record": {
@@ -52,7 +52,9 @@
     "stopping_hint": "Writing the last few seconds.",
     "stop_hint": "Press {{keys}} in any window to stop and save.",
     "stop_hint_no_keys": "Another program holds the stop shortcut. Return to FusionKit to stop.",
-    "low_disk": "The disk is nearly full. The recording stops and is saved when space runs out."
+    "low_disk": "The disk is nearly full. The recording stops and is saved when space runs out.",
+    "window_hint": "Do not minimize this window while recording, or its picture freezes.",
+    "stops_at": "Stops and saves at {{time}}"
   },
   "permission": {
     "title": "Screen recording is not allowed yet",
@@ -64,7 +66,10 @@
   "sound": {
     "system": "System sound",
     "microphone": "Microphone",
-    "lost": "Disconnected, reconnecting"
+    "lost": "Disconnected, reconnecting",
+    "mute": "Mute microphone",
+    "unmute": "Unmute microphone",
+    "muted": "Muted"
   },
   "settings": {
     "title": "Recording settings",
@@ -94,7 +99,14 @@
     "seconds": "{{value}} s",
     "minimize": "Minimize FusionKit while recording",
     "minimize_hint": "The window comes back when the recording stops.",
-    "locked": "Settings cannot be changed while recording."
+    "locked": "Settings cannot be changed while recording.",
+    "stop_after": "Stop automatically",
+    "stop_after_hint": "Stops and saves once this much is recorded. Pauses do not count.",
+    "stop_after_never": "Never",
+    "minutes": "{{value}} min",
+    "controls": "Show floating controls",
+    "controls_hint": "Shows the time, pause and stop on the screen while recording. They do not appear in the video.",
+    "controls_hint_mac": "Shows the time, pause and stop while recording. For a whole screen with no second display, only in the menu bar."
   },
   "list": {
     "title": "Recordings",
@@ -125,7 +137,9 @@
     "recover_hint": "This recording was cut off. What was recorded is still here and can be saved.",
     "delete_unfinished": "Delete unfinished recording",
     "delete_unfinished_body": "What was recorded is deleted and cannot be recovered.",
-    "missing": "The file was moved or deleted."
+    "missing": "The file was moved or deleted.",
+    "rename": "Rename",
+    "rename_save": "Save"
   },
   "warning": {
     "source_ended": "The picture was lost midway. Everything before that is saved.",
@@ -153,7 +167,9 @@
     "not_found": "The recording's file was not found.",
     "file_changed": "The file has changed since it was saved. Delete it in its folder.",
     "trash_failed": "The file could not be moved. Delete it in its folder.",
-    "unknown": "Something went wrong. Try again."
+    "unknown": "Something went wrong. Try again.",
+    "name_taken": "The folder already has a file with this name. Choose another.",
+    "rename_failed": "The file could not be renamed. Check the folder permissions and try again."
   },
   "toast": {
     "saved": "Recording saved: {{name}}",

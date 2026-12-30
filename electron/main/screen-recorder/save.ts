@@ -40,6 +40,15 @@ async function lengthOf(runtime: FfmpegRunner, file: string, signal: AbortSignal
   } catch { return null; }
 }
 
+/** A small JPEG from early in the file, past a first picture that may still be fading in. */
+export async function makePoster(runtime: FfmpegRunner, file: string, durationMs: number, target: string, signal: AbortSignal): Promise<void> {
+  const at = Math.min(1, durationMs / 2000).toFixed(2);
+  const { status, exitCode } = await runtime.run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-ss', at, '-i', 'file:' + file,
+    '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=w=240:h=150:force_original_aspect_ratio=decrease:force_divisible_by=2', '-c:v', 'mjpeg', '-q:v', '5', '-f', 'image2', '-update', '1', 'file:' + target],
+  { timeoutMs: 30_000, stdoutMaxBytes: 64 * 1024, stderrMaxBytes: 64 * 1024, signal });
+  if (status !== 'closed' || exitCode !== 0) throw new Error('No picture could be taken from the file.');
+}
+
 export async function saveRecording(runtime: FfmpegRunner, source: string, journal: ScreenJournal, freeBytes: (directory: string) => Promise<number>, signal: AbortSignal): Promise<Saved> {
   const partial = path.join(journal.outputDirectory, `.fusionkit-screen-${journal.id}.partial`);
   try {

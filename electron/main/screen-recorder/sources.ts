@@ -7,8 +7,8 @@ const THUMBNAIL = { width: 320, height: 200 };
 
 /** Test builds only, so that no test asks macOS for the permission or shows what is on the developer's screen. */
 const SYNTHETIC: ScreenSource[] = [
-  { id: 'screen:1:0', kind: 'screen', name: 'Test display', size: { width: 1280, height: 720 }, thumbnail: '' },
-  { id: 'window:2:0', kind: 'window', name: 'Test window', size: null, thumbnail: '' },
+  { id: 'screen:1:0', kind: 'screen', name: 'Test display', size: { width: 1280, height: 720 }, thumbnail: '', icon: '' },
+  { id: 'window:2:0', kind: 'window', name: 'Test window', size: null, thumbnail: '', icon: '' },
 ];
 
 /** The screens and windows that can be recorded. A recording starts only with one that was listed. */
@@ -28,13 +28,15 @@ export class ScreenSources {
   async #read(kind: Kind) {
     const own = this.options.ownWindowId();
     const displays = new Map(screen.getAllDisplays().map(display => [String(display.id), display]));
-    const sources = await desktopCapturer.getSources({ types: [kind], thumbnailSize: THUMBNAIL, fetchWindowIcons: false });
-    return sources.filter(({ id, name }) => id !== own && (kind === 'screen' || name.trim())).map(({ id, name, thumbnail, display_id: displayId }) => {
+    const sources = await desktopCapturer.getSources({ types: [kind], thumbnailSize: THUMBNAIL, fetchWindowIcons: kind === 'window' });
+    return sources.filter(({ id, name }) => id !== own && (kind === 'screen' || name.trim())).map(({ id, name, thumbnail, appIcon, display_id: displayId }) => {
       const display = kind === 'screen' ? displays.get(displayId) : undefined;
       return { displayId, source: {
         id, kind, name: (display?.label || name).slice(0, 300),
         size: display ? { width: Math.round(display.bounds.width * display.scaleFactor), height: Math.round(display.bounds.height * display.scaleFactor) } : null,
         thumbnail: thumbnail.isEmpty() ? '' : 'data:image/jpeg;base64,' + thumbnail.toJPEG(72).toString('base64'),
+        // Null or empty for a window without one.
+        icon: !appIcon || appIcon.isEmpty() ? '' : appIcon.resize({ width: 32, height: 32 }).toDataURL(),
       } satisfies ScreenSource };
     });
   }

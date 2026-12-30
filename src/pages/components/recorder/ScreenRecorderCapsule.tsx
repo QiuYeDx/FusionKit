@@ -10,11 +10,14 @@ import { formatClock } from "@/pages/Tools/Media/AudioRecorder/clock";
 import { ERROR_LABELS, isScreenRecorderSupported, warningLabel } from "@/pages/Tools/Media/ScreenRecorder/labels";
 import type { ScreenItem, ScreenSnapshot } from "@/screen-recorder/contract";
 import { getScreenRecorder, screenErrorCodeOf, useScreenProgress, useScreenState } from "@/services/screen-recorder/controller";
+import { showSystemNotification } from "@/utils/notification";
 import { showToast } from "@/utils/toast";
 
 /** A recording that ends says how, on whatever page. What had ended before the window opened is not news. */
-function useOutcomes(snapshot: ScreenSnapshot | null) {
+function useOutcomes(snapshot: ScreenSnapshot | null, reveal: (id: string) => void) {
   const { t } = useTranslation("screen");
+  const show = useRef(reveal);
+  show.current = reveal;
   const seen = useRef<Map<string, ScreenItem["status"]> | null>(null);
   useEffect(() => {
     if (!snapshot) return;
@@ -25,9 +28,15 @@ function useOutcomes(snapshot: ScreenSnapshot | null) {
       if (before.get(item.id) === item.status) continue;
       if (item.status === "done") {
         const warning = warningLabel(item.warning);
-        if (warning) showToast(t("toast.saved", { name: item.fileName }), "warning", { description: t(warning) });
-        else showToast(t("toast.saved", { name: item.fileName }), "success");
-      } else if (item.status === "failed") showToast(t("toast.failed", { reason: t(ERROR_LABELS[item.failure ?? "unknown"]) }), "error");
+        const title = t("toast.saved", { name: item.fileName });
+        showToast(title, warning ? "warning" : "success", { description: warning ? t(warning) : undefined, duration: 8000, action: { label: t("item.reveal"), onClick: () => show.current(item.id) } });
+        // Stopped from another window: the notice inside FusionKit would go unseen.
+        if (!document.hasFocus()) showSystemNotification(t("title"), title);
+      } else if (item.status === "failed") {
+        const title = t("toast.failed", { reason: t(ERROR_LABELS[item.failure ?? "unknown"]) });
+        showToast(title, "error");
+        if (!document.hasFocus()) showSystemNotification(t("title"), title);
+      }
     }
   }, [snapshot, t]);
 }
@@ -44,7 +53,7 @@ function Capsule() {
   const reduce = useReducedMotionPreference();
   const controller = getScreenRecorder();
   const { snapshot } = useScreenState(controller);
-  useOutcomes(snapshot);
+  useOutcomes(snapshot, id => { controller.call("reveal", { id }).catch(error => showToast(t(ERROR_LABELS[screenErrorCodeOf(error)]), "error")); });
   const phase = snapshot?.phase;
   return <AnimatePresence initial={false}>
     {elsewhere && (phase === "recording" || phase === "paused" || phase === "stopping") && <motion.div key="screen" data-testid="titlebar-screen" data-phase={phase}

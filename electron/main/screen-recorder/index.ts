@@ -1,21 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { statfs } from 'node:fs/promises';
+import { readFile, statfs } from 'node:fs/promises';
 import path from 'node:path';
-import { app, dialog, globalShortcut, ipcMain, powerSaveBlocker, shell, systemPreferences, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { app, dialog, globalShortcut, ipcMain, powerSaveBlocker, screen, shell, systemPreferences, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { recorderUnsupportedReason } from '../../../src/audio-recorder/contract';
 import { mediaUrl } from '../../../src/media-editing/media-url';
 import { SCREEN_EVENTS, SCREEN_METHODS, screenChannel } from '../../../src/screen-recorder/channels';
-import { screenRequestSchemas, type InputDevice, type ScreenErrorCode, type ScreenMethod, type ScreenRequest, type ScreenResult, type ScreenValues } from '../../../src/screen-recorder/contract';
+import { screenRequestSchemas, type InputDevice, type ScreenErrorCode, type ScreenMethod, type ScreenRequest, type ScreenResult, type ScreenSource, type ScreenValues } from '../../../src/screen-recorder/contract';
 import { MAC_AUDIO_PRIVACY_URL } from '../audio-recorder/ipc';
 import { defaultRecordingDirectory, OutputDirectorySetting } from '../audio-recorder/settings';
 import { MediaRuntime } from '../media-converter/engine/runtime';
 import { mainWindowTrust } from '../media-converter/ipc';
 import { serveMedia } from '../media-editing/stream';
 import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transcription/native/resource-path';
+import { ScreenControls } from './controls';
 import { ScreenRecorderError } from './errors';
 import { ScreenCaptureHost } from './host';
 import { pickRegion } from './region';
-import { saveRecording } from './save';
+import { makePoster, saveRecording } from './save';
 import { ScreenRecorderService } from './service';
 import { ScreenSources } from './sources';
 import { ScreenStore } from './store';
@@ -85,7 +86,19 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
   const sources = new ScreenSources({ synthetic, ownWindowId: () => window()?.getMediaSourceId() ?? null });
   const access = () => !mac || synthetic || systemPreferences.getMediaAccessStatus('screen') === 'granted' ? 'granted' as const : 'needed' as const;
   const send = (channel: string, payload: unknown) => { const contents = window()?.webContents; if (contents && !contents.isDestroyed()) contents.send(channel, payload); };
-  const service = new ScreenRecorderService({
+  const controls = new ScreenControls({
+    preloadPath: path.join(options.preloadDirectory, 'screen-recorder-region.mjs'), loadPage: options.loadPage, platform, onScreen: !synthetic, log,
+    press: action => {
+      try {
+        const { phase, active } = service.snapshot();
+        if (action === 'stop') void service.stop().catch(error => log('The recording could not be ended.', error));
+        else if (action === 'mute') service.mute(!active?.microphoneMuted);
+        else if (phase === 'paused') service.resume();
+        else service.pause();
+      } catch (error) { log(`The button ${action} came too late.`, error); }
+    },
+  });
+  const service: ScreenRecorderService = new ScreenRecorderService({
     capture, store, outputDirectory: () => settings.get(), screenAccess: access, freeBytes,
     save: (source, journal, signal) => saveRecording(runtime, source, journal, freeBytes, signal),
     window: {
@@ -95,12 +108,34 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
     shortcuts: globalShortcut,
     power: { start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
     newId: randomUUID, now: () => Date.now(), sleep: milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
-    emit: snapshot => send(SCREEN_EVENTS.changed, snapshot), emitProgress: progress => send(SCREEN_EVENTS.progress, progress), log,
+    emit: snapshot => { controls.follow(snapshot); send(SCREEN_EVENTS.changed, snapshot); },
+    emitProgress: progress => { controls.progress(progress.recordedMs); send(SCREEN_EVENTS.progress, progress); }, log,
   });
 
   const ready = settings.load().then(() => service.initialize()).catch(error => log('The screen recorder could not get ready.', error));
   let microphones: InputDevice[] = [];
   let choosing = false;
+  const closing = new AbortController();
+  /** Made when the list first shows a recording, one after the other. */
+  let postering: Promise<unknown> = Promise.resolve();
+  const poster = async (id: string): Promise<string> => {
+    const target = store.poster(id);
+    const read = async () => 'data:image/jpeg;base64,' + (await readFile(target)).toString('base64');
+    try { return await read(); } catch { /* not made yet */ }
+    const made = postering.then(async () => {
+      closing.signal.throwIfAborted();
+      const file = await service.file(id);
+      await makePoster(runtime, file, service.snapshot().recordings.find(item => item.id === id)?.durationMs ?? 0, target, closing.signal);
+      return read();
+    });
+    postering = made.catch(() => undefined);
+    return made;
+  };
+  /** Where the controls belong. Some systems do not say which display a source is, and that must not stop a recording. */
+  const displayOf = (source: ScreenSource) => {
+    if (source.kind === 'screen') { try { return sources.display(source.id); } catch { /* the one the user is at */ } }
+    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  };
   const requireAccess = () => { if (access() !== 'granted') throw new ScreenRecorderError('screen_denied', 'macOS has not allowed screen recording.'); };
 
   const handlers: Handlers = {
@@ -110,7 +145,7 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       if (service.busy) throw new ScreenRecorderError('busy', 'A recording is running.');
       return microphones = await capture.listMicrophones();
     },
-    pickRegion: async ({ sourceId, ...texts }) => {
+    pickRegion: async ({ sourceId, initial, ...texts }) => {
       requireAccess();
       if (choosing || service.busy) throw new ScreenRecorderError('busy', 'Not now.');
       const display = sources.display(sourceId), own = window();
@@ -119,7 +154,7 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       const visible = !!own?.isVisible();
       if (visible) own!.hide();
       try {
-        return await pickRegion({ display, texts, onScreen: !synthetic, preloadPath: path.join(options.preloadDirectory, 'screen-recorder-region.mjs'), loadPage: overlay => options.loadPage(overlay, 'screen-recorder-region.html') });
+        return await pickRegion({ display, initial, texts, onScreen: !synthetic, preloadPath: path.join(options.preloadDirectory, 'screen-recorder-region.mjs'), loadPage: overlay => options.loadPage(overlay, 'screen-recorder-region.html') });
       } finally {
         choosing = false;
         if (visible && own && !own.isDestroyed()) { own.show(); own.focus(); }
@@ -137,6 +172,7 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       if (choosing) throw new ScreenRecorderError('busy', 'A region is being chosen.');
       const source = sources.get(request.sourceId);
       const microphone = request.microphoneId === null ? null : microphones.find(device => device.id === request.microphoneId)?.label ?? '';
+      if (!service.busy) controls.prepare({ kind: source.kind, region: request.region, texts: request.controls, display: displayOf(source) });
       await service.start(request, { id: source.id, name: source.name }, microphone);
       return {};
     },
@@ -144,6 +180,7 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
     resume: async () => { service.resume(); return {}; },
     stop: async () => { await service.stop(); return {}; },
     discard: async () => { await service.discard(); return {}; },
+    mute: async ({ muted }) => { service.mute(muted); return {}; },
     pickOutputDirectory: async () => {
       const own = window();
       const request = { properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
@@ -170,6 +207,9 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       if (!added) throw new ScreenRecorderError('busy', 'The converter cannot take the file now.');
       return added;
     },
+    // A list without pictures still works.
+    poster: async ({ id }) => ({ image: await poster(id).catch(error => { log('No picture for a recording.', error); return ''; }) }),
+    rename: async ({ id, name }) => ({ fileName: await service.rename(id, name) }),
     clearFinished: async () => ({ removed: await service.clearFinished() }),
   };
   const registration = registerScreenIpc(ipcMain, handlers, ready, trust);
@@ -178,9 +218,12 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
   return {
     shutdown: () => stopping ??= (async () => {
       registration.close();
+      closing.abort();
       unserve();
       await ready;
       await service.shutdown().catch(error => log('The screen recorder did not shut down cleanly.', error));
+      controls.close();
+      await postering;
     })(),
   };
 }

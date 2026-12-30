@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>FusionKit screen recording</title>
+    <link rel="stylesheet" href="./screen-recorder-controls.css" />
+  </head>
+  <body>
+    <div id="bar" role="toolbar">
+      <span id="dot"></span>
+      <span id="clock" role="timer"></span>
+      <button id="pause" type="button" tabindex="-1" data-action="pause">
+        <svg class="when-running" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></svg>
+        <svg class="when-paused" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z" /></svg>
+      </button>
+      <button id="mute" type="button" tabindex="-1" data-action="mute">
+        <svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /><path class="when-muted" d="M4 4l16 16" /></svg>
+      </button>
+      <button id="stop" type="button" tabindex="-1" data-action="stop">
+        <svg class="when-running" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" /></svg>
+        <svg class="when-waiting" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>
+      </button>
+    </div>
+    <script src="./screen-recorder-controls.js"></script>
+  </body>
+</html>

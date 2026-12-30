@@ -1,0 +1,27 @@
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; user-select: none; background: transparent; }
+body { padding: 6px; color: #fff; font: 14px/1 system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif; }
+/* The recorded part begins five pixels in: the line keeps two of them free. */
+body.outline { padding: 0; border: 3px solid rgb(239 68 68 / 0.9); border-radius: 4px; }
+#bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 6px 0 16px; border-radius: 22px; background: rgb(24 24 27 / 0.94);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14) inset, 0 1px 5px rgb(0 0 0 / 0.35); -webkit-app-region: drag; }
+#dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: #ef4444; animation: pulse 1.6s ease-in-out infinite; }
+#clock { flex: 1; padding-left: 6px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+button { display: grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: 50%; color: #fff; background: transparent; outline: none; -webkit-app-region: no-drag; }
+button:hover { background: rgb(255 255 255 / 0.16); }
+button:active { background: rgb(255 255 255 / 0.26); }
+button:disabled { opacity: 0.4; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#stop { background: #ef4444; }
+#stop:hover { background: #dc2626; }
+#stop rect, .when-paused path { fill: currentColor; }
+[hidden], .when-paused, .when-waiting, .when-muted { display: none; }
+[data-phase="paused"] .when-paused, [data-phase="countdown"] .when-waiting { display: block; }
+[data-phase="paused"] #pause .when-running, [data-phase="countdown"] #stop .when-running { display: none; }
+[data-phase="paused"] #dot, [data-phase="countdown"] #dot, [data-phase="stopping"] #dot { background: #f59e0b; animation: none; }
+[data-phase="countdown"] #clock { font-size: 20px; }
+[data-phase="countdown"] #stop { background: rgb(255 255 255 / 0.16); }
+[data-muted="true"] .when-muted { display: block; }
+[data-muted="true"] #mute { color: #fca5a5; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { #dot { animation: none; } }

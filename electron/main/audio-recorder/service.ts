@@ -129,6 +129,18 @@ const inode = (file: string) => lstat(file, { bigint: true }).then(info => info.
   if (error.code === 'ENOENT') return null;
   throw error;
 });
+/** Renames one saved file inside its folder and returns its new identity. Another file of that name stays, unless it is this one in other letters. */
+export async function renamePublished(file: string, target: string, identity: string): Promise<string> {
+  const taken = await inode(target);
+  const same = taken !== null && file.toLowerCase() === target.toLowerCase() && await inode(file) === taken;
+  if (taken && !same) throw new RecorderError('name_taken', 'The name is taken.');
+  if (!same) await move(file, target, identity);
+  else {
+    if (await recordingIdentity(file) !== identity) throw new RecorderError('file_changed', 'Recording changed before rename.');
+    await rename(file, target);
+  }
+  return recordingIdentity(target);
+}
 /** Creating a link changes ctime. A copy leaves the original identity intact. */
 async function move(from: string, to: string, expected: string) {
   const stable = await recordingIdentity(from, false, 'link');

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence } from "motion/react";
-import { Circle, LoaderCircle, LockKeyhole, Mic, Pause, Play, Square, Trash2, TriangleAlert, Volume2 } from "lucide-react";
+import { Circle, LoaderCircle, LockKeyhole, Mic, MicOff, Pause, Play, Square, Trash2, TriangleAlert, Volume2 } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
@@ -19,6 +19,9 @@ import { formatBytes } from "../MediaConverter/format";
 import { ERROR_LABELS, isMac, PHASE_LABELS } from "./labels";
 import { SourcePicker } from "./SourcePicker";
 
+/** What was chosen last, for as long as the application runs: the page may be left and opened again. */
+let remembered: Partial<Record<ScreenSource["kind"], string>> = {};
+
 /** Choosing what to record while nothing runs, and the clock, the sound and the buttons while something does. */
 export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot | null; controller: ScreenRecorderController }) {
   const { t, i18n } = useTranslation("screen");
@@ -30,16 +33,17 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
   const allowed = snapshot?.screenAccess === "granted";
   const [sources, setSources] = useState<ScreenSource[] | null>(null);
   const [loading, setLoading] = useState(false);
-  const [chosenId, setChosenId] = useState<Partial<Record<ScreenSource["kind"], string>>>({});
-  /** The frame belongs to the screen it was drawn on. */
-  const [region, setRegion] = useState<{ sourceId: string; frame: Region } | null>(null);
+  const [chosenId, setChosenId] = useState(remembered);
+  useEffect(() => { remembered = chosenId; }, [chosenId]);
   const [framing, setFraming] = useState(false);
   const [pending, setPending] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [soundRefused, setSoundRefused] = useState(false);
   const kind = mode === "window" ? "window" : "screen";
   const chosen = sources?.find(source => source.id === chosenId[kind]) ?? null;
-  const frame = mode === "region" && region && region.sourceId === chosen?.id ? region.frame : null;
+  // The frame belongs to the screen it was drawn on.
+  const { region } = preferences;
+  const frame = mode === "region" && region && chosen?.size && region.screen === chosen.name && region.width === chosen.size.width && region.height === chosen.size.height ? region.frame : null;
   const failed = useCallback((error: unknown) => showToast(t(ERROR_LABELS[screenErrorCodeOf(error)]), "error"), [t]);
 
   const request = useRef(0);
@@ -70,13 +74,15 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
     setPending(true);
     try { await work(); } catch (error) { failed(error); } finally { setPending(false); }
   };
-  const start = async () => {
+  const start = async (part = frame) => {
     if (!chosen) return;
     setSoundRefused(false);
     try {
       await controller.call("start", {
-        sourceId: chosen.id, region: frame, systemSound: preferences.systemSound, microphoneId: preferences.microphone ? preferences.microphoneId : null,
+        sourceId: chosen.id, region: part, systemSound: preferences.systemSound, microphoneId: preferences.microphone ? preferences.microphoneId : null,
         resolution: preferences.resolution, fps: preferences.fps, quality: preferences.quality, countdown: preferences.countdown, minimize: preferences.minimize, namePrefix: t("file_prefix"),
+        stopAfter: preferences.stopAfter, controls: preferences.controls ? { pause: t("record.pause"), resume: t("record.resume"), stop: t("record.stop"), cancel: t("common:action.cancel"),
+          mute: t("sound.mute"), unmute: t("sound.unmute"), recording: t("status.recording"), paused: t("status.paused") } : null,
       });
     } catch (error) {
       if (screenErrorCodeOf(error) === "sound_denied" && isMac()) setSoundRefused(true);
@@ -86,10 +92,13 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
   const pickFrame = async () => {
     if (!chosen) return;
     setFraming(true);
+    let now: Region | null = null;
     try {
-      const picked = await controller.call("pickRegion", { sourceId: chosen.id, hint: t("region.hint"), confirm: t("region.confirm"), cancel: t("common:action.cancel") });
-      if (picked) setRegion({ sourceId: chosen.id, frame: picked });
+      const picked = await controller.call("pickRegion", { sourceId: chosen.id, initial: frame, hint: t("region.hint"), confirm: t("region.confirm"), start: t("record.start"), cancel: t("common:action.cancel") });
+      if (picked && chosen.size) preferences.set({ region: { screen: chosen.name, ...chosen.size, frame: picked.region } });
+      if (picked?.start) now = picked.region;
     } catch (error) { failed(error); } finally { setFraming(false); }
+    if (now) await start(now);
   };
 
   const picture = chosen?.size && (frame ? { width: frame.width * chosen.size.width, height: frame.height * chosen.size.height } : chosen.size);
@@ -104,7 +113,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
     : phase === "paused" ? t("record.paused_hint")
     : phase === "stopping" ? t("record.stopping_hint")
     : phase === "recording" ? (snapshot?.shortcuts.stop ? t("record.stop_hint", { keys: key(snapshot.shortcuts.stop) }) : t("record.stop_hint_no_keys"))
-    : !allowed ? null : !chosen ? t(mode === "window" ? "record.choose_window" : "record.choose_screen") : mode === "region" && !frame ? t("record.choose_region") : t("record.idle_hint");
+    : !allowed ? null : !chosen ? t(mode === "window" ? "record.choose_window" : "record.choose_screen") : mode === "region" && !frame ? t("record.choose_region") : t(mode === "window" ? "record.window_hint" : "record.idle_hint");
 
   return <SmoothCorners radius={16} smoothing={0.72} asChild data-testid="screen-panel" data-phase={phase} className="flex flex-col gap-4 border bg-card p-3 text-card-foreground">
     <section aria-label={t("title")} className="min-w-0">
@@ -169,30 +178,37 @@ function Running({ snapshot, controller }: { snapshot: ScreenSnapshot; controlle
   const { t, i18n } = useTranslation("screen");
   const progress = useScreenProgress(controller);
   const live = snapshot.phase === "recording";
+  const limit = snapshot.active?.stopAfterMs;
+  const muted = !!snapshot.active?.microphoneMuted;
+  const mute = () => { controller.call("mute", { muted: !muted }).catch(error => showToast(t(ERROR_LABELS[screenErrorCodeOf(error)]), "error")); };
   return <div className="flex flex-col items-center gap-3 py-3">
     <div data-testid="screen-clock" aria-label={t("record.elapsed")} className="text-5xl font-semibold tabular-nums tracking-tight">
       {snapshot.countdown ?? formatClock(progress.recordedMs)}
     </div>
+    {limit ? <p data-testid="screen-limit" className="-mt-2 text-[11px] tabular-nums text-muted-foreground">{t("record.stops_at", { time: formatClock(limit) })}</p> : null}
     <p className="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground">
       <span className="truncate">{snapshot.active?.sourceName}</span>
       {progress.bytes > 0 && <span data-testid="screen-bytes" className="shrink-0 tabular-nums">· {formatBytes(progress.bytes, i18n.language)}</span>}
     </p>
     {(snapshot.active?.systemSound || snapshot.active?.microphone != null) && <div className="flex w-full max-w-sm flex-col gap-2">
       {snapshot.active.systemSound && <Meter icon={<Volume2 aria-hidden className="size-3.5" />} label={t("sound.system")} peak={live ? progress.system : 0} lost={progress.systemLost} />}
-      {snapshot.active.microphone !== null && <Meter icon={<Mic aria-hidden className="size-3.5" />} label={snapshot.active.microphone || t("sound.microphone")} peak={live ? progress.microphone : 0} lost={progress.microphoneLost} />}
+      {snapshot.active.microphone !== null && <Meter icon={<Mic aria-hidden className="size-3.5" />} label={snapshot.active.microphone || t("sound.microphone")} peak={live ? progress.microphone : 0} lost={progress.microphoneLost} muted={muted}
+        action={<MorphTooltip content={t(muted ? "sound.unmute" : "sound.mute")}><Button type="button" size="icon-sm" variant={muted ? "secondary" : "ghost"} className="-my-1 size-7" data-testid="screen-mute" aria-pressed={muted}
+          aria-label={t(muted ? "sound.unmute" : "sound.mute")} disabled={!live && snapshot.phase !== "paused"} onClick={mute}>{muted ? <MicOff /> : <Mic />}</Button></MorphTooltip>} />}
     </div>}
   </div>;
 }
 
 /** From −60 dB to full, the range in which a voice moves. */
 const fill = (peak: number | null) => peak ? Math.min(1, Math.max(0, 1 + 20 * Math.log10(peak) / 60)) : 0;
-function Meter({ icon, label, peak, lost }: { icon: React.ReactNode; label: string; peak: number | null; lost: boolean }) {
+function Meter({ icon, label, peak, lost, muted = false, action }: { icon: React.ReactNode; label: string; peak: number | null; lost: boolean; muted?: boolean; action?: React.ReactNode }) {
   const { t } = useTranslation("screen");
   return <div className="flex items-center gap-2 text-xs text-muted-foreground">
     {icon}<span className="w-24 truncate" title={label}>{label}</span>
-    {lost ? <span role="status" className="text-amber-700 dark:text-amber-400">{t("sound.lost")}</span>
+    {lost || muted ? <span role="status" className={cn("flex-1", lost && "text-amber-700 dark:text-amber-400")}>{t(lost ? "sound.lost" : "sound.muted")}</span>
       : <span role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Number(fill(peak).toFixed(2))} className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
         <span className="block h-full origin-left rounded-full bg-[var(--tool-media)] transition-transform duration-100 ease-out" style={{ transform: `scaleX(${fill(peak)})` }} />
       </span>}
+    {action ?? <span aria-hidden className="size-7 -my-1" />}
   </div>;
 }

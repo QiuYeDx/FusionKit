@@ -1,7 +1,11 @@
-import { BrowserWindow, ipcMain, type Display, type IpcMainEvent, type Rectangle } from 'electron';
+import { ipcMain, type BrowserWindow, type Display, type IpcMainEvent, type Rectangle } from 'electron';
+import { z } from 'zod';
 import { SCREEN_REGION_CHANNELS as C } from '../../../src/screen-recorder/channels';
 import { regionSchema, type Region } from '../../../src/screen-recorder/contract';
-import { markCaptureWindow } from '../audio-recorder/host';
+import { createOverlay, isFrom } from './overlay';
+
+const chosenSchema = z.object({ region: regionSchema, start: z.boolean() }).strict();
+export type ChosenRegion = z.infer<typeof chosenSchema>;
 
 /**
  * What was chosen on the overlay as a part of the display. They are the same unless the system placed the
@@ -15,44 +19,45 @@ export function regionOnDisplay(chosen: Region, overlay: Rectangle, display: Rec
   return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null;
 }
 
+/** The other way round: a frame from last time as a part of the overlay; null when nothing of it is left. */
+export const regionOnOverlay = (region: Region, overlay: Rectangle, display: Rectangle): Region | null => regionOnDisplay(region, display, overlay);
+
 export interface RegionOptions {
   display: Display;
   preloadPath: string;
   loadPage: (window: BrowserWindow) => Promise<void>;
   /** False in quiet tests: the overlay stays off the developer's screen, where the real mouse would draw on it. */
   onScreen: boolean;
-  texts: { hint: string; confirm: string; cancel: string };
+  /** The frame to begin with. */
+  initial: Region | null;
+  texts: { hint: string; confirm: string; start: string; cancel: string };
 }
 
 /** Covers the display with the overlay and resolves with the chosen part, or null when the user left it. */
-export async function pickRegion({ display, preloadPath, loadPage, onScreen, texts }: RegionOptions): Promise<Region | null> {
-  const window = new BrowserWindow({
-    ...display.bounds, show: false, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false,
-    fullscreenable: false, skipTaskbar: true, enableLargerThanScreen: true, roundedCorners: false, title: 'FusionKit',
-    webPreferences: { preload: preloadPath, partition: 'screen-recorder-region', sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
-  });
-  markCaptureWindow(window);
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', event => event.preventDefault());
-  const mine = (event: IpcMainEvent) => !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
+export async function pickRegion({ display, preloadPath, loadPage, onScreen, initial, texts }: RegionOptions): Promise<ChosenRegion | null> {
+  const window = createOverlay(display.bounds, preloadPath);
+  const mine = (event: IpcMainEvent) => isFrom(window, event);
   let ready: ((event: IpcMainEvent) => void) | undefined, done: ((event: IpcMainEvent, payload: unknown) => void) | undefined;
   try {
-    return await new Promise<Region | null>((resolve, reject) => {
+    return await new Promise<ChosenRegion | null>((resolve, reject) => {
       ready = event => {
         if (!mine(event)) return;
-        window.webContents.send(C.show, { ...texts, density: display.scaleFactor });
         if (onScreen) {
           window.setAlwaysOnTop(true, 'screen-saver');
           // Only above the menu bar's level does macOS let a window cover it.
           window.setBounds(display.bounds);
         }
+        // After the window has its place: the frame is told in parts of it.
+        const start = initial && onScreen ? regionOnOverlay(initial, window.getContentBounds(), display.bounds) : initial;
+        window.webContents.send(C.show, { ...texts, initial: start, density: display.scaleFactor });
         window.show();
         window.focus();
       };
       done = (event, payload) => {
         if (!mine(event)) return;
-        const parsed = regionSchema.safeParse(payload);
-        resolve(!parsed.success ? null : onScreen ? regionOnDisplay(parsed.data, window.getContentBounds(), display.bounds) : parsed.data);
+        const parsed = chosenSchema.safeParse(payload);
+        const region = !parsed.success ? null : onScreen ? regionOnDisplay(parsed.data.region, window.getContentBounds(), display.bounds) : parsed.data.region;
+        resolve(region && { region, start: parsed.data!.start });
       };
       ipcMain.on(C.ready, ready);
       ipcMain.on(C.done, done);

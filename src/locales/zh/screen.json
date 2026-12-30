@@ -28,7 +28,7 @@
     "region_again": "重新框选"
   },
   "region": {
-    "hint": "拖动鼠标框选要录制的区域，按 Esc 取消",
+    "hint": "拖动鼠标框选要录制的区域，按 Esc 取消。选好后可用方向键微调",
     "confirm": "使用此区域"
   },
   "record": {
@@ -52,7 +52,9 @@
     "stopping_hint": "正在写入最后几秒。",
     "stop_hint": "在任何窗口按 {{keys}} 都能停止并保存。",
     "stop_hint_no_keys": "停止快捷键被其他软件占用，请回到 FusionKit 停止。",
-    "low_disk": "磁盘空间快用完了，空间不足时会自动停止并保存。"
+    "low_disk": "磁盘空间快用完了，空间不足时会自动停止并保存。",
+    "window_hint": "录制期间请不要最小化这个窗口，否则画面会停住。",
+    "stops_at": "录到 {{time}} 时自动停止并保存"
   },
   "permission": {
     "title": "需要屏幕录制权限",
@@ -64,7 +66,10 @@
   "sound": {
     "system": "系统声音",
     "microphone": "麦克风",
-    "lost": "已断开，正在重连"
+    "lost": "已断开，正在重连",
+    "mute": "麦克风静音",
+    "unmute": "取消静音",
+    "muted": "已静音"
   },
   "settings": {
     "title": "录制设置",
@@ -94,7 +99,14 @@
     "seconds": "{{value}} 秒",
     "minimize": "录制时最小化 FusionKit",
     "minimize_hint": "停止后自动恢复窗口。",
-    "locked": "设置在下一次录制时生效，录制中不能修改。"
+    "locked": "设置在下一次录制时生效，录制中不能修改。",
+    "stop_after": "自动停止",
+    "stop_after_hint": "录到设定时长后自动停止并保存，暂停的时间不计入。",
+    "stop_after_never": "不自动停止",
+    "minutes": "{{value}} 分钟",
+    "controls": "显示悬浮控制条",
+    "controls_hint": "录制时在屏幕上显示时长、暂停和停止按钮，不会录进视频。",
+    "controls_hint_mac": "录制时显示时长、暂停和停止按钮。录制整个屏幕又没有第二块屏幕时，只在菜单栏显示。"
   },
   "list": {
     "title": "录屏记录",
@@ -125,7 +137,9 @@
     "recover_hint": "上次没有正常结束，已录制的部分还在，可以恢复。",
     "delete_unfinished": "删除未完成的录制",
     "delete_unfinished_body": "已录制的内容会被删除，无法恢复。",
-    "missing": "文件已被移动或删除。"
+    "missing": "文件已被移动或删除。",
+    "rename": "重命名",
+    "rename_save": "保存"
   },
   "warning": {
     "source_ended": "画面中途断开，已保存断开前的内容。",
@@ -153,7 +167,9 @@
     "not_found": "找不到这个录屏文件。",
     "file_changed": "文件在保存后被修改过，请在文件夹中手动删除。",
     "trash_failed": "无法移动文件，请在文件夹中手动删除。",
-    "unknown": "操作失败，请重试。"
+    "unknown": "操作失败，请重试。",
+    "name_taken": "这个文件夹里已经有同名文件，请换一个名字。",
+    "rename_failed": "无法重命名这个文件，请检查文件夹权限后重试。"
   },
   "toast": {
     "saved": "录屏已保存：{{name}}",

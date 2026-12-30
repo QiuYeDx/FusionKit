@@ -8,7 +8,7 @@ export const ERROR_LABELS = {
   not_recording: "errors.not_recording", source_missing: "errors.source_missing", capture_failed: "errors.capture_failed",
   source_ended: "errors.source_ended", output_dir_unwritable: "errors.output_dir_unwritable", disk_space_low: "errors.disk_space_low",
   runtime_unavailable: "errors.runtime_unavailable", save_failed: "errors.save_failed", empty_recording: "errors.empty_recording",
-  not_found: "errors.not_found", file_changed: "errors.file_changed", trash_failed: "errors.trash_failed", unknown: "errors.unknown",
+  not_found: "errors.not_found", file_changed: "errors.file_changed", name_taken: "errors.name_taken", rename_failed: "errors.rename_failed", trash_failed: "errors.trash_failed", unknown: "errors.unknown",
 } as const satisfies Record<ScreenErrorCode, string>;
 
 /** What a saved recording that ended early or lacks something says. */

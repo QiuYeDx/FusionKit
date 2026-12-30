@@ -4,7 +4,7 @@ import {
   SCREEN_LIMITS, SCREEN_SHORTCUTS, type ScreenErrorCode, type ScreenItem, type ScreenPhase, type ScreenProgress, type ScreenShortcut, type ScreenSnapshot, type ScreenStart,
 } from '../../../src/screen-recorder/contract';
 import { recordingIdentity } from '../audio-recorder/ownership';
-import { recordingBaseName } from '../audio-recorder/service';
+import { givenName, recordingBaseName, renamePublished } from '../audio-recorder/service';
 import { ScreenRecorderError } from './errors';
 import type { ScreenCapture } from './host';
 import type { Saved } from './save';
@@ -60,6 +60,8 @@ export class ScreenRecorderService {
   #countdown: number | null = null;
   #active: Active | null = null;
   #info: ScreenSnapshot['active'] = null;
+  /** Files that are being renamed or moved to the trash. */
+  readonly #held = new Set<string>();
   #lowDisk = false;
   #keys: ScreenSnapshot['shortcuts'] = { stop: null, pause: null };
   /** Set while a start is under way; ending it makes the start give up at its next step. */
@@ -78,6 +80,8 @@ export class ScreenRecorderService {
       if (!active || (this.#phase !== 'recording' && this.#phase !== 'paused')) return;
       active.recordedMs = progress.recordedMs;
       deps.emitProgress({ ...progress, bytes: active.bytes });
+      const limit = this.#info?.stopAfterMs;
+      if (limit && progress.recordedMs >= limit) void this.#end(null).catch(error => deps.log('The recording could not be ended.', error));
     };
     deps.capture.onLost = () => {
       // Lost before it began, during the countdown for example: the start fails and says so.
@@ -96,6 +100,8 @@ export class ScreenRecorderService {
         if (known?.state === 'published') { this.#journals.set(id, known); continue; }
         const captured = await this.#deps.store.captured(id);
         if (!captured) { await this.#deps.store.remove(id); continue; }
+        // The application was closed in good order while this was recorded or saved: finish what it began.
+        if (known?.state === 'saving') { this.#journals.set(id, known); this.#enqueue(known); continue; }
         const journal: ScreenJournal = known
           ? { ...known, container: captured.container, state: known.state === 'failed' ? 'failed' : 'interrupted' }
           : { version: 1, id, state: 'interrupted', createdAt: captured.modified, container: captured.container, audio: 'aac', width: 0, height: 0, durationMs: 0,
@@ -162,7 +168,8 @@ export class ScreenRecorderService {
       catch (error) { throw new ScreenRecorderError((error as NodeJS.ErrnoException).code === 'ENOSPC' ? 'disk_space_low' : 'save_failed', 'The recording could not be prepared.', { cause: error }); }
       created = true;
       if (await this.#free(id) < SCREEN_LIMITS.reserveBytes * 2) throw new ScreenRecorderError('disk_space_low', 'The disk is full.');
-      this.#info = { sourceName: journal.sourceName, width: acquired.width, height: acquired.height, fps: request.fps, systemSound: request.systemSound, microphone };
+      this.#info = { sourceName: journal.sourceName, width: acquired.width, height: acquired.height, fps: request.fps, systemSound: request.systemSound, microphone, microphoneMuted: false,
+        stopAfterMs: request.stopAfter ? request.stopAfter * 60_000 : null };
       const leave = async () => {
         if (!request.minimize) return;
         this.#minimized = this.#deps.window.minimize();
@@ -245,6 +252,14 @@ export class ScreenRecorderService {
     this.#enter('recording');
   }
 
+  /** The microphone stays open while it is muted, so that it is back at once. */
+  mute(muted: boolean) {
+    if (!this.#active || this.#ending || !this.#info || this.#info.microphone === null) throw new ScreenRecorderError('not_recording', 'No microphone is being recorded.');
+    this.#deps.capture.mute(muted);
+    this.#info = { ...this.#info, microphoneMuted: muted };
+    this.notify();
+  }
+
   /** Ends the recording and saves it; before it has begun, calls it off. */
   async stop(): Promise<void> {
     if (this.#starting) { this.#cancelStart(); return; }
@@ -277,7 +292,7 @@ export class ScreenRecorderService {
       if (!keep) await this.#deps.store.remove(journal.id).catch(error => this.#deps.log('The discarded recording could not be removed.', error));
       else {
         const next: ScreenJournal = { ...journal, durationMs: duration || active.recordedMs, warning: active.broken ?? warning,
-          state: this.#disposed ? 'interrupted' : active.bytes ? 'saving' : 'failed', failure: active.bytes ? null : 'empty_recording' };
+          state: active.bytes ? 'saving' : 'failed', failure: active.bytes ? null : 'empty_recording' };
         this.#journals.set(journal.id, next);
         await this.#deps.store.write(next).catch(error => this.#deps.log('The journal could not be written.', error));
         if (next.state === 'saving') this.#enqueue(next);
@@ -378,7 +393,7 @@ export class ScreenRecorderService {
 
   /** A finished recording leaves the list and its file stays; an unfinished one is deleted with what was captured. */
   async remove(id: string): Promise<void> {
-    if (this.#known(id).state === 'saving') throw new ScreenRecorderError('busy', 'The recording is being saved.');
+    if (this.#known(id).state === 'saving' || this.#held.has(id)) throw new ScreenRecorderError('busy', 'The recording is being saved.');
     await this.#forget(id);
     this.notify();
   }
@@ -402,15 +417,46 @@ export class ScreenRecorderService {
   }
 
   async trash(id: string, move: (file: string) => Promise<void>): Promise<void> {
-    const file = await this.file(id);
-    const { identity } = this.#known(id);
-    if (!identity || await recordingIdentity(file).catch(() => null) !== identity) throw new ScreenRecorderError('file_changed', 'The file is not the one that was saved.');
-    try { await move(file); } catch (error) { throw new ScreenRecorderError('trash_failed', 'The file could not be moved.', { cause: error }); }
-    await this.#forget(id);
-    this.notify();
+    await this.#hold(id, async (file, identity) => {
+      if (await recordingIdentity(file).catch(() => null) !== identity) throw new ScreenRecorderError('file_changed', 'The file is not the one that was saved.');
+      try { await move(file); } catch (error) { throw new ScreenRecorderError('trash_failed', 'The file could not be moved.', { cause: error }); }
+      await this.#forget(id);
+    });
   }
 
-  /** Ends a running recording and keeps it for the next run, which offers to save it. */
+  /** Gives the file another name in its folder; never takes the place of another file. */
+  async rename(id: string, text: string): Promise<string> {
+    const baseName = givenName(text);
+    if (!baseName) throw new ScreenRecorderError('invalid_request', 'No usable name.');
+    return this.#hold(id, async (file, identity) => {
+      const target = path.join(path.dirname(file), baseName + path.extname(file));
+      if (target === file) return path.basename(file);
+      let renamed: string;
+      try { renamed = await renamePublished(file, target, identity); }
+      catch (error) {
+        const code = (error as { code?: unknown }).code;
+        throw new ScreenRecorderError(code === 'name_taken' || code === 'EEXIST' ? 'name_taken' : code === 'file_changed' ? 'file_changed' : 'rename_failed', 'The file keeps its name.', { cause: error });
+      }
+      const next: ScreenJournal = { ...this.#known(id), baseName, publishedPath: target, identity: renamed };
+      this.#journals.set(id, next);
+      await this.#deps.store.write(next);
+      return path.basename(target);
+    });
+  }
+
+  /** One change to a saved file at a time. */
+  async #hold<T>(id: string, work: (file: string, identity: string) => Promise<T>): Promise<T> {
+    const file = await this.file(id);
+    if (this.#held.has(id)) throw new ScreenRecorderError('busy', 'The file is being changed.');
+    this.#held.add(id);
+    try {
+      const { identity } = this.#known(id);
+      if (!identity) throw new ScreenRecorderError('file_changed', 'The file cannot be told from another.');
+      return await work(file, identity);
+    } finally { this.#held.delete(id); this.notify(); }
+  }
+
+  /** Ends a running recording and keeps it for the next run, which saves it. */
   async shutdown(): Promise<void> {
     this.#disposed = true;
     this.#saveAbort.abort();

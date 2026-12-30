@@ -1,14 +1,15 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, useIsPresent } from "motion/react";
-import { Captions, ChevronUp, CircleAlert, Ellipsis, Eraser, ExternalLink, FileVideoCamera, FolderOpen, History, LoaderCircle, Play, RefreshCw, RotateCcw, Scissors, Shuffle, Trash2, X } from "lucide-react";
+import { Captions, ChevronUp, CircleAlert, Ellipsis, Eraser, ExternalLink, FileVideoCamera, FolderOpen, History, LoaderCircle, Pencil, Play, RefreshCw, RotateCcw, Scissors, Shuffle, Trash2, X } from "lucide-react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { MEDIA_CONVERTER_ROUTE, VIDEO_TRIMMER_ROUTE } from "@/constants/router";
-import { SCREEN_LIMITS, type ScreenItem, type ScreenSnapshot } from "@/screen-recorder/contract";
+import { RECORDING_NAME_MAX, SCREEN_LIMITS, type ScreenItem, type ScreenSnapshot } from "@/screen-recorder/contract";
 import { screenErrorCodeOf, type ScreenRecorderController } from "@/services/screen-recorder/controller";
 import { showToast, toast } from "@/utils/toast";
 import { isMediaConverterSupported } from "../../_shared/toolMeta";
@@ -63,6 +64,13 @@ export function RecordingsList({ snapshot, controller }: { snapshot: ScreenSnaps
           const { id } = item, open = watched?.id === id;
           return <Row key={id} item={item} open={open} opening={opening}
             player={open ? <video data-testid="screen-player" src={watched.url} controls autoPlay className="mt-2 max-h-[420px] w-full rounded-smooth-lg bg-black" onError={() => showToast(t("item.play_failed"), "error")} /> : null}
+            poster={() => controller.call("poster", { id }).then(({ image }) => image, () => "")}
+            onRename={async name => {
+              // The page lets go of the file first: Windows does not rename one that is being read.
+              setWatched(previous => previous?.id === id ? null : previous);
+              try { await controller.call("rename", { id, name }); return true; }
+              catch (error) { showToast(t(ERROR_LABELS[screenErrorCodeOf(error)]), "error"); return false; }
+            }}
             onPlay={() => { if (open) setWatched(null); else perform(async () => setWatched({ id, ...await controller.call("listen", { id }) })); }}
             onEdit={() => perform(() => edit(id))}
             onTranscribe={() => perform(async () => transcribe((await controller.call("source", { id })).path))}
@@ -85,14 +93,32 @@ export function RecordingsList({ snapshot, controller }: { snapshot: ScreenSnaps
   </ToolPanel>;
 }
 
-function Row({ item, open, opening, player, onPlay, onEdit, onTranscribe, onReveal, onOutside, onConvert, onRecover, onRemove, onTrash }: {
-  item: ScreenItem; open: boolean; opening: string | null; player: ReactNode; onPlay: () => void; onEdit: () => void; onTranscribe: () => void; onReveal: () => void; onOutside: () => void;
+function Row({ item, open, opening, player, poster, onRename, onPlay, onEdit, onTranscribe, onReveal, onOutside, onConvert, onRecover, onRemove, onTrash }: {
+  item: ScreenItem; open: boolean; opening: string | null; player: ReactNode; poster: () => Promise<string>; onRename: (name: string) => Promise<boolean>; onPlay: () => void; onEdit: () => void; onTranscribe: () => void; onReveal: () => void; onOutside: () => void;
   onConvert: () => void; onRecover: () => void; onRemove: () => void; onTrash: () => void;
 }) {
   const { t, i18n } = useTranslation("screen");
   const present = useIsPresent();
   const there = item.status === "done" && item.fileAvailable;
   const unfinished = item.status === "failed" || item.status === "interrupted";
+  const [picture, setPicture] = useState("");
+  const readPoster = useRef(poster);
+  readPoster.current = poster;
+  useEffect(() => {
+    if (!there) return;
+    let gone = false;
+    void readPoster.current().then(image => { if (!gone) setPicture(image); });
+    return () => { gone = true; };
+  }, [there]);
+  const [naming, setNaming] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const nameField = useRef<HTMLInputElement>(null);
+  const rename = async () => {
+    if (naming === null || saving || !naming.trim()) return;
+    setSaving(true);
+    if (await onRename(naming)) setNaming(null);
+    setSaving(false);
+  };
   const warning = warningLabel(item.warning);
   const note = item.status === "failed" && item.failure ? t(ERROR_LABELS[item.failure]) : item.status === "interrupted" ? t("item.recover_hint")
     : item.status === "done" && !item.fileAvailable ? t("item.missing") : warning ? t(warning) : null;
@@ -102,8 +128,15 @@ function Row({ item, open, opening, player, onPlay, onEdit, onTranscribe, onReve
     : <CircleAlert aria-hidden className={"size-3.5 shrink-0 " + (item.status === "failed" ? "text-destructive" : "text-muted-foreground")} />;
   const facts = [t(STATUS_LABELS[item.status]), item.durationMs ? formatDurationMs(item.durationMs, i18n.language) : null, item.sizeBytes ? formatBytes(item.sizeBytes, i18n.language) : null,
     item.width ? `${item.width} × ${item.height}` : null, item.sourceName || null].filter(Boolean);
-  return <TaskRow data-testid={present ? "screen-item" : undefined} data-status={item.status} name={item.fileName} icon={icon}
-    metadata={facts.map((fact, index) => <span key={index} className={index === 4 ? "max-w-56 truncate" : "tabular-nums"}>{index ? "· " : ""}{fact}</span>)}
+  return <TaskRow data-testid={present ? "screen-item" : undefined} data-status={item.status} name={item.fileName} icon={there ? null : icon} className={there ? "relative [&>.studio-task-heading]:pl-[84px] [&>.studio-task-meta]:!pl-[84px]" : ""}
+    metadata={<>
+      {there && <button type="button" tabIndex={-1} aria-hidden data-testid="screen-item-poster" data-picture={picture ? "" : undefined} onClick={onPlay}
+        className="group absolute left-2 top-2 flex h-[46px] w-[74px] items-center justify-center overflow-hidden rounded-smooth-md bg-muted text-muted-foreground">
+        {picture ? <img src={picture} alt="" draggable={false} className="size-full object-cover" /> : icon}
+        <span className={"absolute inset-0 flex items-center justify-center bg-black/35 text-white transition-opacity duration-150 " + (picture ? "opacity-0 group-hover:opacity-100" : "opacity-0")}><Play className="size-4 fill-current" /></span>
+      </button>}
+      {facts.map((fact, index) => <span key={index} className={index === 4 ? "max-w-56 truncate" : "tabular-nums"}>{index ? "· " : ""}{fact}</span>)}
+    </>}
     actions={<>
       {there && <>
         <StudioIconButton data-testid="screen-item-play" label={t(open ? "item.close" : "item.play")} aria-expanded={open} onClick={onPlay}>{open ? <ChevronUp /> : <Play />}</StudioIconButton>
@@ -112,7 +145,8 @@ function Row({ item, open, opening, player, onPlay, onEdit, onTranscribe, onReve
         <StudioIconButton data-testid="screen-item-reveal" label={t("item.reveal")} onClick={onReveal}><FolderOpen /></StudioIconButton>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" size="icon-sm" variant="ghost" data-testid="screen-item-more" aria-label={t("item.more")} title={t("item.more")}><Ellipsis /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (nameField.current) { event.preventDefault(); nameField.current.focus(); } }}>
+            <DropdownMenuItem data-testid="screen-item-rename" onSelect={() => setNaming(item.fileName.replace(/\.[^.]+$/, ""))}><Pencil />{t("item.rename")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={onOutside}><ExternalLink />{t("item.outside")}</DropdownMenuItem>
             {isMediaConverterSupported() && <DropdownMenuItem data-testid="screen-item-convert" onSelect={onConvert}><Shuffle />{t("item.convert")}</DropdownMenuItem>}
             <DropdownMenuItem data-testid="screen-item-remove" onSelect={onRemove}><X />{t("item.remove")}</DropdownMenuItem>
@@ -123,7 +157,15 @@ function Row({ item, open, opening, player, onPlay, onEdit, onTranscribe, onReve
       {unfinished && item.failure !== "empty_recording" && <StudioIconButton data-testid="screen-item-recover" label={t("item.recover")} onClick={onRecover}><RefreshCw /></StudioIconButton>}
       {(unfinished || item.status === "done" && !there) && <StudioIconButton data-testid="screen-item-remove" label={t(unfinished ? "item.delete_unfinished" : "item.remove")} onClick={onRemove}><X /></StudioIconButton>}
     </>}>
+    <DialogTransition transitionKey={naming === null ? "" : "name"}>{naming === null ? null : <form className="mt-2 flex items-center gap-1.5" onSubmit={event => { event.preventDefault(); void rename(); }}>
+      <Input ref={nameField} data-testid="screen-name" aria-label={t("item.rename")} className="h-7 max-w-md flex-1 text-xs md:text-xs" maxLength={RECORDING_NAME_MAX} value={naming} disabled={saving}
+        onFocus={event => event.target.select()} onChange={event => setNaming(event.target.value)}
+        onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); setNaming(null); } }} />
+      <span className="text-xs text-muted-foreground">{item.fileName.match(/\.[^.]+$/)?.[0]}</span>
+      <Button type="submit" size="sm" data-testid="screen-name-save" disabled={saving || !naming.trim()}>{t("item.rename_save")}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setNaming(null)}>{t("common:action.cancel")}</Button>
+    </form>}</DialogTransition>
     <DialogTransition transitionKey={player ? "player" : ""}>{player}</DialogTransition>
-    {note && <p data-testid="screen-item-note" className="mt-0.5 pl-[23px] text-[11px] leading-relaxed text-muted-foreground">{note}</p>}
+    {note && <p data-testid="screen-item-note" className={"mt-0.5 text-[11px] leading-relaxed text-muted-foreground " + (there ? "pl-[84px]" : "pl-[23px]")}>{note}</p>}
   </TaskRow>;
 }

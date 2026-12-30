@@ -140,6 +140,8 @@
       navigator.mediaDevices.addEventListener('devicechange', changed);
       session.cleanups.push(function () { navigator.mediaDevices.removeEventListener('devicechange', changed); if (state.track) state.track.stop(); });
       var samples = new Float32Array(meter.fftSize);
+      // Ramped, because a jump would be heard as a click.
+      state.mute = function (muted) { gain.gain.setTargetAtTime(muted ? 0 : both ? 0.7 : 1, context.currentTime, 0.01); };
       state.peak = function () {
         meter.getFloatTimeDomainData(samples);
         var top = 0;
@@ -305,6 +307,7 @@
         break;
       case 'pause': if (session && session.pause) session.pause(); break;
       case 'resume': if (session && session.resume) session.resume(); break;
+      case 'mute': if (session && session.microphone) session.microphone.mute(command.muted === true); break;
       case 'stop':
         if (session && session.finish) void session.finish().finally(function () { release(session); });
         else bridge.stopped({ durationMs: 0 });

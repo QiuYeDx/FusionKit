@@ -5,7 +5,7 @@ import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { COUNTDOWNS, FRAME_RATES, QUALITIES, RESOLUTIONS, type Countdown, type FrameRate, type InputDevice, type ScreenSnapshot } from "@/screen-recorder/contract";
+import { COUNTDOWNS, FRAME_RATES, QUALITIES, RESOLUTIONS, STOP_AFTER, type Countdown, type FrameRate, type InputDevice, type ScreenSnapshot, type StopAfter } from "@/screen-recorder/contract";
 import { screenErrorCodeOf, type ScreenRecorderController } from "@/services/screen-recorder/controller";
 import { useScreenRecorderPreferences } from "@/store/tools/media/useScreenRecorderPreferences";
 import { showToast } from "@/utils/toast";
@@ -15,7 +15,7 @@ import { ToolField } from "../../_shared/ui/ToolField";
 import { ToolOutputPathPicker } from "../../_shared/ui/ToolOutputPathPicker";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 import { ToolSwitchRow } from "../../_shared/ui/ToolSwitchRow";
-import { ERROR_LABELS, QUALITY_LABELS, RESOLUTION_LABELS } from "./labels";
+import { ERROR_LABELS, isMac, QUALITY_LABELS, RESOLUTION_LABELS } from "./labels";
 
 /** The settings of the next recording; one that runs keeps those it began with. */
 export function ScreenRecorderSettings({ snapshot, controller }: { snapshot: ScreenSnapshot | null; controller: ScreenRecorderController }) {
@@ -77,6 +77,14 @@ export function ScreenRecorderSettings({ snapshot, controller }: { snapshot: Scr
         <ToolRadioButtonGroup value={String(preferences.countdown)} ariaLabel={t("settings.countdown")} disabled={locked} onValueChange={value => set({ countdown: Number(value) as Countdown })}
           options={COUNTDOWNS.map(value => ({ value: String(value), label: value ? t("settings.seconds", { value }) : t("settings.countdown_none"), testId: "screen-countdown-" + value }))} />
       </ToolField>
+      <ToolField label={t("settings.stop_after")} hint={t("settings.stop_after_hint")} htmlFor="screen-stop-after">
+        <Select value={String(preferences.stopAfter)} disabled={locked} onValueChange={value => set({ stopAfter: Number(value) as StopAfter })}>
+          <SelectTrigger id="screen-stop-after" data-testid="screen-stop-after" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
+          <SelectContent>{STOP_AFTER.map(value => <SelectItem key={value} value={String(value)}>{value ? t("settings.minutes", { value }) : t("settings.stop_after_never")}</SelectItem>)}</SelectContent>
+        </Select>
+      </ToolField>
+      <ToolSwitchRow id="screen-controls" testId="screen-controls" label={t("settings.controls")} hint={t(isMac() ? "settings.controls_hint_mac" : "settings.controls_hint")}
+        checked={preferences.controls} disabled={locked} onCheckedChange={controls => set({ controls })} />
       <ToolSwitchRow id="screen-minimize" testId="screen-minimize" label={t("settings.minimize")} hint={t("settings.minimize_hint")}
         checked={preferences.minimize} disabled={locked} onCheckedChange={minimize => set({ minimize })} />
       {locked && <p className="text-[11px] leading-relaxed text-muted-foreground">{t("settings.locked")}</p>}

@@ -42,6 +42,7 @@ export interface ScreenCapture {
   begin(): void;
   pause(): void;
   resume(): void;
+  mute(muted: boolean): void;
   /** Resolves with the length once every chunk has been delivered; null if the page did not answer. */
   stop(): Promise<number | null>;
   /** Drops the capture and its window at once. */
@@ -216,6 +217,7 @@ export class ScreenCaptureHost implements ScreenCapture {
   begin() { this.#send({ type: 'begin' }); }
   pause() { this.#send({ type: 'pause' }); }
   resume() { this.#send({ type: 'resume' }); }
+  mute(muted: boolean) { this.#send({ type: 'mute', muted }); }
 
   async stop(): Promise<number | null> {
     if (!this.#window || this.#window.isDestroyed()) return null;

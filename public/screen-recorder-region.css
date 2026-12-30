@@ -19,6 +19,12 @@ body.chosen { background: transparent; }
 button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; font: inherit; color: #fff; background: rgb(255 255 255 / 0.14); }
 button:hover { background: rgb(255 255 255 / 0.24); }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
-#confirm { background: #fff; color: #18181b; font-weight: 600; }
-#confirm:hover { background: #e4e4e7; }
-#confirm:disabled { opacity: 0.4; }
+button { white-space: nowrap; }
+button:disabled { opacity: 0.4; }
+#start { background: #fff; color: #18181b; font-weight: 600; }
+#start:hover { background: #e4e4e7; }
+#start:disabled { opacity: 0.4; }
+#presets { display: flex; gap: 2px; padding-right: 6px; border-right: 1px solid rgb(255 255 255 / 0.18); }
+#presets:empty { display: none; }
+#presets button { padding: 0 9px; background: transparent; color: rgb(255 255 255 / 0.78); font-variant-numeric: tabular-nums; }
+#presets button:hover { background: rgb(255 255 255 / 0.16); color: #fff; }

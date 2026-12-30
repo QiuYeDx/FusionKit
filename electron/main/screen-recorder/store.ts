@@ -45,6 +45,9 @@ export class ScreenStore {
   }
   capture(journal: Pick<ScreenJournal, 'id' | 'container'>): string { return path.join(this.directory(journal.id), 'capture.' + journal.container); }
 
+  /** A small picture for the list; it goes with the record. */
+  poster(id: string): string { return path.join(this.directory(id), 'poster.jpg'); }
+
   async create(journal: ScreenJournal): Promise<void> {
     await mkdir(this.#root, { recursive: true });
     await mkdir(this.directory(journal.id));

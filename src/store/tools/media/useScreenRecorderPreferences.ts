@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { z } from 'zod';
 import { inputIdSchema } from '@/audio-recorder/contract';
-import { COUNTDOWNS, FRAME_RATES, QUALITIES, RESOLUTIONS } from '@/screen-recorder/contract';
+import { COUNTDOWNS, FRAME_RATES, QUALITIES, regionSchema, RESOLUTIONS, STOP_AFTER } from '@/screen-recorder/contract';
 
 export const SCREEN_RECORDER_PREFERENCES_KEY = 'fusionkit.screen-recorder.preferences.v1';
 
@@ -21,6 +21,10 @@ const preferencesSchema = z.object({
   quality: z.enum(QUALITIES).catch('standard'),
   countdown: z.literal(COUNTDOWNS).catch(3),
   minimize: z.boolean().catch(true),
+  controls: z.boolean().catch(true),
+  stopAfter: z.literal(STOP_AFTER).catch(0),
+  /** The last frame, with the screen it was drawn on: ids change, the name and the size say whether it is the same one. */
+  region: z.object({ screen: z.string().max(300), width: z.number().int().positive(), height: z.number().int().positive(), frame: regionSchema }).nullable().catch(null),
 });
 export type ScreenRecorderPreferences = z.infer<typeof preferencesSchema>;
 export const sanitizeScreenPreferences = (value: unknown): ScreenRecorderPreferences => preferencesSchema.parse(typeof value === 'object' && value !== null ? value : {});

@@ -1,15 +1,16 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { controlsClock, menuEntries, placeControls, recordedArea, type ControlsState } from '../../electron/main/screen-recorder/controls';
 import { captureErrorCode } from '../../electron/main/screen-recorder/host';
-import { regionOnDisplay } from '../../electron/main/screen-recorder/region';
+import { regionOnDisplay, regionOnOverlay } from '../../electron/main/screen-recorder/region';
 import { saveArgs } from '../../electron/main/screen-recorder/save';
 import { assertLegacyScreenRecorderChannelAllowed, createScreenRecorderApi } from '../../electron/preload/screen-recorder-api';
-import { SCREEN_HOST_CHANNELS, SCREEN_METHODS, SCREEN_REGION_CHANNELS } from '../../src/screen-recorder/channels';
+import { SCREEN_CONTROLS_CHANNELS, SCREEN_HOST_CHANNELS, SCREEN_METHODS, SCREEN_REGION_CHANNELS } from '../../src/screen-recorder/channels';
 import { outputSize, screenStartSchema, videoBitsPerSecond, type ScreenStart } from '../../src/screen-recorder/contract';
 import { sanitizeScreenPreferences } from '../../src/store/tools/media/useScreenRecorderPreferences';
 
-const start: ScreenStart = { sourceId: 'screen:1:0', region: null, systemSound: true, microphoneId: null, resolution: 'source', fps: 30, quality: 'standard', countdown: 3, minimize: true, namePrefix: '录屏' };
+const start: ScreenStart = { sourceId: 'screen:1:0', region: null, systemSound: true, microphoneId: null, resolution: 'source', fps: 30, quality: 'standard', countdown: 3, minimize: true, stopAfter: 0, controls: null, namePrefix: '录屏' };
 
 describe('screen recorder contract', () => {
   it('keeps the shape, never enlarges and always gives an even size', () => {
@@ -65,12 +66,54 @@ describe('screen recorder contract', () => {
 
   it('reads stored preferences field by field', () => {
     expect(sanitizeScreenPreferences({ fps: 60, quality: 'absurd', mode: 'window' })).toMatchObject({ fps: 60, quality: 'standard', mode: 'window' });
+    const region = { screen: 'Display', width: 100, height: 100, frame: { x: 0, y: 0, width: 0.5, height: 0.5 } };
+    expect(sanitizeScreenPreferences({ region, stopAfter: 7 })).toMatchObject({ region, stopAfter: 0, controls: true });
+    expect(sanitizeScreenPreferences({ region: { ...region, frame: { ...region.frame, x: 0.9 } } }).region).toBeNull();
     expect(sanitizeScreenPreferences(null)).toMatchObject({ mode: 'screen', systemSound: true, microphone: false });
   });
 });
 
+describe('floating controls', () => {
+  const size = { width: 200, height: 56 };
+  const first = { x: 0, y: 30, width: 1600, height: 870 }, second = { x: 1600, y: 0, width: 1000, height: 800 };
+  const screen = { x: 0, y: 0, width: 1600, height: 1000 };
+  const place = (recorded: typeof screen | null, areas = [first], excluded = false) => placeControls({ recorded, areas, size, excluded });
+  const meets = (a: typeof screen, b: typeof screen) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+  it('stay out of the recorded part wherever that is', () => {
+    for (const region of [{ x: 0.1, y: 0.1, width: 0.3, height: 0.3 }, { x: 0.4, y: 0.6, width: 0.5, height: 0.4 }, { x: 0, y: 0, width: 0.7, height: 1 }, { x: 0.3, y: 0, width: 0.7, height: 1 }]) {
+      const recorded = recordedArea(screen, region), bar = place(recorded)!;
+      expect(meets(bar, recorded)).toBe(false);
+      expect(bar.x >= first.x && bar.y >= first.y && bar.x + bar.width <= 1600 && bar.y + bar.height <= 900).toBe(true);
+    }
+  });
+  it('go to another display, or away, when all of this one is recorded on macOS', () => {
+    expect(place(screen, [first, second])!.x).toBeGreaterThanOrEqual(1600);
+    expect(place(screen)).toBeNull();
+  });
+  it('stay on the recorded display where the system leaves them out, and for a window', () => {
+    expect(place(screen, [first, second], true)).toEqual({ x: 700, y: 820, ...size });
+    expect(place(null)).toEqual({ x: 700, y: 820, ...size });
+  });
+  it('offer what can be done now', () => {
+    const texts = { pause: 'P', resume: 'R', stop: 'S', cancel: 'C', mute: 'M', unmute: 'U', recording: 'r', paused: 'p' };
+    const labels = (change: Partial<ControlsState>) => menuEntries({ phase: 'recording', clock: '', muted: null, texts, ...change }).map(entry => entry.label);
+    expect(labels({})).toEqual(['P', 'S']);
+    expect(labels({ phase: 'paused', muted: true })).toEqual(['R', 'U', 'S']);
+    expect(labels({ phase: 'countdown', muted: false })).toEqual(['C']);
+    expect(labels({ phase: 'stopping' })).toEqual([]);
+    expect([controlsClock(0), controlsClock(65_400), controlsClock(3_909_000)]).toEqual(['00:00', '01:05', '1:05:09']);
+  });
+  it('show last time\'s frame where it was, on an overlay that sits lower than its display', () => {
+    const display = { x: 0, y: 0, width: 1000, height: 1000 }, overlay = { x: 0, y: 100, width: 1000, height: 900 };
+    const frame = { x: 0.2, y: 0.3, width: 0.4, height: 0.5 };
+    const back = regionOnDisplay(regionOnOverlay(frame, overlay, display)!, overlay, display)!;
+    for (const key of ['x', 'y', 'width', 'height'] as const) expect(back[key]).toBeCloseTo(frame[key]);
+  });
+});
+
 describe('screen recorder bridges', () => {
-  it.each([['screen-recorder-host.ts', SCREEN_HOST_CHANNELS], ['screen-recorder-region.ts', SCREEN_REGION_CHANNELS]])('%s uses the names of channels.ts and imports only Electron', (file, channels) => {
+  it.each([['screen-recorder-host.ts', SCREEN_HOST_CHANNELS], ['screen-recorder-region.ts', SCREEN_CONTROLS_CHANNELS], ['screen-recorder-region.ts', SCREEN_REGION_CHANNELS]])('%s uses the names of channels.ts and imports only Electron', (file, channels) => {
     const source = readFileSync(path.resolve('electron/preload', file), 'utf8');
     for (const [key, name] of Object.entries(channels)) expect(source).toContain(`${key}: '${name}'`);
     expect([...source.matchAll(/^import .* from '(.+)'/gm)].map(match => match[1])).toEqual(['electron']);

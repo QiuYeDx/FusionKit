@@ -12,4 +12,6 @@ export const SCREEN_HOST_CHANNELS = {
   acquired: 'screen-recorder-host:acquired', chunk: 'screen-recorder-host:chunk', progress: 'screen-recorder-host:progress',
   stopped: 'screen-recorder-host:stopped', ended: 'screen-recorder-host:ended', failed: 'screen-recorder-host:failed',
 } as const;
+/** The floating controls: their state goes in, the button that was pressed comes out. */
+export const SCREEN_CONTROLS_CHANNELS = { ready: 'screen-recorder-controls:ready', state: 'screen-recorder-controls:state', press: 'screen-recorder-controls:press' } as const;
 export const SCREEN_REGION_CHANNELS = { ready: 'screen-recorder-region:ready', show: 'screen-recorder-region:show', done: 'screen-recorder-region:done' } as const;

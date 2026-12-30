@@ -10,7 +10,7 @@ import { ScreenStore } from '../../electron/main/screen-recorder/store';
 import { MediaRuntimeError } from '../../electron/main/media-converter/engine/runtime';
 import { SCREEN_SHORTCUTS, type ScreenSnapshot, type ScreenStart } from '../../src/screen-recorder/contract';
 
-const request: ScreenStart = { sourceId: 'screen:1:0', region: null, systemSound: true, microphoneId: null, resolution: 'source', fps: 30, quality: 'standard', countdown: 0, minimize: false, namePrefix: '录屏' };
+const request: ScreenStart = { sourceId: 'screen:1:0', region: null, systemSound: true, microphoneId: null, resolution: 'source', fps: 30, quality: 'standard', countdown: 0, minimize: false, stopAfter: 0, controls: null, namePrefix: '录屏' };
 const source = { id: 'screen:1:0', name: 'Display' };
 const exists = (file: string) => access(file).then(() => true, () => false);
 
@@ -31,6 +31,7 @@ class FakeCapture implements ScreenCapture {
   begin() { this.calls.push('begin'); }
   pause() { this.calls.push('pause'); }
   resume() { this.calls.push('resume'); }
+  mute(muted: boolean) { this.calls.push(muted ? 'mute' : 'unmute'); }
   async stop() { this.calls.push('stop'); if (this.tail) this.feed(this.tail); return 4200; }
   close() { this.#reject?.(new ScreenRecorderError('capture_failed', 'closed')); this.#reject = null; }
   feed(text: string) { this.onChunk?.(Buffer.from(text)); }
@@ -200,6 +201,65 @@ describe('screen recorder service', () => {
     expect(await store.list()).toEqual([]);
   });
 
+  it('ends by itself at the chosen length, and pauses do not count', async () => {
+    const { capture, service, saved } = setup();
+    const progress = (recordedMs: number) => capture.onProgress!({ recordedMs, system: 0, microphone: null, systemLost: false, microphoneLost: false });
+    await service.start({ ...request, stopAfter: 5 }, source, null);
+    expect(service.snapshot().active).toMatchObject({ stopAfterMs: 300_000 });
+    progress(299_900);
+    expect(service.snapshot().phase).toBe('recording');
+    progress(300_000); progress(300_100);
+    expect(await saved()).toMatchObject({ warning: null });
+    expect(capture.calls.filter(call => call === 'stop')).toHaveLength(1);
+  });
+
+  it('mutes only a microphone that is recorded, and starts the next one open', async () => {
+    const { capture, service } = setup();
+    await service.start(request, source, null);
+    expect(() => service.mute(true)).toThrow();
+    await service.discard();
+    await service.start({ ...request, microphoneId: 'default' }, source, '');
+    service.mute(true);
+    expect(service.snapshot().active).toMatchObject({ microphone: '', microphoneMuted: true });
+    service.mute(false);
+    service.mute(true);
+    await service.discard();
+    expect(capture.calls.filter(call => call.endsWith('mute'))).toEqual(['mute', 'unmute', 'mute']);
+    expect(() => service.mute(false)).toThrow();
+    await service.start({ ...request, microphoneId: 'default' }, source, '');
+    expect(service.snapshot().active).toMatchObject({ microphoneMuted: false });
+  });
+
+  it('renames the saved file, never over another one, and still knows it afterwards', async () => {
+    const { service, saved, output } = setup();
+    await service.start(request, source, null);
+    await service.stop();
+    const { id, fileName } = await saved();
+    await writeFile(path.join(output, 'taken.mp4'), 'mine');
+    await expect(service.rename(id, 'taken')).rejects.toMatchObject({ code: 'name_taken' });
+    await expect(service.rename(id, ' .. ')).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(await readFile(path.join(output, 'taken.mp4'), 'utf8')).toBe('mine');
+    expect(await service.rename(id, 'demo: one/two')).toBe('demo one two.mp4');
+    expect(service.snapshot().recordings[0]).toMatchObject({ fileName: 'demo one two.mp4', fileAvailable: true });
+    expect(await exists(path.join(output, fileName))).toBe(false);
+    const move = vi.fn(async () => undefined);
+    const again = setup();
+    await again.service.initialize();
+    await again.service.trash(id, move);
+    expect(move).toHaveBeenCalledWith(path.join(output, 'demo one two.mp4'));
+    expect(again.service.snapshot().recordings).toEqual([]);
+  });
+
+  it('does not rename a file that was replaced', async () => {
+    const { service, saved, output } = setup();
+    await service.start(request, source, null);
+    await service.stop();
+    const { id, fileName } = await saved();
+    await writeFile(path.join(output, fileName), 'someone else wrote this');
+    await expect(service.rename(id, 'new')).rejects.toMatchObject({ code: 'file_changed' });
+    expect(await exists(path.join(output, 'new.mp4'))).toBe(false);
+  });
+
   it('discards without saving', async () => {
     const { capture, service, store, runtime } = setup();
     await service.start(request, source, null);
@@ -236,7 +296,7 @@ describe('screen recorder service', () => {
     expect(await second.saved()).toMatchObject({ fileAvailable: true });
   });
 
-  it('ends a running recording when the application quits and offers it next time', async () => {
+  it('ends a running recording when the application quits and saves it next time', async () => {
     const first = setup();
     await first.service.start(request, source, null);
     first.capture.feed('some ');
@@ -244,8 +304,9 @@ describe('screen recorder service', () => {
     expect(first.runtime.run).not.toHaveBeenCalled();
     const second = setup();
     await second.service.initialize();
-    expect(second.service.snapshot().recordings[0]).toMatchObject({ status: 'interrupted', durationMs: 4200 });
-    expect((await second.store.captured('rec-1'))?.bytes).toBe(8);
+    const item = await second.saved();
+    expect(item).toMatchObject({ durationMs: 4200, warning: null });
+    expect(await readFile(path.join(second.output, item.fileName), 'utf8')).toBe('some end');
   });
 
   it('keeps the capture when saving fails, and tries again', async () => {

@@ -51,6 +51,15 @@ async function chooseOutput(page: Page) {
   await page.waitForFunction(() => (document.querySelector('[data-testid=screen-settings] input') as HTMLInputElement | null)?.value === 'out');
 }
 
+/** The floating bar of the running recording. */
+async function controlsOf(media: MediaApp): Promise<Page> {
+  const find = () => media.app.windows().find(window => window.url().includes('screen-recorder-controls'));
+  while (!find()) await media.app.waitForEvent('window');
+  const bar = find()!;
+  await bar.waitForFunction(() => !!document.getElementById('clock')!.textContent);
+  return bar;
+}
+
 describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Electron)', () => {
   it('records picture and both sounds, leaves the pause out and hands the file on', async () => {
     const root = await createTestRun(path.resolve('test-results/screen-recorder'), 'ui-');
@@ -75,6 +84,10 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       expect(await page.locator('[data-testid=screen-clock]').innerText()).toBe(paused);
       await page.locator('[data-testid=screen-pause]').click();
       await phase(page, 'recording');
+      await page.locator('[data-testid=screen-mute]').click();
+      await page.locator('[data-testid=screen-mute][aria-pressed=true]').waitFor();
+      await page.locator('[data-testid=screen-mute]').click();
+      await page.locator('[data-testid=screen-mute][aria-pressed=false]').waitFor();
       await openRoute(page, '/tools');
       await page.locator('[data-testid=titlebar-screen]').waitFor();
       await page.waitForTimeout(1500);
@@ -89,9 +102,9 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       console.log('[screen e2e]', JSON.stringify({ video, audio }), '440 Hz', await tone(file, 440), '1000 Hz', await tone(file, 1000), '3000 Hz', await tone(file, 3000));
       expect(video).toMatchObject({ codec_name: 'h264', width: 1280, height: 720 });
       expect(audio).toMatchObject({ codec_name: 'aac' });
-      // Two stretches of about 2 s and 1.5 s and the time the clicks took; with the pause it would be past 6.
+      // Two stretches of about 2 s and 1.5 s and the time the clicks took; with the pause it would be past 7.
       expect(video.seconds).toBeGreaterThan(3);
-      expect(video.seconds).toBeLessThan(5.6);
+      expect(video.seconds).toBeLessThan(6.2);
       expect(Math.abs(video.seconds - audio!.seconds)).toBeLessThan(0.25);
       expect(await tone(file, 440)).toBeGreaterThan(-35);
       expect(await tone(file, 1000)).toBeGreaterThan(-35);
@@ -99,6 +112,15 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
 
       await openRoute(page, ROUTE);
       await page.locator('[data-testid=screen-item][data-status=done]').waitFor();
+      await page.locator('[data-testid=screen-item-poster][data-picture]').waitFor();
+      await page.locator('[data-testid=screen-item-more]').click();
+      await page.locator('[data-testid=screen-item-rename]').click();
+      await page.locator('[data-testid=screen-name]').fill('产品演示');
+      await settle(page);
+      await shoot(page, root, 'rename');
+      await page.locator('[data-testid=screen-name-save]').click();
+      await page.locator('[data-testid=screen-item]').filter({ hasText: '产品演示.mp4' }).waitFor();
+      expect(await readdir(output)).toEqual(['产品演示.mp4']);
       await page.locator('[data-testid=screen-item-play]').click();
       await page.waitForFunction(() => { const video = document.querySelector<HTMLVideoElement>('[data-testid=screen-player]'); return !!video && video.videoWidth === 1280 && video.currentTime > 0.3 && video.duration > 3; });
       await settle(page);
@@ -132,6 +154,12 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       await overlay.mouse.move(width * 0.9, height * 0.9, { steps: 4 });
       await overlay.mouse.up();
       await overlay.screenshot({ path: path.join(root, 'overlay.png') });
+      // One arrow press moves the frame by one pixel, and the size stays.
+      const box = () => overlay.evaluate(() => { const { left, width } = document.getElementById('frame')!.getBoundingClientRect(); return { left: left * devicePixelRatio, width }; });
+      const placed = await box();
+      await overlay.keyboard.press('ArrowLeft');
+      expect((await box()).left).toBeCloseTo(placed.left - 1, 1);
+      expect((await box()).width).toBeCloseTo(placed.width, 1);
       await overlay.locator('#confirm').click();
       await page.locator('[data-testid=screen-region]').filter({ hasText: '已选区域' }).waitFor();
       await settle(page);
@@ -140,8 +168,19 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       await phase(page, 'recording');
       await page.waitForTimeout(1500);
       await shoot(page, root, 'recording');
-      await page.locator('[data-testid=screen-stop]').click();
+      // The bar works like the page, and neither it nor the outline is in the way of quitting.
+      const bar = await controlsOf(media);
+      expect(await bar.locator('#mute').isHidden()).toBe(true);
+      await bar.screenshot({ path: path.join(root, 'bar.png'), omitBackground: true });
+      await bar.locator('#pause').click();
+      await phase(page, 'paused');
+      await bar.locator('body[data-phase=paused]').waitFor();
+      await bar.locator('#pause').click();
+      await phase(page, 'recording');
+      expect(media.app.windows().some(window => window.url().includes('screen-recorder-outline'))).toBe(true);
+      await bar.locator('#stop').click().catch(() => undefined);
       await page.locator('[data-testid=screen-item][data-status=done]').waitFor();
+      expect(media.app.windows().some(window => /screen-recorder-(controls|outline)/.test(window.url()))).toBe(false);
       const file = path.join(output, (await readdir(output))[0]);
       const { video } = await probe(file);
       expect(Math.abs(video.width! - 1280 * 0.3)).toBeLessThanOrEqual(4);
@@ -156,10 +195,27 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       await page.locator('[data-testid=screen-frame]').click();
       const second = await again;
       await second.waitForFunction(() => !!document.getElementById('confirm')!.textContent);
+      // It begins with the frame there was.
+      expect(await second.evaluate(() => document.getElementById('frame')!.getBoundingClientRect().width / innerWidth)).toBeCloseTo(0.3, 2);
       // The overlay closes on the key, often before the press is over.
       await second.keyboard.press('Escape').catch(() => undefined);
       await page.locator('[data-testid=screen-frame]:not([disabled])').waitFor();
       expect(await page.locator('[data-testid=screen-region]').innerText()).toBe(before);
+      // A ready size, recorded straight from the overlay; the frame outlives the page.
+      await openRoute(page, '/tools');
+      await openRoute(page, ROUTE);
+      await page.locator('[data-testid=screen-region]').filter({ hasText: before }).waitFor();
+      const third = app.waitForEvent('window');
+      await page.locator('[data-testid=screen-frame]').click();
+      const direct = await third;
+      await direct.locator('#presets button', { hasText: '1280 × 720' }).click();
+      expect(await direct.locator('#size').innerText()).toBe('1280 × 720');
+      await direct.screenshot({ path: path.join(root, 'overlay-preset.png') });
+      await direct.locator('#start').click().catch(() => undefined);
+      await phase(page, 'recording');
+      await page.locator('[data-testid=screen-discard]').click();
+      await page.locator('[role=alertdialog] button, [role=dialog] button').filter({ hasText: '放弃录制' }).click();
+      await phase(page, 'idle');
       expect(media.errors).toEqual([]);
     } finally { await media.close(); }
   }, 90_000);
@@ -207,6 +263,25 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       expect(await page.evaluate(() => navigator.mediaDevices.getDisplayMedia({ video: true }).then(() => 'captured', error => error.name))).not.toBe('captured');
     } finally { await media.close(); }
   }, 60_000);
+
+  it('saves by itself what was being recorded when the application was closed', async () => {
+    const root = await createTestRun(path.resolve('test-results/screen-recorder'), 'quit-');
+    const first = await open(root);
+    await chooseOutput(first.page);
+    for (const id of ['screen-countdown-0', 'screen-minimize']) await first.page.locator(`[data-testid=${id}]`).click();
+    await first.page.locator('[data-testid=screen-source][aria-checked=true]').waitFor();
+    await first.page.locator('[data-testid=screen-start]').click();
+    await phase(first.page, 'recording');
+    await first.page.waitForTimeout(3000);
+    await first.close();
+    const second = await open(root);
+    try {
+      await second.page.locator('[data-testid=screen-item][data-status=done]').waitFor();
+      const { video } = await probe(path.join(second.output, (await readdir(second.output))[0]));
+      expect(video.seconds).toBeGreaterThan(2.5);
+      expect(second.errors).toEqual([]);
+    } finally { await second.close(); }
+  }, 90_000);
 
   it('recovers a recording after the application was killed', async () => {
     const root = await createTestRun(path.resolve('test-results/screen-recorder'), 'crash-');

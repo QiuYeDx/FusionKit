@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { inputDeviceSchema, inputIdSchema, outputDirectorySummarySchema, type InputDevice } from '../audio-recorder/contract';
+import { inputDeviceSchema, inputIdSchema, outputDirectorySummarySchema, RECORDING_NAME_MAX, type InputDevice } from '../audio-recorder/contract';
 
 /**
  * The shared contract of the screen recorder (docs/features/screen-recorder/design.md). It depends on
@@ -11,7 +11,7 @@ import { inputDeviceSchema, inputIdSchema, outputDirectorySummarySchema, type In
 export const SCREEN_ERROR_CODES = [
   'platform_unsupported', 'screen_denied', 'sound_denied', 'mic_denied', 'mic_missing', 'invalid_request', 'busy', 'not_recording',
   'source_missing', 'capture_failed', 'source_ended', 'output_dir_unwritable', 'disk_space_low', 'runtime_unavailable', 'save_failed',
-  'empty_recording', 'not_found', 'file_changed', 'trash_failed', 'unknown',
+  'empty_recording', 'not_found', 'file_changed', 'name_taken', 'rename_failed', 'trash_failed', 'unknown',
 ] as const;
 export const screenErrorCodeSchema = z.enum(SCREEN_ERROR_CODES);
 export type ScreenErrorCode = z.infer<typeof screenErrorCodeSchema>;
@@ -29,6 +29,9 @@ export const QUALITIES = ['small', 'standard', 'high'] as const;
 export type Quality = (typeof QUALITIES)[number];
 export const COUNTDOWNS = [0, 3, 5] as const;
 export type Countdown = (typeof COUNTDOWNS)[number];
+/** Minutes after which a recording ends by itself; 0: never. */
+export const STOP_AFTER = [0, 5, 15, 30, 60, 120, 180] as const;
+export type StopAfter = (typeof STOP_AFTER)[number];
 
 export interface Size { width: number; height: number }
 /** Above this the H.264 encoders of both systems fail or stall (a 5K picture never finished on an M4). */
@@ -68,6 +71,8 @@ export const screenSourceSchema = z.object({
   size: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }).strict().nullable(),
   /** A small picture as a data URL; empty when the system gave none. */
   thumbnail: z.string(),
+  /** The same for the icon of a window's program. */
+  icon: z.string(),
 }).strict();
 export type ScreenSource = z.infer<typeof screenSourceSchema>;
 
@@ -102,7 +107,9 @@ export const screenSnapshotSchema = z.object({
   countdown: z.number().int().nonnegative().nullable(),
   active: z.object({
     sourceName: z.string().max(300), width: z.number().int(), height: z.number().int(), fps: z.number().int(),
-    systemSound: z.boolean(), microphone: z.string().max(256).nullable(),
+    systemSound: z.boolean(), microphone: z.string().max(256).nullable(), microphoneMuted: z.boolean(),
+    /** The length at which it ends by itself. */
+    stopAfterMs: z.number().int().positive().nullable(),
   }).strict().nullable(),
   lowDisk: z.boolean(),
   /** macOS asks for a permission before a screen can be captured; `granted` elsewhere. */
@@ -122,6 +129,11 @@ export const screenProgressSchema = z.object({
 }).strict();
 export type ScreenProgress = z.infer<typeof screenProgressSchema>;
 
+/** The words on the floating controls and in the menu bar come from the page, in its language. */
+const word = z.string().min(1).max(60);
+export const controlTextsSchema = z.object({ pause: word, resume: word, stop: word, cancel: word, mute: word, unmute: word, recording: word, paused: word }).strict();
+export type ControlTexts = z.infer<typeof controlTextsSchema>;
+
 export const screenStartSchema = z.object({
   sourceId: sourceIdSchema,
   region: regionSchema.nullable(),
@@ -133,6 +145,9 @@ export const screenStartSchema = z.object({
   countdown: z.literal(COUNTDOWNS),
   /** Take FusionKit off the screen before the recording begins and bring it back afterwards. */
   minimize: z.boolean(),
+  stopAfter: z.literal(STOP_AFTER),
+  /** Null: no floating controls. */
+  controls: controlTextsSchema.nullable(),
   /** The localized start of the file name; the main process adds the time and removes unsafe characters. */
   namePrefix: z.string().min(1).max(40),
 }).strict().refine(request => !request.region || request.sourceId.startsWith('screen:'));
@@ -145,12 +160,14 @@ export const screenRequestSchemas = {
   listSources: z.object({ kind: z.enum(['screen', 'window']) }).strict(),
   listMicrophones: empty,
   /** The words of the overlay come from the page, in its language. */
-  pickRegion: z.object({ sourceId: sourceIdSchema, hint: z.string().max(200), confirm: z.string().max(40), cancel: z.string().max(40) }).strict(),
+  pickRegion: z.object({ sourceId: sourceIdSchema, initial: regionSchema.nullable(), hint: z.string().max(200), confirm: word, start: word, cancel: word }).strict(),
   requestAccess: empty,
   start: screenStartSchema,
   pause: empty, resume: empty, stop: empty, discard: empty,
+  mute: z.object({ muted: z.boolean() }).strict(),
   pickOutputDirectory: empty, resetOutputDirectory: empty,
-  recover: byId, remove: byId, trash: byId, reveal: byId, open: byId, listen: byId, source: byId, openInConverter: byId,
+  recover: byId, remove: byId, trash: byId, reveal: byId, open: byId, listen: byId, source: byId, openInConverter: byId, poster: byId,
+  rename: byId.extend({ name: z.string().min(1).max(RECORDING_NAME_MAX) }),
   clearFinished: empty,
 } as const;
 export type ScreenMethod = keyof typeof screenRequestSchemas;
@@ -161,16 +178,19 @@ export interface ScreenValues {
   getSnapshot: ScreenSnapshot;
   listSources: ScreenSource[];
   listMicrophones: InputDevice[];
-  /** Null when the user cancelled. */
-  pickRegion: Region | null;
+  /** Null when the user cancelled; `start`: they want to record it right away. */
+  pickRegion: { region: Region; start: boolean } | null;
   requestAccess: Nothing;
-  start: Nothing; pause: Nothing; resume: Nothing; stop: Nothing; discard: Nothing;
+  start: Nothing; pause: Nothing; resume: Nothing; stop: Nothing; discard: Nothing; mute: Nothing;
   pickOutputDirectory: { changed: boolean }; resetOutputDirectory: Nothing;
   recover: Nothing; remove: Nothing; trash: Nothing; reveal: Nothing; open: Nothing;
   listen: { url: string };
   /** The path leaves the main process only here: the user sends the file to the video trimmer or Subtitle Studio, which take paths. */
   source: { path: string };
   openInConverter: { itemId: string; duplicate: boolean };
+  /** A small picture from the recording as a data URL; empty when none could be made. */
+  poster: { image: string };
+  rename: { fileName: string };
   clearFinished: { removed: number };
 }
 export type ScreenResult<T> = { ok: true; value: T } | { ok: false; error: { code: ScreenErrorCode } };
@@ -183,7 +203,7 @@ export type ScreenApi = {
   onProgress(listener: (progress: ScreenProgress) => void): () => void;
 } & { [K in ScreenMethod]: (request: ScreenRequest<K>) => Promise<ScreenResult<ScreenValues[K]>> };
 
-export { inputDeviceSchema, type InputDevice };
+export { inputDeviceSchema, RECORDING_NAME_MAX, type InputDevice };
 
 export const SCREEN_LIMITS = Object.freeze({
   /** Saving writes the file a second time, so this much must stay free beyond the size recorded so far. */
