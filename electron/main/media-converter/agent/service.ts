@@ -11,8 +11,8 @@ import {
 } from '../../../../src/media-converter/contract';
 import { collectTypedPaths } from '../../fs/typed-paths';
 import type { MediaCapabilities } from '../engine/capabilities';
-import { PICK_FILE_EXTENSIONS, fullyQualifiedPath, readInputState, type InputFileState } from '../engine/inputs';
-import type { ProbeOutcome } from '../engine/probe';
+import { PICK_FILE_EXTENSIONS, fullyQualifiedPath, readInputState, type AgentReplacement, type InputFileState } from '../engine/inputs';
+import { usableObjectIdentity, type ProbeOutcome } from '../engine/probe';
 import { buildPlan } from '../plan/stream-plan';
 import { outputTargets, type MediaQueue, type PlannedFile } from '../queue/queue';
 import { MediaQueueError, type QueuePlanner } from '../queue/types';
@@ -121,19 +121,22 @@ export class MediaAgentService {
       const folder = directory ?? path.dirname(file.path);
       const targets = outputTargets(outcome.plan, file.path, folder, this.#platform);
       if (typeof targets === 'string') { reject(targets); continue; }
-      const replaces: string[] = [];
+      const replacements: AgentReplacement[] = [];
       if (request.conflict === 'overwrite') {
         for (const target of targets) {
           const name = await this.#options.wouldReplace(target.directory, target.baseName, target.extension).catch(() => null);
-          if (name && !replaces.includes(name)) replaces.push(name);
+          if (!name || path.basename(name) !== name || replacements.some(item => item.fileName === name)) continue;
+          const state = await readInputState(path.join(target.directory, name));
+          if (typeof state !== 'string' && usableObjectIdentity(state.objectIdentity)) replacements.push({ fileName: name, state });
         }
       }
+      const replaces = replacements.map(item => item.fileName);
       const summary = outcome.plan.summary;
       const losses: AgentPlannedFile['losses'] = [...new Set([
         ...summary.warnings.map(warning => warning.code).filter(isPlanLoss), ...summary.confirmations,
       ])];
       planned.push({
-        path: file.path, state: file.state, media: file.media, settings, plan: outcome.plan, targets,
+        path: file.path, state: file.state, media: file.media, settings, plan: outcome.plan, targets, agentReplacements: replacements,
         output: { directory: folder, beside: directory === null, conflict: request.conflict, confirmedReplace: replaces },
       });
       result.files.push({
@@ -197,7 +200,8 @@ export class MediaAgentService {
   async cancel({ taskId }: { taskId: string }): Promise<{ status: 'ok' } | AgentRefused> {
     const view = (await this.#options.queue.taskViews()).find(item => item.id === taskId);
     if (!view) return refused('task_not_found');
-    if (!this.#started.has(taskId)) return refused(view.origin === 'agent' ? 'not_running' : 'not_started_by_agent');
+    if (view.origin !== 'agent') return refused('not_started_by_agent');
+    if (!this.#started.has(taskId)) return refused('not_running');
     if (!CANCELLABLE.has(view.summary.state.status)) return refused('not_running');
     const { affected } = await this.#options.queue.cancel({ itemIds: [taskId] });
     return affected ? { status: 'ok' } : refused('not_running');

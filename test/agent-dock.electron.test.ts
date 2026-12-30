@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './support/desktopEnvironment';
 import { createServer, type Server } from 'node:http';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -57,7 +58,7 @@ describe.runIf(process.env.FUSIONKIT_AGENT_DOCK_E2E === '1')('floating agent pan
       });
       await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
       const port = (server.address() as { port: number }).port;
-      app = await electron.launch({ args: ['.', `--user-data-dir=${path.join(root, 'profile')}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'], cwd: process.cwd(), env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, VITE_DEV_SERVER_URL: '', NODE_ENV: 'test' } });
+      app = await electron.launch({ args: ['.', `--user-data-dir=${path.join(root, 'profile')}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'], cwd: process.cwd(), env: desktopEnvironment() });
       const page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message));
       const win = await app.browserWindow(page);
       await win.evaluate(window => { window.setSize(1280, 860); window.webContents.setBackgroundThrottling(false); window.show(); window.focus(); });
@@ -77,7 +78,7 @@ describe.runIf(process.env.FUSIONKIT_AGENT_DOCK_E2E === '1')('floating agent pan
       /** The panel's box once its opening animation has settled. */
       const settledBox = async (locator: ReturnType<Page['getByRole']>) => {
         let previous = '';
-        await expect.poll(async () => { const next = JSON.stringify(await locator.boundingBox()); const same = next === previous; previous = next; return same; }, { intervals: [120], timeout: 3000 }).toBe(true);
+        await expect.poll(async () => { const next = JSON.stringify(await locator.boundingBox()); const same = next === previous; previous = next; return same; }, { interval: 120, timeout: 3000 }).toBe(true);
         return (await locator.boundingBox())!;
       };
 
@@ -286,12 +287,19 @@ describe.runIf(process.env.FUSIONKIT_AGENT_DOCK_E2E === '1')('floating agent pan
       await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).toBe('第 5 句现在是什么？');
 
       // The home page is the full assistant: no launcher, same conversation.
+      await dockInput.press('ArrowUp');
+      await dockInput.fill('还在编辑，先不发');
+      await dockInput.press('End');
+      await dockInput.press('ArrowDown');
+      await uiExpect(dockInput).toHaveValue('还在编辑，先不发');
       await page.getByTestId('agent-dock-open-home').click();
       await page.getByTestId('home-agent').waitFor();
       await uiExpect(launcher).toHaveCount(0);
       await uiExpect(page.getByTestId('home-agent').getByText('第 5 句现在是什么？')).toBeVisible();
       await shot('07-home-same-conversation');
       // The home composer shares the input history with the panel.
+      await uiExpect(page.getByTestId('agent-input')).toHaveValue('还在编辑，先不发');
+      await page.getByTestId('agent-input').fill('');
       await page.getByTestId('agent-input').click();
       await page.getByTestId('agent-input').press('ArrowUp');
       await uiExpect(page.getByTestId('agent-input')).toHaveValue('第 5 句现在是什么？');

@@ -73,6 +73,12 @@ export interface StudioTranscriptionState {
   readonly queueAction: QueueAction | null;
   readonly queueResult: QueueActionResult | null;
 }
+/** A prepared batch carries preferences, never an API key or a writable Studio preference override. */
+export interface TranscriptionBatchSettings {
+  readonly config: Config;
+  readonly autoTranslation: AutomaticTranslationPreferences;
+  readonly knowledgeGeneration?: number;
+}
 export type QueueAction = 'clear_completed' | 'clear_terminal' | 'cancel_active';
 export interface QueueActionResult {
   readonly action: QueueAction; readonly succeeded: number; readonly failed: number; readonly skipped: number;
@@ -121,7 +127,7 @@ async function unwrap<T>(operation: Promise<StudioResult<T>>): Promise<T> {
   return result.value;
 }
 export type TranscriptionReadinessReason = 'busy' | 'uncertain_submission' | 'configuration_invalid' | 'runtime_not_ready'
-  | 'model_not_ready' | 'vad_not_ready' | 'accelerator_not_ready' | 'no_media' | 'automatic_translation_not_ready';
+  | 'model_not_ready' | 'vad_not_ready' | 'accelerator_not_ready' | 'device_unavailable' | 'no_media' | 'automatic_translation_not_ready';
 export function effectiveTranscriptionConfig(state: Pick<StudioTranscriptionState, 'config' | 'mode' | 'asmrDevice'>): Config {
   if (state.mode !== 'japanese_asmr') return state.config;
   return { ...DEFAULT_STUDIO_TRANSCRIPTION_CONFIG, mode: 'japanese_asmr', modelId: JAPANESE_ASMR_MODEL_ID,
@@ -142,6 +148,8 @@ export function getTranscriptionReadiness(state: StudioTranscriptionState, mode:
         : state.runtime?.status !== 'verified' ? 'runtime_not_ready'
           : !state.resources.some(resource => resource.resourceType === 'model' && resource.resourceId === config.modelId && resource.status === 'ready') ? 'model_not_ready'
             : config.vadEnabled && !state.resources.some(resource => resource.resourceId === (mode === 'japanese_asmr' ? JAPANESE_ASMR_VAD_MODEL_ID : LOCAL_SUBTITLE_PRODUCTION_CONTRACT.vad.id) && resource.status === 'ready') ? 'vad_not_ready'
+              : (config.devicePreference === 'cuda' && state.runtime.target.platform !== 'win32')
+                || (config.devicePreference === 'metal' && state.runtime.target.platform !== 'darwin') ? 'device_unavailable'
               : config.devicePreference === 'cuda' && !state.resources.some(resource => resource.resourceType === 'accelerator' && resource.compatibleBackends.includes('cuda') && resource.status === 'ready') ? 'accelerator_not_ready'
                 : !readyCount ? 'no_media' : null;
   return { canEnqueue: reason === null, readyCount, reason };
@@ -465,18 +473,21 @@ export class StudioTranscriptionController {
     try { this.preferences?.write({ version: 1, config: this.state.config, mode: this.state.mode, asmrDevice: this.state.asmrDevice, ...(this.state.asmrHoldOnReview !== undefined ? { asmrHoldOnReview: this.state.asmrHoldOnReview } : {}), autoTranslation: this.state.autoTranslation, autoExport: this.state.autoExport }); }
     catch { /* The in-memory choice and current operation remain valid. */ }
   }
-  private automaticRequest(mode: StudioTranscriptionMode | undefined = this.state.mode): AutomaticTranslationRequest | undefined {
-    if (!this.state.autoTranslation.enabled) return;
+  private automaticRequest(mode: StudioTranscriptionMode | undefined = this.state.mode, batch?: TranscriptionBatchSettings): AutomaticTranslationRequest | undefined {
+    const automatic = batch?.autoTranslation ?? this.state.autoTranslation;
+    if (!automatic.enabled) return;
     try {
-      const resolved = this.resolveAutomatic?.(this.state.autoTranslation);
+      if (batch && !automaticTranslationPreferencesSchema.safeParse(automatic).success) return;
+      const resolved = this.resolveAutomatic?.(automatic);
       if (!resolved) return;
-      const config = effectiveTranscriptionConfig({ ...this.state, mode });
-      const saved = this.state.autoTranslation.knowledge;
+      const config = batch?.config ?? effectiveTranscriptionConfig({ ...this.state, mode });
+      const saved = automatic.knowledge;
       const preferences = saved && mode === 'japanese_asmr' ? { ...saved, sourceLanguage: 'ja' } : saved;
       let knowledge: AutomaticTranslationRequest['knowledge'];
       if (preferences?.enabled) {
         const library = this.state.autoKnowledgeLibrary;
-        if (this.state.autoKnowledgeLoading || this.state.autoKnowledgeStale || getAutomaticKnowledgeProblem(preferences, resolved.config.language, config.taskMode === 'translate_to_english', library)) return;
+        const stale = batch ? batch.knowledgeGeneration === undefined || batch.knowledgeGeneration !== library?.generation : this.state.autoKnowledgeStale;
+        if (this.state.autoKnowledgeLoading || stale || getAutomaticKnowledgeProblem(preferences, resolved.config.language, config.taskMode === 'translate_to_english', library)) return;
         const selection: KnowledgeSelection = { version: 2,
           languagePair: { source: config.taskMode === 'translate_to_english' ? 'en' : preferences.sourceLanguage, target: automaticKnowledgeTargetLanguage(resolved.config.language) },
           collectionIds: preferences.collectionIds, disabledEntryIds: preferences.disabledEntryIds,
@@ -492,6 +503,12 @@ export class StudioTranscriptionController {
   refreshTranslationConfiguration = (): void => {
     const ready = !this.state.autoTranslation.enabled || !!this.automaticRequest();
     if (ready !== this.state.autoTranslationReady) this.emit({ autoTranslationReady: ready });
+  };
+  /** Project a single batch over live resources and drafts. Never persist a tool's temporary settings. */
+  batchReadiness = (batch: TranscriptionBatchSettings) => {
+    const mode = batch.config.mode ?? 'standard';
+    return getTranscriptionReadiness({ ...this.state, mode, config: batch.config, asmrDevice: batch.config.devicePreference,
+      autoTranslation: batch.autoTranslation, autoTranslationReady: !batch.autoTranslation.enabled || !!this.automaticRequest(mode, batch) });
   };
   setAudioStream = (id: string, streamId: string): void => {
     const draft = this.state.drafts.find(row => row.id === id);
@@ -629,7 +646,7 @@ export class StudioTranscriptionController {
    * own choice, which leaves the page as the user left it); `holdOnReview` overrides that setting for this batch.
    */
   enqueue = (options?: { expectedDraftIds?: readonly string[]; autoExport?: AutomaticExportSpec | null;
-    mode?: StudioTranscriptionMode; holdOnReview?: boolean }): Promise<TranscriptionBatchAdmission | null> => {
+    mode?: StudioTranscriptionMode; holdOnReview?: boolean; batch?: TranscriptionBatchSettings }): Promise<TranscriptionBatchAdmission | null> => {
     if (this.enqueueOperation) {
       // A scoped confirmation must never adopt another caller's in-flight batch.
       if (options?.expectedDraftIds) { this.emit({ error: 'resource_busy' }); return Promise.resolve(null); }
@@ -647,15 +664,20 @@ export class StudioTranscriptionController {
       }
     }
     // A batch's mode is checked as it will be submitted, not as the page happens to be set.
-    const mode = options?.mode ?? this.state.mode;
-    if (!getTranscriptionReadiness(this.state, mode).canEnqueue) return Promise.resolve(null);
+    const batch = options?.batch;
+    const mode = batch ? batch.config.mode ?? 'standard' : options?.mode ?? this.state.mode;
+    if (batch && (!options?.expectedDraftIds || (options.mode && mode !== options.mode))) {
+      this.emit({ error: 'invalid_input' }); return Promise.resolve(null);
+    }
+    if (!(batch ? this.batchReadiness(batch) : getTranscriptionReadiness(this.state, mode)).canEnqueue) return Promise.resolve(null);
     const drafts = this.state.drafts.filter(draft => draft.status === 'ready' && draft.media && draft.probe);
     const ids = new Set(drafts.map(draft => draft.id));
-    const automatic = this.automaticRequest(mode);
+    const automatic = this.automaticRequest(mode, batch);
     const exported = options?.autoExport === undefined ? automaticExportFromPreferences(this.state.autoExport, !!automatic) : options.autoExport ?? undefined;
-    if (this.state.autoTranslation.enabled && !automatic) { this.emit({ error: 'needs_configuration' }); return Promise.resolve(null); }
+    if ((batch?.autoTranslation ?? this.state.autoTranslation).enabled && !automatic) { this.emit({ error: 'needs_configuration' }); return Promise.resolve(null); }
     const holdOnReview = options?.holdOnReview ?? this.state.asmrHoldOnReview;
-    const request = enqueueTranscriptionRequestSchema.parse({ files: drafts.map(draft => ({ fileToken: draft.media!.fileToken, audioStreamId: draft.audioStreamId })), config: effectiveTranscriptionConfig({ ...this.state, mode }),
+    const config = effectiveTranscriptionConfig({ config: batch?.config ?? this.state.config, mode, asmrDevice: batch?.config.devicePreference ?? this.state.asmrDevice });
+    const request = enqueueTranscriptionRequestSchema.parse({ files: drafts.map(draft => ({ fileToken: draft.media!.fileToken, audioStreamId: draft.audioStreamId })), config,
       ...(automatic ? { autoTranslation: automatic } : {}), ...(exported ? { autoExport: exported } : {}),
       ...(mode === 'japanese_asmr' && holdOnReview ? { holdOnReview: true } : {}) });
     this.taskVersion++; this.emit({ submitting: true, error: null, drafts: Object.freeze(this.state.drafts.map(draft => ids.has(draft.id) ? Object.freeze({ ...draft, status: 'submitting' as const }) : draft)) });
@@ -668,7 +690,7 @@ export class StudioTranscriptionController {
         return null;
       }
       if (!response.ok) {
-        if (automatic?.knowledge && response.error === 'revision_conflict') this.emit({ autoKnowledgeStale: true, autoTranslationReady: false });
+        if (!batch && automatic?.knowledge && response.error === 'revision_conflict') this.emit({ autoKnowledgeStale: true, autoTranslationReady: false });
         this.emit({ error: response.error, drafts: Object.freeze(this.state.drafts.map(draft => ids.has(draft.id)
           ? Object.freeze({ ...draft, status: 'ready' as const }) : draft)) });
         return null;
@@ -705,6 +727,7 @@ export class StudioTranscriptionController {
     this.cancelling.add(taskId); this.emit();
     try {
       const task = transcriptionTaskSummarySchema.parse(await unwrap(this.api().cancelTranscriptionTask({ taskId })));
+      if (task.taskId !== taskId) throw new StudioError('invalid_input');
       if (!activeTask(task)) this.cancelling.delete(taskId);
       this.emit({ tasks: Object.freeze(this.state.tasks.map(current => current.taskId === taskId ? Object.freeze(task) : current)) });
     } catch (error) { this.cancelling.delete(taskId); throw error; }
@@ -747,22 +770,41 @@ export class StudioTranscriptionController {
     this.taskVersion++;
     this.queueOperation = Promise.resolve().then(async () => {
       let succeeded = 0, failed = 0;
-      for (const { taskId } of targets) {
-        try {
-          if (action === 'cancel_active') {
-            this.cancelling.add(taskId); this.emit();
+      if (action === 'cancel_active') {
+        // Submit bounded groups so one slow IPC reply does not leave the rest of the queue running.
+        // Keep only the IDs captured by the confirmation and wait for the actual terminal state.
+        const width = 8;
+        for (let start = 0; start < targets.length; start += width) {
+          const group = targets.slice(start, start + width);
+          for (const task of group) this.cancelling.add(task.taskId);
+          this.emit();
+          const responses = await Promise.allSettled(group.map(async ({ taskId, batchId, generation }) => {
             const task = transcriptionTaskSummarySchema.parse(await unwrap(this.api().cancelTranscriptionTask({ taskId })));
-            if (!activeTask(task)) this.cancelling.delete(taskId);
-            this.emit({ tasks: Object.freeze(this.state.tasks.map(current => current.taskId === taskId ? Object.freeze(task) : current)) });
-          } else {
+            if (task.taskId !== taskId || task.batchId !== batchId || task.generation !== generation) throw new StudioError('invalid_input');
+            return Object.freeze(task);
+          }));
+          const changes = new Map<string, TranscriptionTaskSummary>();
+          let problem: ErrorCode | undefined;
+          responses.forEach((response, index) => {
+            const { taskId } = group[index];
+            if (response.status === 'rejected') {
+              this.cancelling.delete(taskId); failed++; problem = asError(response.reason);
+            } else {
+              if (!activeTask(response.value)) this.cancelling.delete(taskId);
+              changes.set(taskId, response.value); succeeded++;
+            }
+          });
+          this.emit({ tasks: Object.freeze(this.state.tasks.map(current => changes.get(current.taskId) ?? current)),
+            ...(problem ? { error: problem } : {}) });
+        }
+      } else {
+        for (const { taskId } of targets) {
+          try {
             await unwrap(this.api().removeTranscriptionTask({ taskId }));
             this.cancelling.delete(taskId);
             this.emit({ tasks: Object.freeze(this.state.tasks.filter(task => task.taskId !== taskId)) });
-          }
-          succeeded++;
-        } catch (error) {
-          if (action === 'cancel_active') this.cancelling.delete(taskId);
-          failed++; this.emit({ error: asError(error) });
+            succeeded++;
+          } catch (error) { failed++; this.emit({ error: asError(error) }); }
         }
       }
       const completed = Object.freeze({ ...result, succeeded, failed });

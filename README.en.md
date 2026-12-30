@@ -129,24 +129,20 @@ Get the installer for your platform from [Releases](https://github.com/QiuYeDx/F
 
 ### If FusionKit won't open
 
-The installers are not signed with paid Apple or Microsoft certificates, so the system may stop FusionKit the first time. Nothing is wrong with the file; allow it once as described below (Help in the app has the same steps):
+Personal builds do not use an Apple Developer ID or a Microsoft code-signing certificate. The Apple silicon build uses local ad-hoc signing and has no Apple notarization. Verify the source and check the checksum when provided. Stop if the source is unknown or the checksum differs.
 
-- **macOS says the developer cannot be verified, or the app cannot be opened**: close the message, open System Settings → Privacy & Security, find the note about FusionKit near the bottom, click "Open Anyway" and enter your password. On macOS 12 it is System Preferences → Security & Privacy → General.
-- **macOS says "FusionKit is damaged and can't be opened"**: the file is not broken; macOS marks apps downloaded from the internet. Drag FusionKit into the Applications folder first, open Terminal, paste this command, press Return and open FusionKit again. It only removes the download mark and does not change the app:
-
-  ```sh
-  xattr -dr com.apple.quarantine /Applications/FusionKit.app
-  ```
-
-- **Windows says "Windows protected your PC"** (SmartScreen): click "More info", then "Run anyway".
-- **FusionKit won't open on macOS after you update it**: the first launch of a new version may need to be allowed once more, in the same way.
+- If **macOS cannot verify the developer**, follow [Apple’s instructions](https://support.apple.com/en-us/102445) only after verifying the app. Look for FusionKit under System Settings → Privacy & Security and select “Open Anyway”. On macOS 12, use System Preferences → Security & Privacy → General. macOS may ask again after an update.
+- If **macOS reports damage**, get a fresh copy from a trusted source, check its integrity and drag the app into Applications. Ask the sender to check the build if the warning persists. Stop if the system reports malware or tampering.
+- For **Windows SmartScreen**, verify the source and contents first. “More info” shows whether “Run anyway” is available.
 
 The DMG also contains a help page with these steps, "打不开请看这里 Can't open".
 
 ### Getting started
 
 1. The first launch opens a setup guide. Choose **DeepSeek** (reachable from mainland China and inexpensive), click "Get key" to create a key, paste it and click "Test and save": the Agent and translation tasks can use it right away. You can also choose another service (OpenAI or any OpenAI-compatible API), or external agents if you use Claude Code, Codex or Cursor, which need no key. Change it later under **Setting → AI Model**, or reopen the guide from the Help page.
-2. For local transcription, click **Prepare in one click (recommended)** in the setup guide or under "Manage resources" on Subtitle Studio's transcription page. It installs the recommended model (about 1.0 GB) and voice detection, in the background. When the official download addresses cannot be reached, mirrors in mainland China are used automatically, or choose the download source under **Setting → Network**; every file is checked against the official record after it downloads. On Windows the installer sets up the Microsoft runtime, and the app can repair it with one click.
+2. Choose a transcription mode in the setup guide or in Subtitle Studio. **Japanese / ASMR** is the initial default and uses Anime Whisper and ASMR VAD. Use **Standard** for other languages. Quick setup in Manage resources downloads only the missing models for that mode in the background. Change the download source in **Settings → Network**. On Windows, follow the repair prompt if the Microsoft runtime is missing.
+   - Switching modes keeps your files and audio tracks. Studio remembers an explicit Standard choice. The built-in assistant and external agents share a separate default under **Settings → Assistant**.
+   - In Japanese / ASMR, use the ear icon to listen to flagged intervals. If you enabled the review hold, translate or export manually after reviewing the audio.
    - In a Japanese / ASMR batch using CUDA, Studio can prepare the timing of the next file while recognizing the current one when resources allow. Recognition stays in order. You can cancel either file separately. Hover over or focus the clock on a finished task to see the time spent at each stage.
 3. Go back to the home page and tell the Agent what you need, or open a tool from the **Tools** page and work with it directly.
 

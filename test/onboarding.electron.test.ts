@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './support/desktopEnvironment';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,8 +16,8 @@ async function launch(profile: string, env: Record<string, string | undefined>, 
     cwd: process.cwd(),
     // One-click prepare must never download real models here: the Microsoft runtime is reported
     // missing and its repair declined, so preparing stops before any download.
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, VITE_DEV_SERVER_URL: '', NODE_ENV: 'test', FUSIONKIT_TEST_ONBOARDING: undefined, FUSIONKIT_TEST_DEEPSEEK_BASE_URL: undefined,
-      FUSIONKIT_TEST_VC_RUNTIME: 'missing', FUSIONKIT_TEST_VC_REPAIR: 'cancelled', ...env },
+    env: desktopEnvironment({ FUSIONKIT_TEST_ONBOARDING: undefined, FUSIONKIT_TEST_DEEPSEEK_BASE_URL: undefined,
+      FUSIONKIT_TEST_VC_RUNTIME: 'missing', FUSIONKIT_TEST_VC_REPAIR: 'cancelled', ...env }),
   });
   const page = await app.firstWindow();
   const errors: string[] = [];
@@ -134,6 +135,12 @@ describe.skipIf(skip)('welcome wizard', () => {
       expect(model.profiles[0]).toMatchObject({ provider: 'DeepSeek', baseUrl, modelKey: 'deepseek-v4-flash', apiFormat: 'chat_completions', apiKey: 'sk-wizard-good-key' });
       expect(model.assignment).toEqual({ agent: model.profiles[0].id, taskExecution: model.profiles[0].id });
       await uiExpect(page.getByTestId('welcome-local-prepare')).toBeVisible();
+      await uiExpect(page.locator('#welcome-local-mode')).toContainText('ASMR');
+      await uiExpect(step('local')).toContainText('Anime Whisper');
+      await page.locator('#welcome-local-mode').click();
+      await page.getByRole('option', { name: '标准转写' }).click();
+      await uiExpect(step('local')).toContainText('1.0 GB');
+      await uiExpect(step('local')).not.toContainText('Anime Whisper');
       await shot(page, '03-local-zh-light-786x540');
 
       // Back and "test and save" again with the same key: the saved profile is reused, not copied.
@@ -290,6 +297,8 @@ describe.skipIf(skip)('welcome wizard', () => {
       await page.getByTestId('welcome-open-resources').click();
       await uiExpect(page.locator('.studio-transcription-resource-dialog')).toBeVisible();
       await uiExpect(page.getByTestId('studio-resources-prepare')).toHaveAttribute('data-phase', 'runtime_needed');
+      await uiExpect(page.getByTestId('studio-resources-prepare')).toHaveAttribute('data-mode', 'japanese_asmr');
+      await uiExpect(page.getByTestId('studio-resources-prepare')).toContainText('Anime Whisper');
       await uiExpect(page.getByTestId('subtitle-studio')).toHaveAttribute('data-workspace-view', 'transcription');
       expect(await page.evaluate(() => location.hash)).not.toContain('resources=open');
       expect(errors).toEqual([]);

@@ -321,6 +321,11 @@ describe("Agent turn ownership and receipts", () => {
     await handleUserMessage("translate this");
     expect(useAgentStore.getState().session.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
     const sent = mocks.chat.mock.calls.length;
+    const failedSession = useAgentStore.getState().session;
+    retryFailedReply(failedSession.id, "obsolete-reply");
+    retryFailedReply("different-session", failedSession.messages.at(-1)!.id);
+    expect(mocks.chat).toHaveBeenCalledTimes(sent);
+    expect(useAgentStore.getState().session.messages).toHaveLength(2);
     retryFailedReply();
     await vi.waitFor(() => expect(useAgentStore.getState().session.messages).toHaveLength(2));
     expect(mocks.chat.mock.calls.length).toBe(sent + 1);

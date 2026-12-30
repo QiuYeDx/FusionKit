@@ -61,6 +61,7 @@ export class LocalSubtitleOverwriteRecoveryService {
   #refreshOperation: Promise<boolean> | undefined;
   #recoveryOperation: Promise<LocalSubtitleOverwriteRecoveryFeedback> | undefined;
   #epoch = 0;
+  #listRevision = 0;
 
   constructor(options: LocalSubtitleOverwriteRecoveryServiceOptions) {
     this.#getApi = options.getApi;
@@ -76,9 +77,9 @@ export class LocalSubtitleOverwriteRecoveryService {
   refresh(): Promise<boolean> {
     if (this.#refreshOperation) return this.#refreshOperation;
     const epoch = this.#epoch;
-    const operation = this.#loadAllPages(epoch);
+    const operation = this.#loadAllPages(epoch, this.#listRevision);
     this.#refreshOperation = operation;
-    this.#publish({ refreshing: true, queryErrorCode: null });
+    this.#publish({ refreshing: true });
     void operation.finally(() => {
       if (this.#refreshOperation !== operation) return;
       this.#refreshOperation = undefined;
@@ -96,7 +97,11 @@ export class LocalSubtitleOverwriteRecoveryService {
   recover(
     recoveryId: string,
   ): Promise<LocalSubtitleOverwriteRecoveryFeedback> {
-    if (this.#recoveryOperation) return this.#recoveryOperation;
+    if (this.#recoveryOperation) return this.#state.actionRecoveryId === recoveryId
+      ? this.#recoveryOperation : Promise.resolve({ kind: "error", code: "resource_busy" });
+    if (this.#state.queryErrorCode || this.#state.availability !== "ready") {
+      return Promise.resolve({ kind: "error", code: "invalid_state" });
+    }
     if (!this.#state.items.some((item) => item.recoveryId === recoveryId)) {
       return Promise.resolve({ kind: "error", code: "invalid_request" });
     }
@@ -128,7 +133,8 @@ export class LocalSubtitleOverwriteRecoveryService {
     this.#subscribers.clear();
   }
 
-  async #loadAllPages(epoch: number): Promise<boolean> {
+  async #loadAllPages(epoch: number, revision: number): Promise<boolean> {
+    const current = () => epoch === this.#epoch && revision === this.#listRevision;
     try {
       const api = this.#getApi();
       const items: LocalSubtitleOverwriteRecoveryItem[] = [];
@@ -139,7 +145,7 @@ export class LocalSubtitleOverwriteRecoveryService {
         const response = await api.listOverwriteRecoveries(
           cursor ? { after: cursor } : undefined,
         );
-        if (epoch !== this.#epoch) return false;
+        if (!current()) return false;
         if (!response.ok) {
           this.#publishQueryFailure(response.error);
           return false;
@@ -147,7 +153,8 @@ export class LocalSubtitleOverwriteRecoveryService {
         if (response.data.status !== "ready") {
           this.#publish({
             availability: response.data.status,
-            items: Object.freeze([]),
+            // Unknown is not an empty list. Keep earlier rows visible, but never act on stale data.
+            items: this.#state.items,
             queryErrorCode: null,
           });
           return true;
@@ -175,7 +182,7 @@ export class LocalSubtitleOverwriteRecoveryService {
       this.#publishQueryFailureCode("invalid_content");
       return false;
     } catch {
-      if (epoch === this.#epoch) {
+      if (current()) {
         this.#publishQueryFailureCode("invalid_ipc_request");
       }
       return false;
@@ -199,6 +206,8 @@ export class LocalSubtitleOverwriteRecoveryService {
           outcome: response.data.outcome,
         };
         if (epoch === this.#epoch) {
+          // A focus refresh started before this receipt must never resurrect the completed row.
+          this.#listRevision++;
           this.#publish({
             items: Object.freeze(
               this.#state.items.filter(
@@ -212,7 +221,8 @@ export class LocalSubtitleOverwriteRecoveryService {
       feedback = { kind: "error", code: "invalid_ipc_request" };
     }
 
-    if (epoch === this.#epoch) this.#publish({ feedback });
+    if (epoch !== this.#epoch) return feedback;
+    this.#publish({ feedback });
     await this.refreshAfterCurrent();
     return feedback;
   }

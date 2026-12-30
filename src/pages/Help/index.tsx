@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MAC_QUARANTINE_COMMAND } from "@/components/update/update-guide";
+import { useOverwriteRecoveryDialog } from "@/components/local-subtitle/overwrite-recovery-view";
 import { DEEPSEEK_API_KEYS_URL, DEEPSEEK_TOP_UP_URL } from "@/constants/model";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
@@ -139,12 +140,15 @@ const Help: React.FC = () => {
         { titleKey: "help:sections.cannot_open.mac_unverified_title", bodyKeys: ["help:sections.cannot_open.mac_unverified_body"] },
         {
           titleKey: "help:sections.cannot_open.mac_damaged_title", bodyKeys: ["help:sections.cannot_open.mac_damaged_body", "help:sections.cannot_open.mac_damaged_note"],
-          extra: <div className="kit-code flex min-w-0 flex-wrap items-center gap-2 rounded-smooth-lg px-3 py-2">
-            <code data-testid="help-xattr-command" className="min-w-0 flex-1 select-all font-mono text-xs leading-5 text-foreground [overflow-wrap:anywhere]">{MAC_QUARANTINE_COMMAND}</code>
-            <Button type="button" variant="outline" size="xs" onClick={copyCommand} data-testid="help-copy-xattr" className="bg-background">
-              <Copy aria-hidden />{t("help:copy_command")}
-            </Button>
-          </div>,
+          extra: <details className="min-w-0 text-xs leading-5">
+            <summary className="cursor-pointer font-medium text-foreground" data-testid="help-mac-advanced">{t("help:sections.cannot_open.mac_advanced")}</summary>
+            <div className="kit-code mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-smooth-lg px-3 py-2">
+              <code data-testid="help-xattr-command" className="min-w-0 flex-1 select-all font-mono text-xs leading-5 text-foreground [overflow-wrap:anywhere]">{MAC_QUARANTINE_COMMAND}</code>
+              <Button type="button" variant="outline" size="xs" onClick={copyCommand} data-testid="help-copy-xattr" className="bg-background">
+                <Copy aria-hidden />{t("help:copy_command")}
+              </Button>
+            </div>
+          </details>,
         },
         { titleKey: "help:sections.cannot_open.windows_title", bodyKeys: ["help:sections.cannot_open.windows_body"] },
         { titleKey: "help:sections.cannot_open.after_update_title", bodyKeys: ["help:sections.cannot_open.after_update_body"] },
@@ -181,14 +185,17 @@ const Help: React.FC = () => {
     },
     "transcription-failed": {
       items: [
+        { titleKey: "help:sections.transcription_failed.mode_title", bodyKeys: ["help:sections.transcription_failed.mode_body"],
+          extra: <HelpActions>{action(t("help:sections.transcription_failed.open_resources"), FolderDown, () => navigate(studioResourcesPath()), "help-asmr-resources")}</HelpActions> },
         { titleKey: "help:sections.transcription_failed.schedule_title", bodyKeys: ["help:sections.transcription_failed.schedule_body"] },
+        { titleKey: "help:sections.transcription_failed.review_title", bodyKeys: ["help:sections.transcription_failed.review_body"] },
         { titleKey: "help:sections.transcription_failed.vc_title", bodyKeys: ["help:sections.transcription_failed.vc_body"] },
         { titleKey: "help:sections.transcription_failed.disk_title", bodyKeys: ["help:sections.transcription_failed.disk_body"] },
         { titleKey: "help:sections.transcription_failed.gpu_title", bodyKeys: ["help:sections.transcription_failed.gpu_body"] },
-        {
-          titleKey: "help:sections.transcription_failed.cpu_title", bodyKeys: ["help:sections.transcription_failed.cpu_body"],
-          extra: <HelpActions>{action(t("help:sections.transcription_failed.open_resources"), FolderDown, () => navigate(studioResourcesPath()))}</HelpActions>,
-        },
+        { titleKey: "help:sections.transcription_failed.cpu_title", bodyKeys: ["help:sections.transcription_failed.cpu_body"] },
+        { titleKey: "help:sections.transcription_failed.recovery_title", bodyKeys: ["help:sections.transcription_failed.recovery_body"],
+          extra: <HelpActions>{action(t("help:sections.transcription_failed.check_recovery"), FolderDown,
+            () => useOverwriteRecoveryDialog.getState().setOpen(true), "help-open-recovery")}</HelpActions> },
       ],
     },
     recording: {
@@ -213,7 +220,11 @@ const Help: React.FC = () => {
       ],
     },
     "external-agent": {
-      items: [{
+      items: [
+        { titleKey: "help:sections.external_agent.access_title", bodyKeys: ["help:sections.external_agent.access_body"] },
+        { titleKey: "help:sections.external_agent.media_title", bodyKeys: ["help:sections.external_agent.media_body"] },
+        { titleKey: "help:sections.external_agent.retry_title", bodyKeys: ["help:sections.external_agent.retry_body"] },
+        {
         bodyKeys: ["help:sections.external_agent.body"],
         extra: <HelpActions>{action(t("help:sections.external_agent.open_settings"), Plug, () => navigate(settingPath("external")))}</HelpActions>,
       }],
@@ -235,8 +246,8 @@ const Help: React.FC = () => {
   const searching = words.length > 0;
   const visibleTopics = useMemo(() => Object.fromEntries(Object.entries(topics).map(([id, group]) => {
     const sectionTitle = t(SECTION_META[id as HelpSectionId].titleKey);
-    const items = !searching || matches(sectionTitle) ? group.items
-      : group.items.filter((item) => matches(item.titleKey ? t(item.titleKey) : "", ...item.bodyKeys.map((key) => t(key))));
+    const items = !searching || matches(sectionTitle) || (group.intro && matches(t(group.intro))) ? group.items
+      : group.items.filter((item) => matches(sectionTitle, item.titleKey ? t(item.titleKey) : "", ...item.bodyKeys.map((key) => t(key))));
     return [id, items];
   // eslint-disable-next-line react-hooks/exhaustive-deps
   })), [query, t]) as Record<keyof typeof topics, Topic[]>;

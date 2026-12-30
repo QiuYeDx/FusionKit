@@ -195,6 +195,7 @@ describe('planning and starting', () => {
   it('asks for what it would replace and lose, and replaces only the files it listed', async () => {
     const lossy = { ...MEDIA, kind: 'audio' as const, video: [], primaryVideoIndex: null, container: { ...MEDIA.container, identity: 'm4a' as const, extension: 'm4a', majorBrand: 'M4A ' } };
     const h = await setup('confirm', ['a.m4a'], { wouldReplace: async (_directory, base, extension) => `${base}.${extension}` });
+    await writeFile(h.file('a.flac'), 'existing');
     h.prober.probe.mockResolvedValue({ ok: true, info: lossy });
     const plan = planned(await h.agent.plan(request([h.file('a.m4a')], { settings: { ...TO_MKV, target: 'flac' }, conflict: 'overwrite' })));
     expect(plan.files[0]).toMatchObject({ losses: ['lossy_to_lossless'], replaces: ['a.flac'] });
@@ -203,6 +204,9 @@ describe('planning and starting', () => {
     }
     expect(await h.agent.start({ planId: plan.planId, accepted: { replaceExisting: true, losses: true } })).toMatchObject({ status: 'ok', tasks: [{}] });
     await vi.waitFor(() => expect(h.executor.runs[0]?.job).toMatchObject({ conflict: 'overwrite', confirmedReplace: ['a.flac'] }));
+    expect(h.executor.runs[0].job.agentReplacements).toEqual([{ fileName: 'a.flac', state: await readInputState(h.file('a.flac')) }]);
+    expect(JSON.stringify(plan)).not.toContain('objectIdentity');
+    expect(JSON.stringify(h.queue.snapshot())).not.toContain('agentReplacements');
   });
 
   it('writes into a given folder for this call only', async () => {

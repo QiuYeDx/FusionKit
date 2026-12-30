@@ -10,12 +10,16 @@ import { desktopEnvironment } from '../support/desktopEnvironment';
 // with both cues and review ranges. The model files and profile stay isolated.
 const { FUSIONKIT_ASMR_UI_EMPTY: empty, FUSIONKIT_ASMR_UI_PARTIAL: partial, FUSIONKIT_ASMR_UI_RESOURCES: resources } = process.env;
 it.runIf(empty && partial && resources)('plays an ASMR review range with and without a document in the real Studio', async () => {
+  // Omit to exercise the user's normal automatic selection. An explicit pass must use the requested backend.
+  const device = process.env.FUSIONKIT_ASMR_UI_DEVICE ?? 'auto';
+  const allowed = ['auto', 'cpu', ...(process.platform === 'win32' ? ['cuda'] : process.platform === 'darwin' ? ['metal'] : [])];
+  if (!allowed.includes(device)) throw new Error('Choose a supported ASMR test device for this machine.');
   const fixture = await buildTranscriptionUiApp('actual-missing', { mediaRuntime: true });
   const locale = JSON.parse(await readFile('src/locales/zh/studio.json', 'utf8'));
   let app: ElectronApplication | undefined;
   try {
     const files = ['models/anime-whisper-q8_0', 'vad/whisper-vad-encdec-asmr-onnx'];
-    if (process.platform === 'win32' && existsSync(path.join(resources!, 'accelerators'))) files.push('accelerators');
+    if (process.platform === 'win32' && device !== 'cpu' && existsSync(path.join(resources!, 'accelerators'))) files.push('accelerators');
     for (const item of files) {
       await cp(path.join(resources!, item), path.join(fixture.profile, 'speech-resources', item), { recursive: true });
     }
@@ -37,6 +41,11 @@ it.runIf(empty && partial && resources)('plays an ASMR review range with and wit
       await page.getByTestId('subtitle-studio').waitFor();
       await page.waitForFunction(() => !document.querySelector('.app-loading-wrap, #app-loading-style'));
       await page.getByRole('tab', { name: locale.workspace_transcription, exact: true }).click();
+      await ui(page.getByTestId('studio-transcription-asmr-models')).toBeVisible();
+      if (device !== 'auto') {
+        await page.locator('#studio-transcription-device').click();
+        await page.getByRole('option', { name: locale.transcription['device_' + device], exact: true }).click();
+      }
       await app.evaluate(({ BrowserWindow, dialog }, files) => {
         for (const win of BrowserWindow.getAllWindows()) win.webContents.setAudioMuted(true);
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
@@ -59,6 +68,7 @@ it.runIf(empty && partial && resources)('plays an ASMR review range with and wit
       await ui(breakdown).toContainText(locale.transcription.elapsed_timing);
       await ui(breakdown).toContainText(locale.transcription.elapsed_queue);
       await page.keyboard.press('Escape');
+      if (device !== 'auto') await ui(rows.locator('.studio-task-model[data-backend="' + device + '"]')).toHaveCount(2);
       await ui(page.getByTestId('studio-task-cleanup-pending')).toHaveCount(0);
       const win = await app.browserWindow(page);
       for (const status of ['no_content', 'completed']) {

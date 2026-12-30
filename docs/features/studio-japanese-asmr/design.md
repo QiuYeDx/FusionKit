@@ -38,8 +38,8 @@
 
 | 接入点 | 开发变更 |
 | --- | --- |
-| `src/subtitle-studio/transcription/task-contract.ts`、`preferences-contract.ts` | Studio 请求增加向后兼容的模式选择，建议在现有提交对象上加可选 `mode`，值为 `standard` 或 `japanese_asmr`，从主进程解析两个模型角色，缺省等价标准。ASMR 资源映射与参数由主进程配置版本控制，沿用对公开输入的严格校验。持久化现有标准 `config` 和可选模式偏好，模式单独保存，切回标准读回原选项。工作台界面在没有已保存选择时默认进入日语/ASMR（由控制器的 `defaultMode` 提供），已保存的标准选择优先；Studio 请求和外部 Agent 省略 `mode` 时仍按标准处理。更新重试、主/预加载类型、任务摘要及其解析方，并验证外部 Agent 旧请求。 |
-| `src/services/subtitle-studio/transcription-batch-mode.ts`、内置 Agent 与外部 MCP 工具 | 一次批次的模式由调用方自己选择，与页面当前模式解耦：内置 `prepare_studio_transcription` 与 MCP `start_studio_transcription` 均接受可选 `mode`，省略时跟随「设置 → 助手 → 默认转写模式」（`useStudioPreferences.agentTranscriptionMode`，默认日语/ASMR，与页面模式分开保存），页面停在哪个模式都不影响。调用方没写 `mode` 时一律按设置决定；即使同时传了标准专属参数也**不会**因此转为标准，而是照常走设置的模式、把这些参数忽略并在结果里回告 `ignoredSettings`。显式传 `mode: japanese_asmr` 又带这些参数也一样：模式照办、参数忽略并回告，不拒绝整个批次（大模型容易多传参数，参数瑕疵不应改变请求语义，也不该让任务失败）。标准批次照旧写入页面的 `config` 并在完成后还原；日语/ASMR 批次由 `effectiveTranscriptionConfig` 推导固定配置，不写页面设置。批次的就绪检查、自动翻译素材语言判定都使用该批次的模式；`enqueue` 接受 `mode` 与 `holdOnReview` 覆盖，助手批次固定不因待听校暂停自动步骤。任务视图与 MCP `get_studio_tasks` 暴露 `mode`、两阶段 `phase`、`reviewCount`、`automationHeld`，并新增只读工具 `list_studio_transcription_review` 查询待听校区间。`pipeline-watch` 将因待听校被暂停的批次按已完成上报。 |
+| `src/subtitle-studio/transcription/task-contract.ts`、`preferences-contract.ts` | 底层任务省略 `mode` 仍按标准处理。工作台首次默认日语 / ASMR，保存过的标准选择优先。新手引导和资源管理使用同一套按模式准备逻辑，按下准备时固定资源组合，VC++ 修复后仍然使用那个组合。标准配置单独保存。 |
+| `src/services/subtitle-studio/transcription-batch-mode.ts`、内置助手和外部 MCP | `prepare_studio_transcription` 与 `start_studio_transcription` 优先采用请求中的 `mode`，缺省时用「设置 → 助手 → 默认转写模式」，默认日语 / ASMR。日语模式固定识别语言与模型，通过 `ignoredSettings` 报告未生效的标准选项。两个入口用 `batchReadiness` 与 `enqueue` 传递批次配置，不修改页面偏好。自动翻译的资料选择绑定本次资料库版本，内置助手的自动步骤沿用原先的连续处理规则。MCP 只转写，后续翻译和导出由调用方安排。 |
 | `electron/main/subtitle-studio/transcription/runtime.ts`、`task-service.ts` | 沿用现有队列和媒体令牌。提交时冻结模式版本、两个模型身份、选轨和内容识别设备。解析前保留两种模型的使用权，执行前重新验证资源身份和运行时能力。打轴使用 CPU，设置中的设备选择应用于 Anime Whisper。逐句阶段沿用现有设备解析和与单句重识别的租约仲裁。 |
 | Studio 转写执行器及原生运行时 | 增加 ASMR 执行器和独立的 ONNX VAD 适配层。打轴在受主进程管理的隔离宿主按需加载 `onnxruntime-node` CPU 运行时，每次处理一个窗口。打轴完成后释放 ONNX 会话，再用现有 Whisper supervisor 获取逐句识别租约。共享阶段使用分离的计时和错误归因。修改受管文件时运行 `scripts/subtitle-studio/` 对应的来源、边界和回放检查。 |
 | `electron/main/speech-resources/` 与 Electron 打包配置 | 为 ASMR VAD 增加独立的 ONNX 资源定义，沿用共享下载、哈希校验、删除与占用管理。模型清单固定上游修订、字节数、SHA-256、许可和兼容运行时。现有 GGML Silero 资源有自己的加载契约。打包验证需要覆盖隔离宿主加载原生模块和 CPU 推理。 |
@@ -75,11 +75,11 @@ WAV 按需读写，每次请求完成或终止后释放。16 kHz 单声道 s16 �
 
 | 实验组 | 提问 |
 | --- | --- |
-| 工作台当前默认设置，固定同轨并指定日语 | 现有产品基线 |
+| 工作台标准模式，固定同轨并指定日语 | 单阶段转写对照 |
 | 人工时间轴 + Anime Whisper | 区间正确时可达到的文本效果 |
 | ASMR VAD 时间轴 + Anime Whisper | 首版组合的耳语覆盖、端点、合行、误出字和实际延迟 |
 | Turbo 时间轴 + 同一 Anime Whisper | 固定内容模型及裁切规则，与首版打轴做同音轨对照 |
 
 统计时间重叠和匹配边界误差，使用 IoU ≥ 0.5 的一对一匹配报告 cue F1，同时用语音帧覆盖率量化漏打，不让多切/少切掩盖漏语音。日语字符错误率按文件和完整时间顺序统计删除、插入、替换，拼接漏句计入删除。主要 CER 对空白/标点和 Unicode 归一化规则使用固定口径，并另报标点完整性。记录非语音误出字数/分钟、超长未切/空结果数、总时长比、模型换载、首句耗时、峰值内存/显存/磁盘，再随机顺序盲听差异片段并标注丢词首尾、串句和幻觉。
 
-**建议在首轮运行前冻结以下实验开放门槛。数字是规划目标，当前没有双阶段实测值。** ASMR 留出集整段 CER 相对现有模式下降至少 10%，耳语语音帧召回率最多下降 2 个百分点。匹配首尾边界的 P90 误差不超过 500 ms。负样本误出字率不超过对照，清晰日语 CER 回退不超过 2 个百分点。两小时实例无资源泄漏或任务失败，目标设备上的中位耗时不超过标准模式的 2 倍。报告列出样本量、分组值和盲听中的严重截字或串句，确认严重问题消除后再展示实验入口。若某组改善不足，先按人工轴与自动轴的结果定位阶段，再根据失败样本调整区间或阈值，记录是否需要增加长段分句。留出集首次评估后保留其结果，下一轮调整继续用调参集和新的验证样本。
+**下列数字为待验证目标。按 A-02 延期执行留出集对照与盲听。** ASMR 留出集整段 CER 相对现有模式下降至少 10%，耳语语音帧召回率最多下降 2 个百分点。匹配首尾边界的 P90 误差不超过 500 ms。负样本误出字率不超过对照，清晰日语 CER 回退不超过 2 个百分点。两小时实例无资源泄漏或任务失败，目标设备上的中位耗时不超过标准模式的 2 倍。报告列出样本量、分组值和盲听中的严重截字或串句，修复后重新核对失败样本。若某组改善不足，先按人工轴与自动轴的结果定位阶段，再根据失败样本调整区间或阈值，记录是否需要增加长段分句。留出集首次评估后保留其结果，下一轮调整继续用调参集和新的验证样本。

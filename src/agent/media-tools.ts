@@ -4,7 +4,7 @@ import { useMediaConverterPreferences } from "@/store/tools/media/useMediaConver
 import { PRODUCT_MEDIA_DEFAULTS, mediaConversionSchema, mediaInspectSchema, mediaTasksSchema, toAgentSettings, type MediaConversionDefaults, type MediaConversionInput } from "@/media-converter/agent-contract";
 import type { AgentOutput, AgentSettings, ConversionSettings } from "@/media-converter/contract";
 import { MediaAgentError, assertMediaSupported, inspectMedia, listMediaTasks, outputOf, planMedia, startMediaPlan, startedResult } from "@/services/media-converter/agent-media";
-import { countLosses, mediaValues } from "@/services/media-converter/agent-labels";
+import { mediaConfirmation, mediaValues } from "@/services/media-converter/agent-labels";
 import { exposePrepared, failed, receipt, run, sessionMessages, succeeded, type Context } from "./modern-tools";
 import { registerPreparedAction, type PreparedActionResult } from "./prepared-actions";
 import { SettingsResolver } from "./tool-page-settings";
@@ -74,8 +74,8 @@ async function prepare(input: MediaConversionInput, ctx: Context): Promise<Prepa
   const refused = [...plan.skipped.map(item => ({ path: item.path, error: item.reason as string })), ...plan.rejected.map(item => ({ path: item.path, error: item.code as string }))];
   const rows = (files: readonly { path: string; error?: string }[], status: "ready" | "queued") =>
     files.map((file, index) => ({ id: `media-${index + 1}`, name: fileName(file.path), status: file.error ? "failed" as const : status, ...(file.error ? { error: file.error } : {}) }));
-  const losses = countLosses(plan);
-  const replaces = plan.files.flatMap(file => file.replaces);
+  const confirmation = mediaConfirmation(plan);
+  const { losses, replaces } = confirmation;
   const sessionId = ctx.sessionId;
   const { task } = plan.settings;
   const action = registerPreparedAction({
@@ -83,7 +83,7 @@ async function prepare(input: MediaConversionInput, ctx: Context): Promise<Prepa
     summary: `${plan.files.length} files: ${plan.files.slice(0, 5).map(file => fileName(file.path)).join(", ")}`,
     summaryKey: SUMMARY_KEYS[task], summaryValues: mediaValues(plan.settings, plan.directory, plan.files.length),
     preparationReceipt: receipt("preparation", rows([...plan.files, ...refused], "ready")),
-    media: { losses, replaces },
+    media: confirmation,
     // Replacing files and losing content are the user's to accept, in every execution mode (AC-AGENT-01-4).
     ...(losses.length || replaces.length ? { requiresConfirmation: true } : {}),
     execute: () => media(async () => {

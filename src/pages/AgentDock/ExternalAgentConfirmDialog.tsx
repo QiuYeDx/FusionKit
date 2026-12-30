@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import {
@@ -13,7 +13,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { mediaLossText, mediaSummaryValues, replaceWarningKey } from "@/services/media-converter/agent-labels";
+import { mediaLossText, mediaSummaryValues } from "@/services/media-converter/agent-labels";
+import { ReplacementNotice } from "@/components/media/ReplacementNotice";
 import { CONFIRMATION_ITEMS_SHOWN, useExternalConfirmationsStore } from "@/agent/external/confirmations";
 
 /**
@@ -26,14 +27,14 @@ export default function ExternalAgentConfirmDialog() {
   const decide = useExternalConfirmationsStore((state) => state.decide);
   const open = requests.filter((item) => item.status === "pending" || item.status === "running");
   const request = open[0];
-  const [allowSession, setAllowSession] = useState(false);
+  const [allowedId, setAllowedId] = useState<string>();
+  const [expandedId, setExpandedId] = useState<string>();
+  const allowSession = !!request && allowedId === request.id;
   const checkboxId = useId();
-  // Each request starts unticked.
-  useEffect(() => { setAllowSession(false); }, [request?.id]);
 
   const running = request?.status === "running";
   const decline = () => { if (request && !running) decide(request.id, false); };
-  const shown = request?.items.slice(0, CONFIRMATION_ITEMS_SHOWN) ?? [];
+  const shown = request && expandedId === request.id ? request.items : request?.items.slice(0, CONFIRMATION_ITEMS_SHOWN) ?? [];
   const hidden = request ? request.items.length - shown.length : 0;
   const media = request?.media;
   const values = request ? { ...(request.action === "media" ? mediaSummaryValues(t as never, request.values) : request.values), content: request.content ? t(`external_agent.confirm.content.${request.content}`) : "" } : {};
@@ -67,8 +68,7 @@ export default function ExternalAgentConfirmDialog() {
               <Alert variant="destructive" data-testid="external-agent-confirm-replaces">
                 <AlertTriangle />
                 <AlertDescription>
-                  <div>{t(replaceWarningKey(), { count: media.replaces.length })}</div>
-                  <div className="mt-0.5 break-all">{media.replaces.slice(0, CONFIRMATION_ITEMS_SHOWN).join(", ")}{media.replaces.length > CONFIRMATION_ITEMS_SHOWN ? ` ${t("external_agent.confirm.more", { count: media.replaces.length - CONFIRMATION_ITEMS_SHOWN })}` : ""}</div>
+                  <ReplacementNotice key={request.id} media={media} preview={CONFIRMATION_ITEMS_SHOWN} />
                 </AlertDescription>
               </Alert>
             )}
@@ -92,7 +92,10 @@ export default function ExternalAgentConfirmDialog() {
                     </div>
                   </li>
                 ))}
-                {hidden > 0 && <li className="px-3 py-2 text-muted-foreground">{t("external_agent.confirm.more", { count: hidden })}</li>}
+                {hidden > 0 && <li className="px-3 py-2 text-muted-foreground">
+                  <Button type="button" size="xs" variant="ghost" onClick={() => setExpandedId(request.id)}
+                    data-testid="external-agent-confirm-expand">{t("external_agent.confirm.more", { count: hidden })}</Button>
+                </li>}
               </ul>
             )}
           </div>
@@ -101,7 +104,7 @@ export default function ExternalAgentConfirmDialog() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             {request.sessionGrant ? (
               <div className="flex min-w-0 items-center gap-2">
-                <Checkbox id={checkboxId} checked={allowSession} disabled={running} onCheckedChange={(value) => setAllowSession(value === true)} />
+                <Checkbox id={checkboxId} checked={allowSession} disabled={running} onCheckedChange={(value) => setAllowedId(value === true ? request.id : undefined)} />
                 <Label htmlFor={checkboxId} className="text-sm font-normal leading-snug">{t("external_agent.confirm.allow_session")}</Label>
               </div>
             ) : <span className="hidden sm:block" />}

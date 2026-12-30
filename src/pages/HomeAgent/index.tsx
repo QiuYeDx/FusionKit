@@ -32,7 +32,7 @@ import SessionLogViewer from "./SessionLogViewer";
 import SessionSidebar from "./SessionSidebar";
 import { homeContentShift } from "./home-layout";
 import { newSession } from "@/agent/session-persistence";
-import { onSessionDraftFilled, readSessionDraft, writeSessionDraft } from "@/agent/session-drafts";
+import { onSessionDraftFilled } from "@/agent/session-drafts";
 import AgentCapabilities from "./components/AgentCapabilities";
 import { registerHomeColumn } from "../AgentDock/handoff";
 import {
@@ -50,7 +50,7 @@ import { inferContextWindowSize } from "@/constants/model";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import AgentOrb, { type AgentOrbHandle } from "@/components/agent-orb/AgentOrb";
-import { useFileDropInput, useInputHistory } from "./composer";
+import { useFileDropInput, useInputHistory, useSessionDraft } from "./composer";
 import { InputHistoryHint } from "./components/InputHistoryHint";
 import { ComposerSendControls, composerSubmitKey, MessageQueue } from "./components/MessageQueue";
 import { TemplateGallery, TemplateMenuButton } from "./components/PromptTemplates";
@@ -72,7 +72,7 @@ function HomeAgent() {
   const { t } = useTranslation();
   // Each session keeps its own unsent text across switches and page changes (not across reloads).
   const activeSessionId = useAgentStore((state) => state.activeSessionId);
-  const [input, setInput] = useState(() => readSessionDraft(useAgentStore.getState().activeSessionId));
+  const [input, setInput] = useSessionDraft(activeSessionId);
   const draftOwner = useRef(activeSessionId);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -200,22 +200,17 @@ function HomeAgent() {
   const { remember: rememberInput, onHistoryKey, historyPosition } = useInputHistory(input, setInput, textareaRef);
   const { isDragOver, dropHandlers } = useFileDropInput(setInput, textareaRef);
 
-  useEffect(() => {
-    writeSessionDraft(draftOwner.current, input);
-  }, [input]);
-
   // A template, or an example task from the welcome wizard, fills this composer.
-  useEffect(() => onSessionDraftFilled((sessionId, text) => {
-    if (sessionId !== draftOwner.current) return;
-    setInput(text);
-    requestAnimationFrame(() => textareaRef.current?.focus());
+  useEffect(() => onSessionDraftFilled((sessionId) => {
+    requestAnimationFrame(() => {
+      if (sessionId === useAgentStore.getState().activeSessionId) textareaRef.current?.focus();
+    });
   }), []);
 
   // Another session on screen: its own draft, and its latest messages in view.
   useEffect(() => {
     if (draftOwner.current === activeSessionId) return;
     draftOwner.current = activeSessionId;
-    setInput(readSessionDraft(activeSessionId));
     setBottomState(true);
     requestAnimationFrame(() => {
       if (emptyRef.current) scrollViewportRef.current?.scrollTo({ top: 0 });
@@ -401,11 +396,11 @@ function HomeAgent() {
     const trimmed = input.trim();
     if (!trimmed) return;
     if (!hasAgentConfig || hasUnsupportedAgentApiFormat) { nudgeConfigNotice(); return; }
+    if (useAgentStore.getState().activeSessionId !== activeSessionId || submitUserMessage(trimmed, { now, sessionId: activeSessionId }) === "ignored") return;
     setSessionFeedback(null);
     rememberInput(trimmed);
     setInput("");
     setBottomState(true);
-    submitUserMessage(trimmed, { now });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

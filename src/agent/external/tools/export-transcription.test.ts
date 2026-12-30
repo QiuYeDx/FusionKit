@@ -8,15 +8,11 @@ import { exportStudioDocument } from "./export";
 import { forgetKnownRevisions } from "./studio";
 import { startStudioTranscription } from "./transcription";
 
-const controller = vi.hoisted(() => ({ state: {} as Record<string, any>, refresh: vi.fn(), setConfig: vi.fn(), setAutoTranslation: vi.fn(), selectMediaFromPaths: vi.fn(), enqueue: vi.fn(), removeDraft: vi.fn(), getState: vi.fn() }));
+const controller = vi.hoisted(() => ({ state: {} as Record<string, any>, refresh: vi.fn(), batchReadiness: vi.fn(), setConfig: vi.fn(), setAutoTranslation: vi.fn(), selectMediaFromPaths: vi.fn(), enqueue: vi.fn(), removeDraft: vi.fn(), getState: vi.fn() }));
 vi.mock("@/services/subtitle-studio/transcription-controller", () => ({
   getStudioTranscriptionController: () => controller,
   effectiveTranscriptionConfig: (state: any) => state.mode !== "japanese_asmr" ? state.config : { ...state.config, mode: "japanese_asmr", modelId: "anime-whisper-q8_0",
     language: "ja", taskMode: "transcribe", vadEnabled: true, windowStrategy: "fixed_v1", advanced: { beamSize: 5, temperature: 0, vadMinSilenceMs: 500, maxCueDurationMs: 7000, maxCueChars: 84, maxLineChars: 42 } },
-  getTranscriptionReadiness: (state: any) => {
-    const reason = state.runtime?.status !== "verified" ? "runtime_not_ready" : !state.drafts.length ? "no_media" : null;
-    return { canEnqueue: !reason, readyCount: state.drafts.filter((draft: any) => draft.status === "ready").length, reason };
-  },
 }));
 
 const DOC = "00000000-0000-4000-8000-000000000001";
@@ -34,6 +30,11 @@ const transcriptionInput = (value: object) => EXTERNAL_TOOLS.start_studio_transc
 
 beforeEach(() => {
   vi.clearAllMocks(); forgetKnownRevisions(); resetExternalConfirmations(); trust("auto");
+  controller.batchReadiness.mockImplementation(() => {
+    const { runtime, drafts } = controller.state;
+    const reason = runtime?.status !== "verified" ? "runtime_not_ready" : !drafts.length ? "no_media" : null;
+    return { canEnqueue: !reason, readyCount: drafts.filter((draft: any) => draft.status === "ready").length, reason };
+  });
   // Cases describe the standard pipeline unless they say otherwise; the setting's own default is Japanese/ASMR.
   useStudioPreferences.setState({ agentTranscriptionMode: "standard" });
   Object.defineProperty(globalThis, "window", { configurable: true, value: { subtitleStudio: api, externalAgent: { requestAttention: vi.fn() } } });
@@ -96,7 +97,7 @@ describe("start_studio_transcription", () => {
     expect(controller.setConfig).not.toHaveBeenCalled(); expect(controller.selectMediaFromPaths).not.toHaveBeenCalled();
   });
 
-  it("queues the batch without automatic translation and restores the user's settings", async () => {
+  it("queues the batch without automatic translation and never writes the user's settings", async () => {
     controller.selectMediaFromPaths.mockImplementation(async () => {
       controller.state = { ...controller.state, drafts: [{ id: "d1", status: "ready", displayName: "ep01.mp4" }] };
       return { matched: 1 };
@@ -106,11 +107,11 @@ describe("start_studio_transcription", () => {
       return { batchId: "b1", tasks: [{ taskId: "t1", displayName: "ep01.mp4", status: "queued" }] };
     });
     const result = await startStudioTranscription(transcriptionInput({ modelId: "large-v3", language: "ja" }), ctx());
-    expect(controller.setConfig).toHaveBeenNthCalledWith(1, expect.objectContaining({ modelId: "large-v3", language: "ja" }));
-    expect(controller.setAutoTranslation).toHaveBeenNthCalledWith(1, expect.objectContaining({ enabled: false }));
-    expect(controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["d1"], autoExport: null, mode: "standard", holdOnReview: false });
-    expect(controller.setAutoTranslation).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true, language: "zh" }));
-    expect(controller.setConfig).toHaveBeenLastCalledWith(DEFAULT_STUDIO_TRANSCRIPTION_CONFIG);
+    expect(controller.setConfig).not.toHaveBeenCalled();
+    expect(controller.setAutoTranslation).not.toHaveBeenCalled();
+    expect(controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["d1"], autoExport: null, mode: "standard", holdOnReview: false,
+      batch: { config: expect.objectContaining({ modelId: "large-v3", language: "ja" }), autoTranslation: expect.objectContaining({ enabled: false }) } });
+    expect(controller.state.autoTranslation).toMatchObject({ enabled: true, language: "zh" });
     expect(result).toMatchObject({ batchId: "b1", tasks: [{ taskId: "t1", status: "queued" }] });
   });
 
@@ -121,6 +122,21 @@ describe("start_studio_transcription", () => {
     });
     await expect(startStudioTranscription(transcriptionInput({}), ctx())).rejects.toMatchObject({ code: "media_not_ready" });
     expect(controller.removeDraft).toHaveBeenCalledWith("d1");
+  });
+
+  it("stops after cancellation during media selection, leaving changed page preferences untouched", async () => {
+    const abort = new AbortController();
+    controller.selectMediaFromPaths.mockImplementationOnce(async () => {
+      controller.state = { ...controller.state, drafts: [{ id: "mine", status: "ready", displayName: "a.wav" }],
+        autoTranslation: { ...controller.state.autoTranslation, language: "en" } };
+      abort.abort();
+      return { matched: 1 };
+    });
+    await expect(startStudioTranscription(transcriptionInput({}), { ...ctx(), signal: abort.signal })).rejects.toMatchObject({ code: "cancelled" });
+    expect(controller.removeDraft).toHaveBeenCalledWith("mine");
+    expect(controller.enqueue).not.toHaveBeenCalled();
+    expect(controller.setAutoTranslation).not.toHaveBeenCalled();
+    expect(controller.state.autoTranslation.language).toBe("en");
   });
 
   it("runs a Japanese/ASMR batch in that mode without touching the page's model settings", async () => {
@@ -135,7 +151,8 @@ describe("start_studio_transcription", () => {
     const result = await startStudioTranscription(transcriptionInput({ mode: "japanese_asmr" }), ctx());
     // The mode derives its own config, so the page's model/language settings are never written for this batch.
     expect(controller.setConfig).not.toHaveBeenCalled();
-    expect(controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["d1"], autoExport: null, mode: "japanese_asmr", holdOnReview: false });
+    expect(controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["d1"], autoExport: null, mode: "japanese_asmr", holdOnReview: false,
+      batch: expect.objectContaining({ config: expect.objectContaining({ mode: "japanese_asmr", language: "ja" }) }) });
     expect(result).toMatchObject({ batchId: "b1", mode: "japanese_asmr" });
   });
 
@@ -152,7 +169,8 @@ describe("start_studio_transcription", () => {
     useStudioPreferences.setState({ agentTranscriptionMode: "standard" });
     const standard = await startStudioTranscription(transcriptionInput({ modelId: "large-v3" }), ctx());
     expect(standard).toMatchObject({ mode: "standard" });
-    expect(controller.setConfig).toHaveBeenCalledWith(expect.objectContaining({ modelId: "large-v3" }));
+    expect(controller.enqueue.mock.calls.at(-1)?.[0].batch.config).toMatchObject({ modelId: "large-v3" });
+    expect(controller.setConfig).not.toHaveBeenCalled();
     // A model id does not turn a Japanese/ASMR setting into a standard batch: it is reported as unused instead.
     useStudioPreferences.setState({ agentTranscriptionMode: "japanese_asmr" });
     controller.state = { ...controller.state, drafts: [] };

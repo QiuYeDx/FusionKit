@@ -17,6 +17,8 @@
 
 ## 1. 准备
 
+本轮新增的[候选版核对清单](../media-editing/desktop-followup-2026-12-29.md)覆盖了模式、设备、批次取消和待听校。留出集对照与盲听仍按 A-02 延期。以下步骤只在允许进行回归时执行。
+
 1. 确认代码包含本次改动，下面的文件必须存在，否则先拉取最新的 `v0.6.0` 分支：
    `electron/main/subtitle-studio/transcription/native/japanese-asmr-recovery.ts`
 2. Node 18 以上（推荐 20），用 `corepack pnpm@8.7.0 install` 安装依赖，不要升级锁文件。

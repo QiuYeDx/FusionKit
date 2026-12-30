@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './support/desktopEnvironment';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -18,8 +19,8 @@ async function launch(profile: string, env: Record<string, string | undefined>, 
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${profile}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
     cwd: process.cwd(),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, VITE_DEV_SERVER_URL: '', NODE_ENV: 'test',
-      FUSIONKIT_TEST_UPDATE_SOURCES: undefined, FUSIONKIT_TEST_UPDATE_PLATFORM: undefined, FUSIONKIT_TEST_ONBOARDING: undefined, ...env },
+    env: desktopEnvironment({
+      FUSIONKIT_TEST_UPDATE_SOURCES: undefined, FUSIONKIT_TEST_UPDATE_PLATFORM: undefined, FUSIONKIT_TEST_ONBOARDING: undefined, ...env }),
   });
   await app.context().route(/CHANGELOG\.md/, route => route.abort('connectionrefused'));
   const page = await app.firstWindow();
@@ -84,12 +85,22 @@ describe.skipIf(skip)('help page', () => {
       await uiExpect(cannotOpen).toContainText('更多信息');
       await uiExpect(cannotOpen).toContainText('仍要运行');
       await uiExpect(cannotOpen).toContainText('只去掉 FusionKit 的下载标记');
+      await uiExpect(page.getByTestId('help-copy-xattr')).not.toBeVisible();
+      await page.getByTestId('help-mac-advanced').click();
       await uiExpect(page.getByTestId('help-xattr-command')).toHaveText(XATTR);
       await page.getByTestId('help-copy-xattr').click();
       await uiExpect.poll(async () => (await app!.evaluate(({ clipboard }) => clipboard.readText())).trim()).toBe(XATTR);
       // The toast repeats its text for screen readers.
       await uiExpect(page.getByText('已复制，粘贴到“终端”里按回车').first()).toBeVisible();
       await shot(page, '02-help-cannot-open-light-786x540');
+      const search = page.getByTestId('help-search');
+      await search.fill('ASMR 待听校');
+      await uiExpect(page.locator('#help-transcription-failed')).toContainText('手动');
+      await search.fill('Agent 覆盖');
+      await uiExpect(page.locator('#help-external-agent')).toContainText('编号');
+      await search.fill('字幕替换');
+      await uiExpect(page.getByTestId('help-open-recovery')).toBeVisible();
+      await search.fill('');
 
       // An address with a section opens the page there (what notices link to).
       await page.evaluate(() => { location.hash = '/help?section=proxy'; });

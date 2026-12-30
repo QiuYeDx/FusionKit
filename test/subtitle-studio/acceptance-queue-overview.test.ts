@@ -24,6 +24,8 @@ async function queue(initial: TranscriptionTaskSummary[]) {
   const api = {
     dropTranscriptionMedia: vi.fn<SubtitleStudioApi['dropTranscriptionMedia']>(),
     selectTranscriptionMedia: vi.fn<SubtitleStudioApi['selectTranscriptionMedia']>().mockResolvedValue(ok(null)),
+    authorizeTranscriptionPaths: vi.fn<SubtitleStudioApi['authorizeTranscriptionPaths']>(),
+    retryTranscriptionTask: vi.fn<SubtitleStudioApi['retryTranscriptionTask']>(),
     probeTranscriptionMedia: vi.fn<SubtitleStudioApi['probeTranscriptionMedia']>(),
     revokeTranscriptionMedia: vi.fn<SubtitleStudioApi['revokeTranscriptionMedia']>(),
     inspectTranscriptionRuntime: vi.fn<SubtitleStudioApi['inspectTranscriptionRuntime']>().mockResolvedValue(ok({ status: 'missing', code: 'missing', stage: 'startup' })),
@@ -95,6 +97,21 @@ describe('transcription queue maintenance', () => {
     expect(f.controller.getState().cancellingTaskIds).toEqual([id(1)]);
     expect(f.controller.getState().tasks).toHaveLength(3);
   });
+  it('cancels in bounded groups and rejects an unrelated receipt without touching a later task', async () => {
+    const f = await queue(Array.from({ length: 12 }, (_, i) => task(i + 1, i ? 'queued' : 'transcribing')));
+    const first = pending<StudioResult<TranscriptionTaskSummary>>();
+    f.api.cancelTranscriptionTask.mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(ok(task(12, 'cancelled')));
+    const active = f.controller.cancelTasks(Array.from({ length: 11 }, (_, i) => id(i + 1)));
+    await tick();
+    expect(f.api.cancelTranscriptionTask).toHaveBeenCalledTimes(8);
+    expect(f.controller.getState().cancellingTaskIds).toHaveLength(8);
+    first.resolve(ok(task(1, 'cancelled')));
+    expect(await active).toEqual({ action: 'cancel_active', succeeded: 10, failed: 1, skipped: 0 });
+    expect(f.api.cancelTranscriptionTask).not.toHaveBeenCalledWith({ taskId: id(12) });
+    expect(f.controller.getState().cancellingTaskIds).not.toContain(id(2));
+    expect(f.controller.getState().tasks.find(row => row.taskId === id(2))?.status).toBe('queued');
+  });
   it('empty actions are no-ops with no mutation requests', async () => {
     const f = await queue([]);
     for (const operation of [f.controller.clearCompleted, f.controller.clearTerminal, () => f.controller.cancelTasks([])]) {
@@ -106,7 +123,8 @@ describe('transcription queue maintenance', () => {
 
 function translation(number: number, status: TranslationTaskSummary['status'], completed = 0, total = 4): TranslationTaskSummary {
   return { taskId: id(number), documentId: id(number + 1000), revision: 1, trackId: id(number + 2000), displayName: `document-${number}.srt`,
-    status, language: 'ja', modelKey: 'test-model', completedBatches: completed, totalBatches: total, canResume: status === 'interrupted' };
+    status, language: 'ja', modelKey: 'test-model', completedBatches: completed, totalBatches: total, canResume: status === 'interrupted',
+    usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
 }
 function snapshot(items: TranslationTaskSummary[], sequence = 1): TranslationTasksSnapshot {
   const counts: TranslationTasksSnapshot['counts'] = { queued: 0, running: 0, completed: 0, cancelled: 0, failed: 0, interrupted: 0, needs_configuration: 0 };

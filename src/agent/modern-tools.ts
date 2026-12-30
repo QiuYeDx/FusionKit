@@ -3,14 +3,14 @@ import { z } from "zod";
 import useAgentStore from "@/store/agent/useAgentStore";
 import useModelStore from "@/store/useModelStore";
 import useLocalSubtitleTranscriberStore from "@/store/tools/subtitle/useLocalSubtitleTranscriberStore";
-import { getStudioTranscriptionController, getTranscriptionReadiness } from "@/services/subtitle-studio/transcription-controller";
+import { getStudioTranscriptionController, type TranscriptionBatchSettings, type StudioTranscriptionState } from "@/services/subtitle-studio/transcription-controller";
 import { agentTranscriptionMismatch, planAgentTranscription } from "@/services/subtitle-studio/transcription-batch-mode";
 import { JAPANESE_ASMR_MODEL_ID } from "@/subtitle-studio/transcription/japanese-asmr-contract";
 import { getStudioTranslationOverviewController } from "@/services/subtitle-studio/translation-overview-controller";
 import { translationConfigSchema, normalizeTranslationModel } from "@/subtitle-studio/translation-contract";
 import { encodingSchema } from "@/subtitle-studio/domain";
-import { transcriptionTaskConfigSchema } from "@/subtitle-studio/transcription/task-contract";
-import { transcriptionModelMismatch } from "@/subtitle-studio/transcription-model-profiles";
+import { automaticKnowledgePreferencesSchema, automaticTranslationPreferencesSchema } from "@/subtitle-studio/transcription/preferences-contract";
+import { fitTranscriptionConfig } from "@/subtitle-studio/transcription-model-profiles";
 import type { DocumentSummary, StudioResult } from "@/subtitle-studio/ipc-contract";
 import { mediaConverterAvailable } from "@/services/media-converter/agent-media";
 import { AGENT_CAPABILITIES } from "./capability-catalog";
@@ -33,6 +33,10 @@ export class ToolFailure extends Error {}
 export const failed = (error: string, data?: unknown): PreparedActionResult => ({ success: false, error, ...(data !== undefined ? { data } : {}) });
 /** Transcription that cannot start because local resources are missing: the user can prepare them in one click. */
 const LOCAL_RESOURCE_REASONS = new Set(["runtime_not_ready", "model_not_ready", "vad_not_ready", "accelerator_not_ready"]);
+function transcriptionSnapshot(state: StudioTranscriptionState) {
+  return JSON.stringify({ mode: state.mode, device: state.asmrDevice, config: state.config,
+    automatic: state.autoTranslation, export: state.autoExport });
+}
 const LOCAL_RESOURCES_HINT = "Local transcription is not ready on this computer. For a missing model or voice detection, tell the user that one-click prepare in Subtitle Studio's resource manager installs both, "
   + "and offer to open it (open_app_page with page subtitle_studio and studioView resources). For the NVIDIA pack, suggest the CPU or installing the pack there. "
   + "If the transcription program itself is not ready, suggest restarting FusionKit or the help page (open_app_page help). Do not retry until the user says it is ready.";
@@ -268,12 +272,8 @@ export const modernAgentTools = {
       if (mismatch === "recognize_only" || (mismatch === "translate" && input.taskMode) || (mismatch === "prompt" && input.initialPrompt !== undefined)
         || (mismatch === "language" && input.language)) throw new ToolFailure(`studio_transcription_model_${mismatch}`);
       ctx.check();
-      // A standard batch carries the page's settings; Japanese/ASMR derives its own config, so the page's saved
-      // settings stay as the user left them.
-      if (plan.mode === "standard") controller.setConfig(plan.config);
-      // Translation for this batch only: the user's saved Studio choice comes back once it is submitted or dropped.
-      const savedAutomatic = before.autoTranslation;
-      const restoreAutomatic = () => controller.setAutoTranslation(savedAutomatic);
+      const snapshot = transcriptionSnapshot(before);
+      // Keep each plan private to the confirmation, including while an async picker is open.
       // Like every setting the user did not name, export follows the Studio page: its switch when export is not
       // mentioned, its choices for anything a requested export leaves open.
       const pageExport = before.autoExport;
@@ -284,55 +284,64 @@ export const modernAgentTools = {
       const exportSource = input.export ? "user" : exportSpec ? "tool_page" : null;
       if (exportSpec && exportSpec.mode !== "source" && !input.translation) throw new ToolFailure("studio_export_needs_translation");
       ctx.check();
-      controller.setAutoTranslation(input.translation
+      let automatic = input.translation
         ? { ...before.autoTranslation, enabled: true, language: input.translation.language, instructions: input.translation.instructions ?? before.autoTranslation.instructions,
           ...(before.autoTranslation.knowledge ? { knowledge: { ...before.autoTranslation.knowledge, enabled: false } } : {}) }
-        : { ...before.autoTranslation, enabled: false });
+        : { ...before.autoTranslation, enabled: false };
+      let knowledgeGeneration: number | undefined;
       if (input.translation?.knowledge) {
         const library = await controller.refreshAutomaticKnowledge(); ctx.check();
         const requested = input.translation.knowledge;
         // A preset brings its collections, requirements and context; collections named beside it are added.
         const preset = requested.presetId ? library?.data.presets.find(item => item.id === requested.presetId) : undefined;
-        const accepted = !!library && (!requested.presetId || !!preset) && controller.setAutomaticKnowledge({ enabled: true,
+        const knowledge = automaticKnowledgePreferencesSchema.safeParse({ enabled: true,
           collectionIds: [...new Set([...(preset?.collectionIds ?? []), ...requested.collectionIds])], disabledEntryIds: [],
           ...(preset?.instructions ? { instructions: preset.instructions } : {}), ...(preset?.context ? { context: preset.context } : {}),
-          sourceLanguage: (requested.sourceLanguage ?? preset?.languagePair.source ?? (plan.config.language === "auto" ? "" : plan.config.language)) as never }, library.generation);
-        if (!accepted) { restoreAutomatic(); throw new ToolFailure("studio_translation_knowledge_invalid"); }
+          sourceLanguage: plan.mode === "japanese_asmr" ? "ja" : requested.sourceLanguage ?? preset?.languagePair.source ?? (plan.config.language === "auto" ? "" : plan.config.language) });
+        if (!library || (requested.presetId && !preset) || !knowledge.success) throw new ToolFailure("studio_translation_knowledge_invalid");
+        knowledgeGeneration = library.generation;
+        automatic = { ...automatic, knowledge: knowledge.data };
       }
+      const validated = automaticTranslationPreferencesSchema.safeParse(automatic);
+      if (!validated.success) throw new ToolFailure("studio_transcription_configuration_invalid");
+      const batch: TranscriptionBatchSettings = { config: plan.mode === "standard" ? fitTranscriptionConfig(plan.config) : plan.config,
+        autoTranslation: validated.data, knowledgeGeneration };
       ctx.check();
+      const currentPage = controller.getState();
+      if (currentPage.drafts.length || currentPage.selecting || currentPage.submitting) throw new ToolFailure("studio_transcription_existing_drafts");
+      if (snapshot !== transcriptionSnapshot(currentPage)) throw new ToolFailure("studio_transcription_draft_changed");
       let page: { matched: number; nextOffset?: number } | undefined;
       if (input.paths) {
         // A typed path is the user's own choice of input, like a picker selection; anything else is not.
         const messages = sessionMessages(ctx.sessionId);
         if (!input.paths.every(item => userMentionedPath(messages, item))) throw new ToolFailure("studio_transcription_path_not_typed");
         page = await controller.selectMediaFromPaths({ paths: input.paths, ...(input.recursive ? { recursive: true } : {}), ...(input.offset ? { offset: input.offset } : {}) });
-        ctx.check();
-        if (page && page.matched === 0) return failed("studio_transcription_no_media");
       } else await controller.selectMedia();
       const pathPage = page ? { mediaMatched: page.matched, ...(page.nextOffset !== undefined ? { nextOffset: page.nextOffset } : {}) } : {};
       const selected = controller.getState();
       const ownedIds = selected.drafts.map(item => item.id);
       const release = () => {
         for (const draft of controller.getState().drafts) if (ownedIds.includes(draft.id) && !["submitting", "submission_unknown"].includes(draft.status)) controller.removeDraft(draft.id);
-        restoreAutomatic();
       };
       try {
         ctx.check();
+        if (page?.matched === 0) { release(); return failed("studio_transcription_no_media"); }
         if (!ownedIds.length) return selected.error ? failed(selected.error) : succeeded({ cancelled: true });
-        const readiness = getTranscriptionReadiness(selected, plan.mode);
+        if (snapshot !== transcriptionSnapshot(selected)) { release(); return failed("studio_transcription_draft_changed"); }
+        const readiness = controller.batchReadiness(batch);
         // Draft IDs are native file capabilities. Use display-only row references in receipts.
         const preparationReceipt = receipt("preparation", selected.drafts.map((draft, index) => ({ id: `media-${index + 1}`,
           name: draft.displayName, status: draft.status === "ready" && !readiness.reason ? "ready" : "failed",
           ...(draft.status !== "ready" || readiness.reason ? { error: draft.error ?? readiness.reason ?? "studio_transcription_media_not_ready" } : {}) })));
         if (!readiness.canEnqueue || readiness.readyCount !== ownedIds.length) {
           release(); return failed(readiness.reason ?? "studio_transcription_media_not_ready", { receipt: preparationReceipt, mode: plan.mode,
-            ...(readiness.reason && LOCAL_RESOURCE_REASONS.has(readiness.reason) ? { nextAction: plan.mode === "japanese_asmr"
-              ? `${LOCAL_RESOURCES_HINT} Japanese/ASMR needs its own timing (voice detection) model as well as the Japanese recognition model, both installed from the same resource manager. If the user would rather not install them, call this tool again with mode standard.`
-              : LOCAL_RESOURCES_HINT } : {}) });
+            ...(readiness.reason === "device_unavailable" ? { nextAction: "Choose auto or CPU for this platform, then prepare again." }
+              : readiness.reason && LOCAL_RESOURCE_REASONS.has(readiness.reason) ? { nextAction: plan.mode === "japanese_asmr"
+                ? `${LOCAL_RESOURCES_HINT} Japanese/ASMR uses both its timing and recognition models. Choose Japanese/ASMR in Studio, then use quick setup in Manage resources. Use standard for other languages.`
+                : LOCAL_RESOURCES_HINT } : {}) });
         }
-        // The page's mode and the batch's mode both matter: the mode is part of what the user can change meanwhile.
-        const signature = JSON.stringify({ mode: plan.mode, config: selected.config, automatic: selected.autoTranslation,
-          drafts: selected.drafts.map(item => ({ id: item.id, stream: item.audioStreamId })) });
+        const tracks = (state: StudioTranscriptionState) => JSON.stringify(state.drafts.map(item => ({ id: item.id, stream: item.audioStreamId })));
+        const signature = tracks(selected);
         const sessionId = ctx.sessionId;
         const fileNames = selected.drafts.slice(0, 5).map(item => safeText(item.displayName, 120)).join(", ");
         const modelLabel = plan.mode === "japanese_asmr" ? JAPANESE_ASMR_MODEL_ID : plan.config.modelId;
@@ -350,14 +359,12 @@ export const modernAgentTools = {
               error: controller.getState().drafts.find(current => current.id === ownedIds[index])?.error ?? error }))) });
             if (!useAgentStore.getState().hasSession(sessionId)) return notAdmitted("agent_session_changed");
             const current = controller.getState();
-            if (signature !== JSON.stringify({ mode: plan.mode, config: current.config, automatic: current.autoTranslation,
-              drafts: current.drafts.map(item => ({ id: item.id, stream: item.audioStreamId })) })) return notAdmitted("studio_transcription_draft_changed");
-            const currentReadiness = getTranscriptionReadiness(current, plan.mode);
+            if (snapshot !== transcriptionSnapshot(current) || signature !== tracks(current)) return notAdmitted("studio_transcription_draft_changed");
+            const currentReadiness = controller.batchReadiness(batch);
             if (!currentReadiness.canEnqueue || currentReadiness.readyCount !== ownedIds.length) return notAdmitted("studio_transcription_not_ready");
             // Japanese/ASMR results with ranges to check go on to translation and export as any other result: this
             // tool never holds the automatic steps (that is the page's own setting for the user's own batches).
-            const admission = await controller.enqueue({ expectedDraftIds: ownedIds, autoExport: exportSpec ?? null, mode: plan.mode, holdOnReview: false });
-            restoreAutomatic();
+            const admission = await controller.enqueue({ expectedDraftIds: ownedIds, autoExport: exportSpec ?? null, mode: plan.mode, holdOnReview: false, batch });
             if (admission && (input.translation || exportSpec)) watchStudioPipeline({ sessionId, taskIds: admission.tasks.map(item => item.taskId),
               translate: !!input.translation, exportFiles: !!exportSpec, removeAfterExport: !!exportSpec?.removeAfterExport });
             if (!admission) {

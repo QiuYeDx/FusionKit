@@ -5,10 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { expect as uiExpect, type ElectronApplication, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ARTIFACTS, agentMediaAvailable, codecsOf, freePort, launchApp, makeClip, shot } from './support/agentMedia';
+import { ARTIFACTS, agentMediaAvailable, codecsOf, defaultCompression, freePort, launchApp, makeClip, shot } from './support/agentMedia';
 
 /**
- * An external agent over MCP and this Mac's real engine (V-AGENT-02-2): inspect, compress, poll and get
+ * An external agent over MCP and the platform's real engine (V-AGENT-02-2): inspect, compress, poll and get
  * the output path; the dialog, its session allowance, a refusal, an overwrite per trust level, a cancel,
  * and the user's own items left alone.
  */
@@ -35,7 +35,10 @@ describe.runIf(agentMediaAvailable)('external agents convert media', () => {
       const { page, errors, look, resize, trashed } = opened;
       await look('zh', 'light');
       const port = await freePort();
-      const set = (update: Record<string, unknown>) => page.evaluate(update => window.externalAgent.updateSettings(update as never), update);
+      const set = (update: Record<string, unknown>) => page.evaluate(update => {
+        if (!window.externalAgent) throw new Error('External agent preload unavailable');
+        return window.externalAgent.updateSettings(update as never);
+      }, update);
       const enabled = await set({ enabled: true, port }) as { value: { token: string } };
       agent = new Client({ name: 'claude-code', version: '1.0.0' });
       await agent.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${enabled.value.token}` } } }));
@@ -58,8 +61,9 @@ describe.runIf(agentMediaAvailable)('external agents convert media', () => {
       // Compress: the dialog says what was checked, refusing leaves nothing behind.
       const compress = { task: 'compress', paths: [clip], quality: 'size', maxShortSide: 720 };
       const declined = call(client, 'start_media_conversion', compress);
-      await uiExpect(dialog(page)).toContainText('claude-code 请求转换音视频');
-      await uiExpect(dialog(page)).toContainText('压缩 1 个视频：体积优先，HEVC，最高 720p。输出保存在各自原文件旁。');
+      await uiExpect(dialog(page)).toContainText('claude-code 请求转换音视频', { timeout: 60_000 });
+      const { codec, label } = await defaultCompression(page);
+      await uiExpect(dialog(page)).toContainText(`压缩 1 个视频：体积优先，${label}，最高 720p。输出保存在各自原文件旁。`);
       await uiExpect(page.getByTestId('external-agent-confirm-items')).toContainText(clip);
       await shot(page, 'external-01-compress-zh-light-1280');
       await page.locator('#external-agent-confirm-decline').click();
@@ -71,12 +75,12 @@ describe.runIf(agentMediaAvailable)('external agents convert media', () => {
       await page.getByRole('checkbox').click();
       await allow(page).click();
       const { value } = await started;
-      expect(value).toMatchObject({ tasks: [{ path: clip }], settings: { task: 'compress', quality: 'size', codec: 'hevc' } });
+      expect(value).toMatchObject({ tasks: [{ path: clip }], settings: { task: 'compress', quality: 'size', codec } });
       const compressed = await ended(value.tasks[0].taskId);
       const output = path.join(media, '旅行 片段-compressed.mp4');
       expect(compressed).toMatchObject({ status: 'succeeded', startedBy: 'agent', path: clip, outputs: [{ path: output }] });
       expect(compressed.outputBytes).toBeLessThan(compressed.sourceBytes);
-      expect(codecsOf(output)).toEqual(['hevc', 'aac']);
+      expect(codecsOf(output)).toEqual([codec, 'aac']);
 
       // Allowed for this connection: convert and extract run without asking.
       const mkv = { task: 'convert', format: 'mkv', paths: [clip] };
@@ -94,11 +98,24 @@ describe.runIf(agentMediaAvailable)('external agents convert media', () => {
       await writeFile(mkvFile, 'old');
       await look('en', 'dark'); await resize(900, 640);
       const overwriting = call(client, 'start_media_conversion', { ...mkv, conflict: 'overwrite' });
-      await uiExpect(page.getByTestId('external-agent-confirm-replaces')).toContainText(/1 existing file will be replaced; the old one goes to the Trash first:\s*旅行 片段\.mkv/);
+      await uiExpect(page.getByTestId('external-agent-confirm-replaces')).toContainText(/1 existing file will be replaced; the old one goes to the (Trash|Recycle Bin) first:\s*旅行 片段\.mkv/);
+      await page.getByTestId('agent-replacement-details').locator('summary').click();
+      await uiExpect(page.getByTestId('agent-replacement-paths').locator('li')).toHaveText([mkvFile]);
       await uiExpect(page.getByRole('checkbox')).toHaveCount(0);
       await shot(page, 'external-02-overwrite-en-dark-900');
       await allow(page).click();
       expect(await ended((await overwriting).value.tasks[0].taskId)).toMatchObject({ outputs: [{ path: mkvFile, replacedExisting: true }] });
+      expect(await trashed()).toEqual([mkvFile]);
+
+      // Another editor saves under the name shown by a pending overwrite. That new file is not approved.
+      const changed = call(client, 'start_media_conversion', { ...mkv, conflict: 'overwrite' });
+      await uiExpect(page.getByTestId('external-agent-confirm-replaces')).toBeVisible();
+      await writeFile(mkvFile, 'saved while reviewing');
+      await allow(page).click();
+      const protectedOutput = await ended((await changed).value.tasks[0].taskId);
+      expect(protectedOutput).toMatchObject({ status: 'succeeded', outputs: [{ path: path.join(media, '旅行 片段 (1).mkv') }] });
+      expect(protectedOutput.outputs[0].replacedExisting).toBeUndefined();
+      expect(await readFile(mkvFile, 'utf8')).toBe('saved while reviewing');
       expect(await trashed()).toEqual([mkvFile]);
 
       // Losses are listed before the start.
@@ -128,7 +145,7 @@ describe.runIf(agentMediaAvailable)('external agents convert media', () => {
       await set({ trust: 'read_only' });
       expect((await call(client, 'start_media_conversion', compress)).error).toBe('read_only');
       expect((await call(client, 'cancel_media_task', { taskId })).error).toBe('read_only');
-      expect((await call(client, 'get_media_tasks')).value.total).toBe(6);
+      expect((await call(client, 'get_media_tasks')).value.total).toBe(7);
 
       // The page shows the agent's tasks, and the activity page what was done.
       await look('zh', 'light'); await resize(1280, 860);
@@ -136,7 +153,7 @@ describe.runIf(agentMediaAvailable)('external agents convert media', () => {
       await uiExpect(page.getByText('旅行 片段.mp4').first()).toBeVisible();
       await shot(page, 'external-04-queue-zh-light-1280');
       await page.evaluate(() => { location.hash = '/external-agent'; });
-      await uiExpect(page.getByText('压缩 1 个视频（体积优先，HEVC，最高 720p）').first()).toBeVisible();
+      await uiExpect(page.getByText(`压缩 1 个视频（体积优先，${label}，最高 720p）`).first()).toBeVisible();
       await shot(page, 'external-05-activity-zh-light-1280');
       expect(Buffer.compare(await readFile(clip), original)).toBe(0);
       expect(errors).toEqual([]);

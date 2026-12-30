@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './support/desktopEnvironment';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -24,9 +25,9 @@ async function launch(profile: string, env: Record<string, string | undefined>, 
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${profile}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
     cwd: process.cwd(),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, VITE_DEV_SERVER_URL: '', NODE_ENV: 'test',
+    env: desktopEnvironment({
       FUSIONKIT_TEST_UPDATE_SOURCES: undefined, FUSIONKIT_TEST_UPDATE_PLATFORM: undefined, FUSIONKIT_TEST_UPDATE_INSTALL_TIMEOUT_MS: undefined,
-      FUSIONKIT_TEST_ONBOARDING: undefined, ...env },
+      FUSIONKIT_TEST_ONBOARDING: undefined, ...env }),
   });
   await app.context().route(/CHANGELOG\.md/, route => look.changelog === 'unreachable'
     ? route.abort('connectionrefused')
@@ -229,11 +230,12 @@ describe.skipIf(skip)('update dialog', () => {
       await uiExpect(page.getByTestId('update-mac-dmg')).toHaveAttribute('href', 'https://github.com/QiuYeDx/FusionKit/releases/download/v9.9.9/FusionKit_9.9.9_arm64.dmg');
       await uiExpect(page.getByTestId('update-mac-mirror')).toHaveAttribute('href', 'https://ghfast.top/https://github.com/QiuYeDx/FusionKit/releases/download/v9.9.9/FusionKit_9.9.9_arm64.dmg');
       await uiExpect(page.getByTestId('update-mac-note')).toContainText('隐私与安全性');
-      // Quit first, replace, and the one command for "is damaged", ready to copy.
+      // Quit first, verify the source, and keep advanced steps out of the update prompt.
       await uiExpect(page.getByTestId('update-mac-note')).toContainText('选“退出”');
       await uiExpect(page.getByTestId('update-mac-note')).toContainText('已损坏');
-      await uiExpect(page.getByTestId('update-mac-command')).toHaveText('xattr -dr com.apple.quarantine /Applications/FusionKit.app');
-      await uiExpect(page.getByTestId('update-mac-copy')).toBeVisible();
+      await uiExpect(page.getByTestId('update-mac-note')).toContainText('未经 Apple 公证');
+      await uiExpect(page.getByTestId('update-mac-note')).not.toContainText('xattr');
+      await uiExpect(page.getByTestId('update-mac-help')).toBeVisible();
       await uiExpect(page.getByTestId('update-download')).toHaveCount(0);
       expect(await noHorizontalOverflow(page)).toBe(true);
       await shot(page, '06-mac-light-786x540');

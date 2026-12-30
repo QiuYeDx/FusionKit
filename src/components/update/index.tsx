@@ -32,10 +32,11 @@ import {
 import { LATEST_RELEASE_URL, type AppUpdateError, type AppUpdateState } from '@/app-update/contract'
 import { settingPath } from '@/pages/Setting/settingNavigation'
 import useOnboardingStore from '@/store/useOnboardingStore'
+import { useCaptureActive } from '@/services/audio-recorder/controller'
+import { UpdateRequests } from './update-requests'
 import { showToast } from '@/utils/toast'
 import { useChangelog, type ChangelogEntry } from './useChangelog'
 import {
-  MAC_QUARANTINE_COMMAND,
   UPDATE_HELP_PATH,
   UPDATE_MAC_HELP_PATH,
   formatUpdateBytes,
@@ -106,16 +107,23 @@ const Update = ({
   const openedByItselfRef = useRef(false)
   /** Something to show came up while the welcome wizard was open. */
   const deferredRef = useRef(false)
+  const [requests] = useState(() => new UpdateRequests())
+  const [commandUncertain, setCommandUncertain] = useState(false)
+  const checkRef = useRef(0)
+  const captureActive = useCaptureActive()
+  const captureRef = useRef(captureActive)
+  captureRef.current = captureActive
+  const wizardOpen = useOnboardingStore(state => state.open)
 
   useEffect(() => { modalOpenRef.current = modalOpen }, [modalOpen])
 
   const changeModalOpen = useCallback((open: boolean) => {
-    if (!open) openedByItselfRef.current = false
+    if (!open) { openedByItselfRef.current = false; deferredRef.current = false }
     setModalOpen(open)
   }, [])
 
   const showByItself = useCallback(() => {
-    if (useOnboardingStore.getState().open) {
+    if (useOnboardingStore.getState().open || captureRef.current) {
       deferredRef.current = true
       return
     }
@@ -123,10 +131,9 @@ const Update = ({
     setModalOpen(true)
   }, [])
 
-  // The wizard comes first: what the app opened by itself steps aside and comes back after it.
-  useEffect(() => useOnboardingStore.subscribe((next, previous) => {
-    if (next.open === previous.open) return
-    if (next.open) {
+  // An automatic dialog can wait for the welcome wizard and live audio capture. Manual checks still answer.
+  useEffect(() => {
+    if (wizardOpen || captureActive) {
       if (modalOpenRef.current && openedByItselfRef.current) {
         deferredRef.current = true
         openedByItselfRef.current = false
@@ -137,7 +144,7 @@ const Update = ({
       openedByItselfRef.current = true
       setModalOpen(true)
     }
-  }), [])
+  }, [wizardOpen, captureActive])
 
   const triggerText = useMemo(() => {
     return triggerLabel ?? t('common:action.check_update')
@@ -152,16 +159,23 @@ const Update = ({
   }, [])
 
   const checkUpdate = useCallback(async (source: 'manual' | 'auto' = 'manual') => {
+    if (source === 'auto' && checkRef.current > 0) return
+    const check = ++checkRef.current
     setChecking(true)
     emitUpdateStatus(true, source)
     setRequestError(undefined)
     try {
       if (!api) throw new Error('window.appUpdate is not available')
-      const result = await api.check({ manual: source === 'manual' })
+      const response = await requests.request(() => api.check({ manual: source === 'manual' }))
+      if (response.kind === 'superseded') return
+      if (response.kind === 'failure') throw response.error
+      const result = response.state
+      setCommandUncertain(false)
       phaseRef.current = result.phase
       setState(result)
       // Launch checks stay quiet unless there is something new.
       if (source === 'manual') {
+        deferredRef.current = false
         openedByItselfRef.current = false
         setModalOpen(true)
       } else if (result.phase === 'available') {
@@ -174,10 +188,12 @@ const Update = ({
         setModalOpen(true)
       }
     } finally {
-      setChecking(false)
-      emitUpdateStatus(false, source)
+      if (check === checkRef.current) {
+        setChecking(false)
+        emitUpdateStatus(false, source)
+      }
     }
-  }, [api, emitUpdateStatus, showByItself])
+  }, [api, emitUpdateStatus, showByItself, requests])
 
   useEffect(() => {
     if (!api) return
@@ -185,6 +201,9 @@ const Update = ({
     let pushed = false
     const stop = api.onState(next => {
       pushed = true
+      requests.observe(next)
+      setCommandUncertain(false)
+      setRequestError(undefined)
       const previous = phaseRef.current
       phaseRef.current = next.phase
       setState(next)
@@ -192,15 +211,29 @@ const Update = ({
       if (previous === 'downloading' && (next.phase === 'downloaded' || next.phase === 'error') && !modalOpenRef.current) showByItself()
     })
     // A state pushed meanwhile is newer than the one asked for.
-    void api.getState().then(next => { if (active && !pushed) { phaseRef.current = next.phase; setState(next) } }).catch(() => undefined)
-    return () => { active = false; stop() }
-  }, [api, showByItself])
+    void requests.request(() => api.getState()).then(reply => {
+      if (active && !pushed && reply.kind === 'state') { phaseRef.current = reply.state.phase; setState(reply.state) }
+    })
+    return () => { active = false; requests.invalidate(); stop() }
+  }, [api, showByItself, requests])
+
+  // A lost IPC reply does not tell us whether an installer started. Read back state instead of replaying the action.
+  const runCommand = useCallback(async (command: 'download' | 'cancelDownload' | 'install' | 'restart' | 'getState') => {
+    if (!api || (captureRef.current && (command === 'install' || command === 'restart'))) return
+    const response = await requests.request(() => api[command]())
+    if (response.kind === 'superseded') return
+    if (response.kind === 'failure') { setCommandUncertain(true); return }
+    setCommandUncertain(false)
+    phaseRef.current = response.state.phase
+    setState(response.state)
+  }, [api, requests])
 
   useEffect(() => {
     const manualCheckHandler = () => {
       void checkUpdate('manual')
     }
     const openHandler = () => {
+      deferredRef.current = false
       setRequestError(undefined)
       openedByItselfRef.current = false
       setModalOpen(true)
@@ -257,13 +290,13 @@ const Update = ({
       return
     }
     if (action === 'restart_app') {
-      void api?.restart().then(setState)
+      void runCommand('restart')
       return
     }
     if (failure.during === 'check') void checkUpdate('manual')
-    else if (failure.during === 'download') void api?.download().then(setState)
-    else void api?.install().then(setState)
-  }, [api, changeModalOpen, checkUpdate, mirrorDownloadUrl, navigate, openHelp, state?.releaseUrl])
+    else if (failure.during === 'download') void runCommand('download')
+    else void runCommand('install')
+  }, [changeModalOpen, checkUpdate, mirrorDownloadUrl, navigate, openHelp, runCommand, state?.releaseUrl])
 
   const releaseUrl = state?.releaseUrl ?? LATEST_RELEASE_URL
   const phase = requestError ? 'error' : state?.phase ?? 'idle'
@@ -285,7 +318,14 @@ const Update = ({
         </ScrollableDialogHeader>
         <ScrollableDialogContent>
           <div data-testid="update-dialog" data-phase={phase} data-install-mode={state?.installMode} data-trust={state?.manifestTrust} className="space-y-4">
-            {state?.installMode === 'unsupported' && !requestError ? (
+            {commandUncertain && !requestError ? (
+              <div role="alert" data-testid="update-command-uncertain" className="space-y-3 text-sm">
+                <p>{t('common:update.command_uncertain')}</p>
+                <Button variant="outline" size="sm" onClick={() => void runCommand('getState')}>
+                  <RotateCcw />{t('common:update.refresh_state')}
+                </Button>
+              </div>
+            ) : state?.installMode === 'unsupported' && !requestError ? (
               <div data-testid="update-dev-build" className="flex flex-col items-center justify-center py-6 text-center space-y-3">
                 <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
                   <Info className="w-6 h-6 text-muted-foreground" />
@@ -302,7 +342,11 @@ const Update = ({
               <>
                 <VersionCard state={state} />
                 {manualOnly && <UnverifiedUpdateNote onHelp={() => openHelp(UPDATE_HELP_PATH)} />}
-                {error && <UpdateErrorGuide error={error} mirrorDownload={!!mirrorDownloadUrl} onAction={runGuideAction} />}
+                {captureActive && (state.phase === 'downloaded' || error?.during === 'install') &&
+                  <p role="status" className="text-xs leading-5 text-muted-foreground" data-testid="update-recording">
+                    {t('common:update.finish_recording')}
+                  </p>}
+                {error && <UpdateErrorGuide error={error} mirrorDownload={!!mirrorDownloadUrl} onAction={runGuideAction} blockRestart={captureActive} />}
                 {state.phase === 'downloading' && <DownloadProgress state={state} />}
                 {state.phase === 'downloaded' && (
                   <div data-testid="update-downloaded" className="flex items-start gap-2.5 rounded-smooth-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2.5">
@@ -345,16 +389,17 @@ const Update = ({
           </div>
         </ScrollableDialogContent>
         {/* A failure brings its own next steps (retry, release page) in the guide. */}
-        {showRelease && state && state.phase !== 'error' && (
+        {showRelease && state && state.phase !== 'error' && !commandUncertain && (
           <ScrollableDialogFooter className="flex flex-wrap items-center justify-end gap-2">
             <ReleaseActions
               state={state}
               releaseUrl={releaseUrl}
               manualOnly={manualOnly}
               onCheckAgain={() => { void checkUpdate('manual') }}
-              onDownload={() => { void api?.download().then(setState) }}
-              onCancel={() => { void api?.cancelDownload().then(setState) }}
-              onInstall={() => { void api?.install().then(setState) }}
+              blockRestart={captureActive}
+              onDownload={() => { void runCommand('download') }}
+              onCancel={() => { void runCommand('cancelDownload') }}
+              onInstall={() => { void runCommand('install') }}
               onLater={() => changeModalOpen(false)}
             />
           </ScrollableDialogFooter>
@@ -425,7 +470,8 @@ function DownloadProgress({ state }: { state: AppUpdateState }) {
   )
 }
 
-function ReleaseActions({ state, releaseUrl, manualOnly, onCheckAgain, onDownload, onCancel, onInstall, onLater }: {
+function ReleaseActions({ state, releaseUrl, manualOnly, blockRestart, onCheckAgain, onDownload, onCancel, onInstall, onLater }: {
+  blockRestart: boolean
   state: AppUpdateState
   releaseUrl: string
   /** Windows, update information only one mirror vouched for: links to download by hand, no in-app download. */
@@ -510,7 +556,7 @@ function ReleaseActions({ state, releaseUrl, manualOnly, onCheckAgain, onDownloa
         <Button variant="outline" size="sm" onClick={onLater} disabled={installing} data-testid="update-later">
           {t('common:update.later')}
         </Button>
-        <Button size="sm" className="gap-1.5" onClick={onInstall} disabled={installing} data-testid="update-install">
+        <Button size="sm" className="gap-1.5" onClick={onInstall} disabled={installing || blockRestart} data-testid="update-install">
           {installing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
           {t('common:update.install_now')}
         </Button>
@@ -562,37 +608,25 @@ function UnverifiedUpdateNote({ onHelp }: { onHelp: () => void }) {
   )
 }
 
-/** macOS: how to replace the app, and the one command for "is damaged", ready to copy. */
+/** The update dialog covers the usual path. Troubleshooting belongs in the help page. */
 function MacUpdateNote({ onHelp }: { onHelp: () => void }) {
   const { t } = useTranslation()
-  const copy = () => {
-    navigator.clipboard.writeText(MAC_QUARANTINE_COMMAND)
-      .then(() => showToast(t('common:update.mac_command_copied'), 'success'))
-      .catch(() => showToast(t('common:error.copy_failed'), 'error'))
-  }
   return (
     <div data-testid="update-mac-note" className="flex items-start gap-2 rounded-smooth-lg border bg-muted/30 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
       <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <p className="[overflow-wrap:anywhere]">{t('common:update.mac_note')}</p>
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <code data-testid="update-mac-command" className="min-w-0 select-all rounded-smooth-md bg-muted px-2 py-1 font-mono text-[11px] leading-4 text-foreground [overflow-wrap:anywhere]">
-            {MAC_QUARANTINE_COMMAND}
-          </code>
-          <Button type="button" variant="ghost" size="xs" onClick={copy} className="text-muted-foreground" data-testid="update-mac-copy">
-            <Copy />{t('common:update.mac_copy_command')}
-          </Button>
-          <Button type="button" variant="ghost" size="xs" onClick={onHelp} className="text-muted-foreground" data-testid="update-mac-help">
-            <CircleHelp />{t('common:update.open_help')}
-          </Button>
-        </div>
+      <div className="min-w-0 flex-1 space-y-1.5 [overflow-wrap:anywhere]">
+        <p>{t('common:update.mac_note')}</p>
+        <p>{t('common:update.mac_verify')}</p>
+        <Button type="button" variant="outline" size="xs" onClick={onHelp} data-testid="update-mac-help">
+          <CircleHelp />{t('common:update.open_help')}
+        </Button>
       </div>
     </div>
   )
 }
 
-/** Why the update failed, what to do next (with buttons), and the technical detail to copy. */
-function UpdateErrorGuide({ error, mirrorDownload, onAction }: {
+function UpdateErrorGuide({ error, mirrorDownload, onAction, blockRestart = false }: {
+  blockRestart?: boolean
   error: AppUpdateError
   mirrorDownload: boolean
   onAction: (action: UpdateGuideAction, error: AppUpdateError) => void
@@ -622,6 +656,7 @@ function UpdateErrorGuide({ error, mirrorDownload, onAction }: {
             const Icon = GUIDE_ICONS[action]
             return (
               <Button key={action} type="button" variant="outline" size="xs" data-action={action} onClick={() => onAction(action, error)}
+                disabled={blockRestart && (action === 'restart_app' || (error.during === 'install' && action === 'retry'))}
                 className="bg-background/80 text-foreground">
                 <Icon />{t(GUIDE_LABELS[action])}
               </Button>

@@ -66,7 +66,8 @@ describe("start_media_conversion", () => {
     for (const [level, permissions] of [["confirm_writes", undefined], ["auto", undefined], ["custom", {}], ["custom", { overwrite_files: "allow", start_media_conversion: "ask" }]] as const) {
       trust(level, permissions);
       const asking = call("start_media_conversion", overwrite);
-      expect(await decide(true), level).toMatchObject({ destructive: true, sessionGrant: false, media: { replaces: ["a-compressed.mp4"] } });
+      expect(await decide(true), level).toMatchObject({ destructive: true, sessionGrant: false,
+        media: { replaces: ["a-compressed.mp4"], replacementPaths: ["D:\\v\\a-compressed.mp4"] } });
       expect(await asking).toMatchObject({ ok: true, data: { replaced: ["a-compressed.mp4"] } });
     }
     const asked = requests().length;
@@ -129,6 +130,26 @@ const task = (change: Partial<AgentTask> = {}): AgentTask => ({ taskId: "t1", st
 const tasksAre = (...tasks: AgentTask[]) => api.agentTasks.mockResolvedValue({ ok: true, value: { status: "ok", total: tasks.length, tasks } });
 
 describe("tasks", () => {
+  it("checks the selected task again if it finishes while the user is deciding", async () => {
+    trust("confirm_writes");
+    tasksAre(task());
+    const pending = call("cancel_media_task", { taskId: "t1" });
+    await vi.waitFor(() => expect(requests().some(item => item.status === "pending")).toBe(true));
+    tasksAre(task({ state: { status: "succeeded" }, finishedAt: 9 }));
+    await decide(true);
+    expect(await pending).toMatchObject({ ok: false, error: "not_running" });
+    expect(api.agentCancel).not.toHaveBeenCalled();
+  });
+
+  it("does not start an approved conversion after overwrite permission changes", async () => {
+    trust("confirm_writes");
+    const pending = call("start_media_conversion", { ...compress, conflict: "overwrite" });
+    await vi.waitFor(() => expect(requests().some(item => item.status === "pending")).toBe(true));
+    trust("custom", { overwrite_files: "deny" });
+    await decide(true);
+    expect(await pending).toMatchObject({ ok: false, error: "not_permitted" });
+    expect(api.agentStart).not.toHaveBeenCalled();
+  });
   it("reports progress, outputs and why a task ended, with paths for agents' tasks only", async () => {
     tasksAre(task(), task({ taskId: "t2", state: { status: "succeeded" }, progress: null, finishedAt: 2, outputs: [{ fileName: "a-compressed.mp4", path: "D:\\v\\a-compressed.mp4", sizeBytes: 400, replaced: true }] }),
       task({ taskId: "t3", state: { status: "skipped", reason: "not_smaller" }, progress: null, finishedAt: 2 }),

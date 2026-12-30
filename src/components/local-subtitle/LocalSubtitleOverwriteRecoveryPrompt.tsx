@@ -78,9 +78,12 @@ export default function LocalSubtitleOverwriteRecoveryPrompt() {
     const result = await service.recover(recoveryId);
     if (result.kind !== "recovered") return;
     toast.success(t(`local_transcriber.overwrite_recovery.settled.${result.outcome}`));
-    if (service.getState().items.length === 0) setOpen(false);
+    const latest = service.getState();
+    if (latest.availability === "ready" && !latest.queryErrorCode && !latest.items.length) setOpen(false);
   }, [service, setOpen, t]);
 
+  const stale = !!state.queryErrorCode || state.availability === "unavailable" || state.availability === "blocked";
+  const checking = state.refreshing || !!state.actionRecoveryId;
   return (
     <ScrollableDialog
       open={open}
@@ -103,12 +106,23 @@ export default function LocalSubtitleOverwriteRecoveryPrompt() {
         className="min-w-0 max-w-full [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!min-w-0 [&_[data-slot=scroll-area-viewport]>div]:!w-full [&_[data-slot=scroll-area-viewport]>div]:!max-w-full"
       >
         <div data-testid="overwrite-recovery-dialog" className="min-w-0 max-w-full space-y-3">
-          {state.feedback?.kind === "error" ? <RecoveryError code={state.feedback.code} />
-            : state.queryErrorCode ? <RecoveryError code={state.queryErrorCode} /> : null}
+          {state.feedback?.kind === "error" && <RecoveryError code={state.feedback.code} />}
+          {state.feedback?.kind === "cancelled" && <p role="status" className="text-xs leading-5 text-muted-foreground">
+            {t("local_transcriber.overwrite_recovery.cancelled")}
+          </p>}
+          {stale && <div className="flex flex-wrap items-center gap-2 rounded-smooth-lg border bg-muted/30 p-3" data-testid="overwrite-recovery-stale">
+            <p role="status" className="min-w-0 flex-1 basis-48 text-xs leading-5">
+              {t(state.items.length ? "local_transcriber.overwrite_recovery.stale" : "local_transcriber.overwrite_recovery.unverified")}
+            </p>
+            <Button type="button" size="sm" variant="outline" disabled={checking} onClick={() => { service.clearFeedback(); void service.refresh(); }}
+              data-testid="overwrite-recovery-refresh"><RefreshCw className={state.refreshing ? "animate-spin" : undefined} />
+              {t("local_transcriber.overwrite_recovery.refresh")}</Button>
+          </div>}
           {state.items.length > 0 ? (
             <LocalSubtitleOverwriteRecoveryList
               items={state.items}
               actionRecoveryId={state.actionRecoveryId}
+              stale={stale}
               locale={i18n.resolvedLanguage ?? i18n.language}
               labels={{
                 itemTitle: (format) => t("local_transcriber.overwrite_recovery.item_title", { format }),
@@ -123,7 +137,7 @@ export default function LocalSubtitleOverwriteRecoveryPrompt() {
               }}
               onRecover={(recoveryId) => void recover(recoveryId)}
             />
-          ) : state.queryErrorCode ? null : (
+          ) : stale || checking ? null : (
             <p className="py-6 text-center text-sm text-muted-foreground">{t("local_transcriber.overwrite_recovery.empty_title")}</p>
           )}
         </div>
@@ -142,9 +156,10 @@ interface RecoveryListLabels {
   readonly directions: Readonly<Record<"finalize" | "rollback", string>>;
 }
 
-export function LocalSubtitleOverwriteRecoveryList({ items, actionRecoveryId, locale, labels, onRecover }: {
+export function LocalSubtitleOverwriteRecoveryList({ items, actionRecoveryId, locale, labels, onRecover, stale }: {
   readonly items: readonly LocalSubtitleOverwriteRecoveryItem[];
   readonly actionRecoveryId: string | null;
+  readonly stale?: boolean;
   readonly locale: string;
   readonly labels: RecoveryListLabels;
   readonly onRecover: (recoveryId: string) => void;
@@ -177,7 +192,7 @@ export function LocalSubtitleOverwriteRecoveryList({ items, actionRecoveryId, lo
               size="sm"
               variant="outline"
               className="shrink-0"
-              disabled={Boolean(actionRecoveryId)}
+              disabled={stale || Boolean(actionRecoveryId)}
               aria-label={`${actionLabel}, ${item.displayCode}`}
               onClick={() => onRecover(item.recoveryId)}
             >

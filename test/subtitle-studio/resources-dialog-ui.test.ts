@@ -99,6 +99,9 @@ it.runIf(enabled)('keeps local resource information and actions compact through 
         ?? { shared: true, revision: 0, busyResourceIds: [], migrationIssues: [], cleanupPending: false });
     });
     await page.getByRole('tab', { name: '转写', exact: true }).click();
+    // This controlled catalog and the assertions below exercise the standard model and Silero.
+    await page.getByTestId('studio-transcription-standard').click();
+    await uiExpect(page.locator('#studio-transcription-pipeline')).toContainText(t.pipeline_standard);
     const manage = page.getByTestId('studio-transcription-manage-resources');
     await manage.click();
     const dialog = page.locator('.studio-transcription-resource-dialog');
@@ -262,6 +265,9 @@ it.runIf(enabled)('repairs the Microsoft runtime, then prepares the recommended 
         ?? { shared: true, revision: 0, busyResourceIds: [], migrationIssues: [], cleanupPending: false });
     });
     await page.getByRole('tab', { name: '转写', exact: true }).click();
+    // This controlled catalog and the assertions below exercise the standard model and Silero.
+    await page.getByTestId('studio-transcription-standard').click();
+    await uiExpect(page.locator('#studio-transcription-pipeline')).toContainText(t.pipeline_standard);
     const installs = async () => (await control(app!, { operation: 'snapshot' })).traces.filter(trace => trace.operation === 'install-resource').map(trace => (trace.detail as { resourceId: string }).resourceId);
 
     // The workspace says what is missing before anything is downloaded, and why the device is the CPU.
@@ -395,6 +401,9 @@ it.runIf(enabled)('recommends the NVIDIA pack but asks for a driver update first
     });
     await page.reload(); await ready(page);
     await page.getByRole('tab', { name: '转写', exact: true }).click();
+    // This controlled catalog and the assertions below exercise the standard model and Silero.
+    await page.getByTestId('studio-transcription-standard').click();
+    await uiExpect(page.locator('#studio-transcription-pipeline')).toContainText(t.pipeline_standard);
     // Nothing is missing, so no runtime banner; the device choice says the driver is old.
     await uiExpect(page.getByTestId('studio-transcription-vc-runtime')).toHaveCount(0);
     await uiExpect(page.getByTestId('studio-transcription-device-hint')).toHaveText(t.device_hint_driver_old);

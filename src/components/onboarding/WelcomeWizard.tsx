@@ -25,6 +25,7 @@ import {
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ApiKeyInput } from "@/components/model-setup/ApiKeyInput";
 import { ConnectionTestStatus, type ConnectionTestState } from "@/components/model-setup/ConnectionTestStatus";
 import { ModelProfileDialog } from "@/pages/Setting/components/ModelProfileDialog";
@@ -32,6 +33,9 @@ import { settingPath } from "@/pages/Setting/settingNavigation";
 import { studioNavigationPath, studioResourcesPath } from "@/pages/Tools/Subtitle/SubtitleStudio/navigation";
 import { VcRuntimeNotice } from "@/components/system-setup/VcRuntimeNotice";
 import { getLocalPreparation, type LocalPreparationState } from "@/services/subtitle-studio/local-preparation";
+import { getStudioTranscriptionController } from "@/services/subtitle-studio/transcription-controller";
+import { DEFAULT_STUDIO_TRANSCRIPTION_MODE, type StudioTranscriptionMode } from "@/subtitle-studio/transcription/japanese-asmr-contract";
+import { useStudioPreferences } from "@/store/tools/subtitle-studio/preferences";
 import {
   DEEPSEEK_API_KEYS_URL,
   DEEPSEEK_TOP_UP_URL,
@@ -82,8 +86,10 @@ type LocalPreparation = "none" | "started";
  * (the same run as "One-click prepare" in Subtitle Studio's resource manager), after the VC++
  * runtime check on Windows. The done page follows its progress.
  */
-function prepareLocalTranscription(): LocalPreparation {
-  void getLocalPreparation().start({ origin: "wizard" });
+function prepareLocalTranscription(mode: StudioTranscriptionMode): LocalPreparation {
+  const controller = getStudioTranscriptionController();
+  if (controller.getState().mode !== mode) controller.setMode(mode);
+  void getLocalPreparation().start({ origin: "wizard", mode });
   return "started";
 }
 
@@ -110,6 +116,11 @@ export function WelcomeWizard() {
   const [external, setExternal] = useState(false);
   const preparationRun = getLocalPreparation();
   const preparation = useSyncExternalStore(preparationRun.subscribe, preparationRun.getState);
+  const savedMode = useStudioPreferences(state => state.transcription.mode);
+  const [chosenMode, setChosenMode] = useState<StudioTranscriptionMode>();
+  const preparing = preparationRun.busy || preparation.phase === "runtime_needed";
+  const localMode = preparing ? preparation.mode : chosenMode ?? savedMode ?? DEFAULT_STUDIO_TRANSCRIPTION_MODE;
+  const asmr = localMode === "japanese_asmr";
   const testRun = useRef(0);
   const testInFlight = useRef(false);
 
@@ -159,6 +170,7 @@ export function WelcomeWizard() {
     setApiKey(resume?.apiKey ?? "");
     setTest({ status: "idle" });
     setLocalPreparation("none");
+    setChosenMode(undefined);
     setExternal(false);
     if (resume?.otherService) setOtherServiceOpen(true);
   }, [open]);
@@ -383,14 +395,25 @@ export function WelcomeWizard() {
 
             {step === "local" && (
               <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="welcome-local-mode">{t("studio:transcription.pipeline")}</Label>
+                  <Select value={localMode} disabled={preparing} onValueChange={value => setChosenMode(value === "japanese_asmr" ? value : "standard")}>
+                    <SelectTrigger id="welcome-local-mode" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="standard">{t("studio:transcription.pipeline_standard")}</SelectItem>
+                      <SelectItem value="japanese_asmr">{t("studio:transcription.pipeline_asmr")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs leading-5 text-muted-foreground">{t("common:onboarding.local.mode_hint")}</p>
+                </div>
                 <dl className="grid gap-2 rounded-smooth-lg border bg-card p-3 text-xs leading-5">
                   <div className="flex items-start justify-between gap-3">
                     <dt className="text-muted-foreground">{t("common:onboarding.local.model")}</dt>
-                    <dd className="text-right">{t("common:onboarding.local.model_value")}</dd>
+                    <dd className="text-right">{t(asmr ? "common:onboarding.local.asmr_model" : "common:onboarding.local.model_value")}</dd>
                   </div>
                   <div className="flex items-start justify-between gap-3">
                     <dt className="text-muted-foreground">{t("common:onboarding.local.vad")}</dt>
-                    <dd className="text-right">{t("common:onboarding.local.vad_value")}</dd>
+                    <dd className="text-right">{t(asmr ? "common:onboarding.local.asmr_vad" : "common:onboarding.local.vad_value")}</dd>
                   </div>
                   {freeBytes !== null && (
                     <div className="flex items-start justify-between gap-3" data-testid="welcome-free-space">
@@ -484,8 +507,8 @@ export function WelcomeWizard() {
                 <Button type="button" variant="ghost" data-testid="welcome-local-later" onClick={() => setStep("done")}>
                   {t("common:onboarding.local.later")}
                 </Button>
-                <Button type="button" data-testid="welcome-local-prepare" onClick={() => { setLocalPreparation(prepareLocalTranscription()); setStep("done"); }}>
-                  <HardDrive />{t("common:onboarding.local.prepare")}
+                <Button type="button" data-testid="welcome-local-prepare" onClick={() => { setLocalPreparation(preparing ? "started" : prepareLocalTranscription(localMode)); setStep("done"); }}>
+                  <HardDrive />{t(preparing ? "common:onboarding.local.view_progress" : "common:onboarding.local.prepare")}
                 </Button>
               </>
             )}
@@ -522,7 +545,10 @@ function LocalPreparationCard({ state, onOpen }: { state: LocalPreparationState;
         <VcRuntimeNotice
           testId="welcome-vc-runtime"
           description={t("common:onboarding.done.prepare_runtime")}
-          onRepaired={() => void getLocalPreparation().start({ origin: "wizard" })}
+          onRepaired={() => {
+            const current = getLocalPreparation();
+            if (current.getState() === state) void current.start({ origin: "wizard", mode: state.mode });
+          }}
         />
         <button
           type="button"

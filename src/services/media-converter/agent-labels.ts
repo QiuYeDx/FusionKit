@@ -2,6 +2,30 @@ import type { AgentLoss, AgentPlan, ConversionSettings } from '@/media-converter
 import { AUDIO_FORMATS } from '@/media-converter/contract';
 import { isMacConverter } from '@/pages/Tools/Media/MediaConverter/labels';
 
+export interface MediaConfirmation {
+  losses: MediaLossCount[];
+  replaces: string[];
+  /** For local display only. Execution always uses the main process plan. */
+  replacementPaths?: string[];
+}
+
+export function mediaConfirmation(plan: Pick<AgentPlan, 'files' | 'directory'>): MediaConfirmation {
+  const replaces: string[] = [], replacementPaths: string[] = [];
+  for (const file of plan.files) {
+    if (!file.replaces.length) continue;
+    const source = plan.directory ?? file.path;
+    const separator = source.startsWith('/') || !source.includes('\\') ? '/' : '\\';
+    const prefix = plan.directory === null
+      ? file.path.slice(0, file.path.lastIndexOf(separator) + 1)
+      : source.endsWith(separator) ? source : source + separator;
+    for (const name of file.replaces) {
+      replaces.push(name);
+      replacementPaths.push(prefix + name);
+    }
+  }
+  return { losses: countLosses(plan), replaces, ...(replacementPaths.length ? { replacementPaths } : {}) };
+}
+
 /** A translate function; keys carry their namespace. */
 type T = (key: string, options?: Record<string, unknown>) => string;
 

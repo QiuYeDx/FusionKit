@@ -29,7 +29,7 @@ export interface TestUpdateSetup {
 }
 
 /** The local sources a UI test asked for, or undefined (always for an installed build). */
-export function resolveTestUpdateSetup(env: NodeJS.ProcessEnv, options: { packaged: boolean }): TestUpdateSetup | undefined {
+export function resolveTestUpdateSetup(env: Readonly<Record<string, string | undefined>>, options: { packaged: boolean }): TestUpdateSetup | undefined {
   if (env.NODE_ENV !== 'test' || options.packaged) return undefined;
   const raw = env[TEST_UPDATE_SOURCES_ENV];
   if (!raw) return undefined;

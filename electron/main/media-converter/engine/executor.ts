@@ -548,6 +548,7 @@ export class MediaConversionExecutor implements MediaExecutor {
       try {
         result = await this.#outputs.publish(partial, {
           owner: item.owners[index], baseName: target.baseName, extension: target.extension, conflict: this.#conflict(job, target), inputs: job.inputPaths,
+          agentReplacements: job.agentReplacements,
         });
       } catch (error) {
         // The checks of the start are repeated at the publish (an input or a too long name); anything else could not put the file in place.

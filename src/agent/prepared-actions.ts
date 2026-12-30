@@ -2,7 +2,7 @@ import { create } from "zustand";
 import useAgentStore from "@/store/agent/useAgentStore";
 import { onSessionRemoved } from "./turn-context";
 import type { AgentCapabilityKey } from "./capability-catalog";
-import type { MediaLossCount } from "@/services/media-converter/agent-labels";
+import type { MediaConfirmation } from "@/services/media-converter/agent-labels";
 import type { ProposalCounts, ProposalItem } from "@/translation-knowledge/proposal";
 
 export interface PreparedActionResult { success: boolean; data?: unknown; error?: string }
@@ -27,7 +27,7 @@ export interface PreparedAction {
   /** A translation materials change: what the card lists. Confirming saves it, enabled at once. */
   knowledge?: PreparedKnowledgeChanges;
   /** A media conversion: what it loses, and the files it replaces (moved to the recycle bin or Trash first). */
-  media?: { losses: MediaLossCount[]; replaces: string[] };
+  media?: MediaConfirmation;
   status: "ready" | "running" | "completed" | "failed" | "dismissed";
   updatedAt?: number;
   error?: string;

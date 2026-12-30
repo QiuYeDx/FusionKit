@@ -152,6 +152,7 @@
   "agent_response_incomplete": "モデルの応答が正常に終了しなかったため、後続の操作を停止しました。",
   "agent_context_trimmed": "コンテキストの上限に合わせて以前の会話を省略しました。全記録は引き続きエクスポートできます。",
   "agent_no_profile": "まず設定で Agent が使用するモデルを構成してください。",
+  "restore_question": "入力欄に戻して編集",
   "agent_retry_prompt": "さきほど終わらなかったところから続けてください。",
   "agent_call_error": "呼び出しエラー：{{error}}",
   "result_submitted": "タスクキューに追加しました",

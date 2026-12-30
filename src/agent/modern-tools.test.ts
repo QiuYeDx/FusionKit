@@ -17,7 +17,6 @@ vi.mock("@/services/subtitle-studio/transcription-controller", () => ({
   getStudioTranscriptionController: () => mocks.controller,
   effectiveTranscriptionConfig: (state: any) => state.mode !== "japanese_asmr" ? state.config : { ...state.config, mode: "japanese_asmr", modelId: "anime-whisper-q8_0",
     language: "ja", taskMode: "transcribe", vadEnabled: true, windowStrategy: "fixed_v1", advanced: { beamSize: 5, temperature: 0, vadMinSilenceMs: 500, maxCueDurationMs: 7000, maxCueChars: 84, maxLineChars: 42 } },
-  getTranscriptionReadiness: (state: any) => ({ canEnqueue: !state.readinessReason && state.drafts.length > 0 && state.drafts.every((draft: any) => draft.status === "ready"), readyCount: state.drafts.filter((draft: any) => draft.status === "ready").length, reason: state.readinessReason ?? null }),
 }));
 vi.mock("@/services/subtitle-studio/translation-overview-controller", () => ({ getStudioTranslationOverviewController: () => ({ trackStarted: mocks.trackStarted }) }));
 const api = { listDocuments: vi.fn(), importSubtitles: vi.fn(), importSubtitlePaths: vi.fn(), listTranslationTasks: vi.fn(), listTranscriptionTasks: vi.fn(), planTranslationBatch: vi.fn(), createTranslationBatch: vi.fn() };
@@ -49,6 +48,8 @@ beforeEach(() => {
   mocks.state = { config: structuredClone(DEFAULT_STUDIO_TRANSCRIPTION_CONFIG), autoTranslation: structuredClone(DEFAULT_TRANSCRIPTION_PREFERENCES.autoTranslation), autoExport: { ...DEFAULT_AUTOMATIC_EXPORT_PREFERENCES }, drafts: [], error: null };
   mocks.controller = {
     refresh: vi.fn().mockResolvedValue(undefined), getState: () => mocks.state,
+    batchReadiness: vi.fn(() => ({ canEnqueue: !mocks.state.readinessReason && mocks.state.drafts.length > 0 && mocks.state.drafts.every((draft: any) => draft.status === "ready"),
+      readyCount: mocks.state.drafts.filter((draft: any) => draft.status === "ready").length, reason: mocks.state.readinessReason ?? null })),
     setConfig: vi.fn(value => { mocks.state.config = value; }), setAutoTranslation: vi.fn(value => { mocks.state.autoTranslation = value; }),
     selectMedia: vi.fn(async () => { mocks.state.drafts = [{ id: "picked-draft", displayName: "media.mp4", status: "ready", audioStreamId: "audio-one" }]; }),
     removeDraft: vi.fn(id => { mocks.state.drafts = mocks.state.drafts.filter((item: any) => item.id !== id); }),
@@ -268,10 +269,12 @@ describe("transcription preparation ownership", () => {
     const saved = structuredClone(mocks.state.autoTranslation);
     const result = await call("prepare_studio_transcription", { language: "ja", translation: { language: "zh" }, export: { content: "bilingual", conflictPolicy: "overwrite" } });
     expect(result).toMatchObject({ success: true, data: { executionStatus: "prepared", pipeline: { translateTo: "zh", export: { format: "auto", mode: "bilingual", order: "source-first", conflictPolicy: "overwrite" } } } });
-    expect(mocks.state.autoTranslation).toMatchObject({ enabled: true, language: "zh" });
+    expect(mocks.state.autoTranslation).toEqual(saved);
+    expect(mocks.controller.setAutoTranslation).not.toHaveBeenCalled();
     expect(usePreparedActionsStore.getState().actions[0].summaryValues).toMatchObject({ translateTo: "zh", exportFormat: "auto", exportContent: "bilingual", exportConflict: "overwrite" });
     await usePreparedActionsStore.getState().confirmAction(result.data.actionId);
-    expect(mocks.controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["picked-draft"], autoExport: { format: "auto", mode: "bilingual", order: "source-first", conflictPolicy: "overwrite", removeAfterExport: false }, mode: "standard", holdOnReview: false });
+    expect(mocks.controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["picked-draft"], autoExport: { format: "auto", mode: "bilingual", order: "source-first", conflictPolicy: "overwrite", removeAfterExport: false }, mode: "standard", holdOnReview: false,
+      batch: expect.objectContaining({ autoTranslation: expect.objectContaining({ enabled: true, language: "zh" }) }) });
     // The user's own Studio choice is back, and the batch is followed until it is done.
     expect(mocks.state.autoTranslation).toEqual(saved);
     expect(mocks.watch).toHaveBeenCalledWith({ sessionId: "modern-test", taskIds: ["transcription-task"], translate: true, exportFiles: true, removeAfterExport: false });
@@ -281,18 +284,17 @@ describe("transcription preparation ownership", () => {
     const library = { generation: 4, data: { collections: [], entries: [], presets: [{ id: presetId, name: "绝区零", languagePair: { source: "ja", target: "zh-Hans" },
       collectionIds: [collectionId], instructions: "保留敬称", context: "" }] } };
     mocks.controller.refreshAutomaticKnowledge = vi.fn().mockResolvedValue(library);
-    mocks.controller.setAutomaticKnowledge = vi.fn(value => { mocks.state.autoTranslation = { ...mocks.state.autoTranslation, knowledge: value }; return true; });
     const result = await call("prepare_studio_transcription", { translation: { language: "zh", knowledge: { presetId, collectionIds: [otherCollection] } } });
     expect(result).toMatchObject({ success: true, data: { executionStatus: "prepared" } });
-    expect(mocks.controller.setAutomaticKnowledge).toHaveBeenCalledWith({ enabled: true, collectionIds: [collectionId, otherCollection], disabledEntryIds: [],
-      instructions: "保留敬称", sourceLanguage: "ja" }, 4);
+    expect(mocks.controller.batchReadiness.mock.calls[0][0]).toMatchObject({ knowledgeGeneration: 4, autoTranslation: { knowledge: {
+      enabled: true, collectionIds: [collectionId, otherCollection], disabledEntryIds: [], instructions: "保留敬称", sourceLanguage: "ja" } } });
     usePreparedActionsStore.getState().dismissAction(result.data.actionId);
 
-    mocks.controller.setAutomaticKnowledge.mockClear();
+    mocks.controller.batchReadiness.mockClear();
     const saved = structuredClone(mocks.state.autoTranslation);
     expect(await call("prepare_studio_transcription", { translation: { language: "zh", knowledge: { presetId: otherCollection } } }))
       .toMatchObject({ success: false, error: "studio_translation_knowledge_invalid" });
-    expect(mocks.controller.setAutomaticKnowledge).not.toHaveBeenCalled();
+    expect(mocks.controller.batchReadiness).not.toHaveBeenCalled();
     expect(mocks.state.autoTranslation).toEqual(saved);
     expect(await call("prepare_studio_transcription", { translation: { language: "zh", knowledge: { recipeId: presetId, collectionIds: [] } } }))
       .toMatchObject({ success: false, error: "invalid_tool_arguments" });
@@ -309,7 +311,8 @@ describe("transcription preparation ownership", () => {
     expect(await call("prepare_studio_transcription", { export: { content: "target" } })).toMatchObject({ success: false, error: "studio_export_needs_translation" });
     const saved = structuredClone(mocks.state.autoTranslation);
     const result = await call("prepare_studio_transcription", { translation: { language: "en" } });
-    expect(mocks.state.autoTranslation.enabled).toBe(true);
+    expect(mocks.state.autoTranslation).toEqual(saved);
+    expect(mocks.controller.setAutoTranslation).not.toHaveBeenCalled();
     usePreparedActionsStore.getState().dismissAction(result.data.actionId);
     await vi.waitFor(() => expect(mocks.state.autoTranslation).toEqual(saved));
     expect(mocks.controller.enqueue).not.toHaveBeenCalled();
@@ -321,7 +324,7 @@ describe("transcription preparation ownership", () => {
     expect(mocks.state.autoTranslation.enabled).toBe(false);
     await usePreparedActionsStore.getState().confirmAction(result.data.actionId);
     expect(mocks.controller.enqueue).toHaveBeenCalledTimes(1);
-    expect(mocks.controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["picked-draft"], autoExport: null, mode: "standard", holdOnReview: false });
+    expect(mocks.controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["picked-draft"], autoExport: null, mode: "standard", holdOnReview: false, batch: expect.objectContaining({ autoTranslation: expect.objectContaining({ enabled: false }) }) });
   });
   it("rejects a prepared batch when one draft becomes unready without leaking native draft tokens", async () => {
     mocks.controller.selectMedia.mockImplementationOnce(async () => { mocks.state.drafts = [
@@ -341,7 +344,7 @@ describe("transcription preparation ownership", () => {
     const result = await call("prepare_studio_transcription");
     mocks.controller.enqueue.mockImplementationOnce(async () => { mocks.state.error = "revision_conflict"; mocks.state.drafts[0].status = "expired"; mocks.state.drafts[0].error = "access_denied"; return null; });
     await usePreparedActionsStore.getState().confirmAction(result.data.actionId);
-    expect(mocks.controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["picked-draft"], autoExport: null, mode: "standard", holdOnReview: false });
+    expect(mocks.controller.enqueue).toHaveBeenCalledWith({ expectedDraftIds: ["picked-draft"], autoExport: null, mode: "standard", holdOnReview: false, batch: expect.objectContaining({ autoTranslation: expect.objectContaining({ enabled: false }) }) });
     expect(usePreparedActionsStore.getState().actions[0]).toMatchObject({ status: "failed", result: { receipt: {
       successCount: 0, failureCount: 1, items: [{ id: "media-1", name: "media.mp4", error: "access_denied" }] } } });
   });
@@ -432,13 +435,14 @@ describe("settings follow the Studio", () => {
     // A Studio setting the model cannot use falls back as it does on the page.
     mocks.state.config = { ...mocks.state.config, taskMode: "translate_to_english" };
     await call("prepare_studio_transcription", { modelId: "large-v3-turbo-q8_0" });
-    expect(mocks.controller.setConfig).toHaveBeenCalledWith(expect.objectContaining({ modelId: "large-v3-turbo-q8_0" }));
+    expect(mocks.controller.batchReadiness.mock.calls[0][0].config).toMatchObject({ modelId: "large-v3-turbo-q8_0", taskMode: "transcribe" });
+    expect(mocks.state.config.taskMode).toBe("translate_to_english");
   });
   it("keeps the Studio transcription task mode and prompt when they are omitted", async () => {
     mocks.state.config = { ...mocks.state.config, taskMode: "translate_to_english", advanced: { ...mocks.state.config.advanced, initialPrompt: "Names: Phaethon." } };
     await call("prepare_studio_transcription", { language: "ja" });
-    expect(mocks.controller.setConfig).toHaveBeenCalledWith(expect.objectContaining({ language: "ja", taskMode: "translate_to_english",
-      advanced: expect.objectContaining({ initialPrompt: "Names: Phaethon." }) }));
+    expect(mocks.controller.batchReadiness.mock.calls[0][0].config).toMatchObject({ language: "ja", taskMode: "translate_to_english",
+      advanced: { initialPrompt: "Names: Phaethon." } });
   });
   it("runs a Japanese/ASMR batch in its own pipeline without changing the page's settings", async () => {
     const pageConfig = structuredClone(mocks.state.config);
@@ -464,8 +468,9 @@ describe("settings follow the Studio", () => {
     // The page shows Japanese/ASMR but the user chose standard in Settings.
     mocks.state.mode = "japanese_asmr";
     await call("prepare_studio_transcription", { modelId: "large-v3-q5_0", language: "zh" });
-    expect(mocks.controller.setConfig).toHaveBeenCalledWith(expect.objectContaining({ modelId: "large-v3-q5_0", language: "zh" }));
-    expect(mocks.controller.setConfig).toHaveBeenCalledWith(expect.not.objectContaining({ mode: "japanese_asmr" }));
+    expect(mocks.controller.batchReadiness.mock.calls[0][0].config).toMatchObject({ modelId: "large-v3-q5_0", language: "zh" });
+    expect(mocks.controller.batchReadiness.mock.calls[0][0].config).not.toHaveProperty("mode");
+    expect(mocks.controller.setConfig).not.toHaveBeenCalled();
     // The Japanese/ASMR pipeline can be the setting too: a batch without a mode then runs there.
     for (const action of usePreparedActionsStore.getState().actions) usePreparedActionsStore.getState().dismissAction(action.id);
     useStudioPreferences.setState({ agentTranscriptionMode: "japanese_asmr" });

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { MediaLossCount } from "@/services/media-converter/agent-labels";
+import type { MediaConfirmation } from "@/services/media-converter/agent-labels";
 import { externalToolDefinition, type ExternalApprovalGroup, type ExternalToolName } from "./catalog";
 import type { ExternalToolOutcome } from "./contract";
 import { approvalNeed } from "./approval";
@@ -40,7 +40,7 @@ export interface ConfirmationDisplay {
   items: ConfirmationItem[];
   warning?: "overwrite";
   /** A media conversion: what it loses, and the files it moves to the recycle bin or Trash before replacing them. */
-  media?: { losses: MediaLossCount[]; replaces: string[] };
+  media?: MediaConfirmation;
 }
 
 export type ConfirmationStatus = "pending" | "running" | "completed" | "failed" | "declined" | "expired";
@@ -65,7 +65,7 @@ interface ConfirmationsState {
   decide: (id: string, approved: boolean, options?: { allowSession?: boolean }) => void;
 }
 
-const actions = new Map<string, () => Promise<unknown>>();
+const actions = new Map<string, { execute: () => Promise<unknown>; signal: AbortSignal }>();
 const waiters = new Map<string, Set<() => void>>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Requests whose call already answered confirmation_pending: their outcome is reported to the activity record. */
@@ -120,16 +120,30 @@ export const useExternalConfirmationsStore = create<ConfirmationsState>((set, ge
     const request = get().requests.find(item => item.id === id);
     if (!request || request.status !== "pending") return;
     if (!approved) { update(id, { status: "declined" }); return; }
-    if (options.allowSession && request.sessionGrant && request.group) {
-      const group = request.group;
-      set(state => ({ grants: { ...state.grants, [request.sessionId]: [...new Set([...(state.grants[request.sessionId] ?? []), group])] } }));
+    const action = actions.get(id);
+    const status = useExternalAgentStore.getState().status;
+    if (!action || action.signal.aborted || Date.now() - request.createdAt >= CONFIRMATION_EXPIRY_MS ||
+        (status && (!status.enabled || status.state !== "running"))) {
+      update(id, { status: "expired" });
+      return;
     }
-    const execute = actions.get(id);
-    update(id, { status: "running" });
+    // The user may have tightened permissions while the dialog was open.
+    const need = approvalNeed(status?.trust ?? "confirm_writes", externalToolDefinition(request.tool),
+      { tool: request.tool, destructive: request.destructive, permissions: status?.permissions, granted: false });
+    if (need.kind === "refuse") {
+      update(id, { status: "failed", outcome: { ok: false, error: need.error } });
+      return;
+    }
+    // Claim the request and optional allowance together, before any store subscriber can decide again.
+    const group = options.allowSession && request.sessionGrant && need.kind === "ask" && need.sessionGrant ? request.group : undefined;
+    set(state => ({
+      requests: state.requests.map(item => item.id === id ? { ...item, status: "running" as const } : item),
+      ...(group ? { grants: { ...state.grants, [request.sessionId]: [...new Set([...(state.grants[request.sessionId] ?? []), group])] } } : {}),
+    }));
     void (async () => {
       try {
-        if (!execute) throw new ExternalToolError("confirmation_expired");
-        const data = await execute();
+        if (action.signal.aborted) throw new ExternalToolError("cancelled");
+        const data = await action.execute();
         update(id, { status: "completed", outcome: { ok: true, data } });
       } catch (error) {
         update(id, { status: "failed", outcome: outcomeOf(error) });
@@ -175,8 +189,10 @@ function resultOf(request: ConfirmationRequest): unknown {
  */
 export async function confirmed<T>(ctx: ExternalToolContext, tool: ExternalToolName, display: ConfirmationDisplay,
   execute: () => Promise<T>, options: { destructive?: boolean; waitMs?: number } = {}): Promise<T> {
+  if (ctx.signal.aborted) throw new ExternalToolError("cancelled");
   const definition = externalToolDefinition(tool);
   const status = useExternalAgentStore.getState().status;
+  if (status && (!status.enabled || status.state !== "running")) throw new ExternalToolError("cancelled");
   const trust = status?.trust ?? "confirm_writes";
   const granted = !!definition.group && (useExternalConfirmationsStore.getState().grants[ctx.sessionId] ?? []).includes(definition.group);
   const need = approvalNeed(trust, definition, { destructive: options.destructive, granted, tool, permissions: status?.permissions });
@@ -184,8 +200,6 @@ export async function confirmed<T>(ctx: ExternalToolContext, tool: ExternalToolN
   note.summary = summaryOf(display);
   if (need.kind === "refuse") { note.approval = need.error; throw new ExternalToolError(need.error); }
   if (need.kind === "none") { note.approval = unaskedApproval(trust, definition, granted); return execute(); }
-  if (ctx.signal.aborted) throw new ExternalToolError("cancelled");
-
   const id = `confirm-${Date.now().toString(36)}-${(++sequence).toString(36)}`;
   const request: ConfirmationRequest = {
     ...display, items: display.items.map(item => ({ ...item, text: item.text.slice(0, 600), ...(item.detail ? { detail: item.detail.slice(0, 600) } : {}), ...(item.from ? { from: item.from.slice(0, 600) } : {}) })),
@@ -193,7 +207,7 @@ export async function confirmed<T>(ctx: ExternalToolContext, tool: ExternalToolN
     sessionGrant: need.sessionGrant, destructive: !!options.destructive || definition.access === "destructive",
     status: "pending", createdAt: Date.now(),
   };
-  actions.set(id, execute);
+  actions.set(id, { execute, signal: ctx.signal });
   timers.set(id, setTimeout(() => {
     if (useExternalConfirmationsStore.getState().requests.find(item => item.id === id)?.status === "pending") update(id, { status: "expired" });
   }, CONFIRMATION_EXPIRY_MS));

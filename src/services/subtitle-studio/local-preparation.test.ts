@@ -2,11 +2,18 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LocalSubtitleManagedResourceSummary } from '../../subtitle-studio/transcription/ipc-contract';
 import type { TranscriptionResourceJob } from '../../subtitle-studio/ipc-contract';
 import { DEFAULT_STUDIO_TRANSCRIPTION_CONFIG } from '../../subtitle-studio/transcription/preferences-contract';
+import { JAPANESE_ASMR_MODEL_ID as ASMR, JAPANESE_ASMR_VAD_MODEL_ID as TIMING } from '../../subtitle-studio/transcription/japanese-asmr-contract';
 import { LocalPreparation, preparationPlan, preparationTargets } from './local-preparation';
 import type { StudioTranscriptionState } from './transcription-controller';
 
 const MODEL = 'large-v3-q5_0', BEST = 'large-v3', VAD = 'silero-vad-v6.2.0-ggml', CUDA = 'speech-windows-x64-cuda-12.4-v1';
 const MB = 1024 * 1024;
+function bothPipelines(ready: readonly string[] = []) {
+  const standard = catalog(ready);
+  const extra = [ASMR, TIMING].map((id, index) => ({ ...standard[index === 0 ? 0 : 2], resourceId: id, isDefault: false,
+    byteSize: (index === 0 ? 780 : 114) * MB, status: ready.includes(id) ? 'ready' as const : 'not_installed' as const }));
+  return [...standard, ...extra];
+}
 function catalog(ready: readonly string[] = []): LocalSubtitleManagedResourceSummary[] {
   const status = (id: string) => (ready.includes(id) ? 'ready' as const : 'not_installed' as const);
   return [
@@ -73,6 +80,53 @@ describe('one-click prepare plan', () => {
 });
 
 describe('LocalPreparation', () => {
+  it('prepares only the missing Japanese resources and never selects Anime Whisper as the standard model', async () => {
+    const resources = bothPipelines([MODEL, VAD, ASMR]);
+    expect(preparationPlan(resources, 'japanese_asmr')).toMatchObject({ ready: false, missingBytes: 114 * MB });
+    expect(preparationPlan(catalog([MODEL, VAD]), 'japanese_asmr').targets).toEqual([]);
+    const controller = fakeController(resources);
+    const preparation = new LocalPreparation({ runtimeChanges: () => () => {}, controller: () => controller, runtimeReady: async () => true });
+    const done = preparation.start({ mode: 'japanese_asmr', origin: 'wizard' });
+    expect(preparation.start({ mode: 'standard' })).toBe(done);
+    await vi.waitFor(() => expect(controller.installResource).toHaveBeenCalledWith(TIMING));
+    controller.complete(TIMING);
+    expect(await done).toMatchObject({ phase: 'completed', mode: 'japanese_asmr', progress: 100 });
+    expect(controller.installResource).toHaveBeenCalledTimes(1);
+    expect(controller.setConfig).not.toHaveBeenCalled();
+    expect(controller.listenerCount()).toBe(0);
+  });
+
+  it('keeps the original pair through runtime repair and drops a cancelled repair wait', async () => {
+    const controller = fakeController(bothPipelines());
+    let repaired = false;
+    let changed!: () => void;
+    const preparation = new LocalPreparation({ controller: () => controller, runtimeReady: async () => repaired,
+      runtimeChanges: listen => { changed = listen; return () => {}; }, runtimeRepaired: () => repaired });
+    await preparation.start({ mode: 'japanese_asmr' });
+    expect(preparation.getState().phase).toBe('runtime_needed');
+    repaired = true; changed();
+    await vi.waitFor(() => expect(controller.installResource).toHaveBeenCalledWith(ASMR));
+    controller.complete(ASMR);
+    await vi.waitFor(() => expect(controller.installResource).toHaveBeenCalledWith(TIMING));
+    await preparation.cancel();
+    await vi.waitFor(() => expect(preparation.getState().phase).toBe('cancelled'));
+    changed();
+    expect(controller.installResource.mock.calls.map(([id]) => id)).toEqual([ASMR, TIMING]);
+    expect(controller.listenerCount()).toBe(0);
+  });
+
+  it('does not resume a cancelled check when its negative runtime result arrives late', async () => {
+    const controller = fakeController(bothPipelines());
+    let finish!: (ready: boolean) => void;
+    const runtimeReady = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const preparation = new LocalPreparation({ runtimeChanges: () => () => {}, controller: () => controller, runtimeReady });
+    const done = preparation.start({ mode: 'japanese_asmr' });
+    await vi.waitFor(() => expect(runtimeReady).toHaveBeenCalledOnce());
+    await preparation.cancel(); finish(false);
+    expect((await done).phase).toBe('cancelled');
+    expect(controller.installResource).not.toHaveBeenCalled();
+  });
+
   it('installs the model, then voice detection, reports weighted progress and selects the model', async () => {
     const controller = fakeController(catalog());
     const runtimeReady = vi.fn(async () => true);

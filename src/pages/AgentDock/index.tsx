@@ -3,7 +3,7 @@ import { smoothCorners } from "@qiuyedx/smooth-corners";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";
-import { motion, AnimatePresence, useMotionValue, useTransform } from "motion/react";
+import { motion, AnimatePresence, useAnimate, useMotionValue, useTransform } from "motion/react";
 import { AlertTriangle, ArrowDown, ChevronDown, Maximize2, Minus, Pin, Settings, SquarePen } from "lucide-react";
 import useAgentStore from "@/store/agent/useAgentStore";
 import useModelStore from "@/store/useModelStore";
@@ -16,7 +16,7 @@ import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
-import { useFileDropInput, useInputHistory } from "../HomeAgent/composer";
+import { useFileDropInput, useInputHistory, useSessionDraft } from "../HomeAgent/composer";
 import { InputHistoryHint } from "../HomeAgent/components/InputHistoryHint";
 import { ComposerSendControls, composerSubmitKey, MessageQueue } from "../HomeAgent/components/MessageQueue";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,7 +27,7 @@ import { dockClipPath, hasUnreadReply, isDockRoute } from "./dock-state";
 import { travel } from "./travel";
 import { clampDockOffset, DOCK_EDGE, DOCK_PANEL_BOTTOM, dockPanelRect, homeColumnTarget, readHomeColumn, type DockOffset, type DockRect, type Viewport } from "./handoff";
 import { newSession } from "@/agent/session-persistence";
-import { onSessionDraftFilled, readSessionDraft, writeSessionDraft } from "@/agent/session-drafts";
+import { onSessionDraftFilled } from "@/agent/session-drafts";
 import { templatesForRoute } from "@/agent/prompt-templates";
 import { openPromptTemplate, TemplateMenuButton, TemplateRow } from "../HomeAgent/components/PromptTemplates";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -197,14 +197,13 @@ function DockSurface({ arrival }: { arrival: DockRect | null }) {
   const [size, setSize] = useState({ width: 400, height: 620 });
   // Each session keeps its own draft across closing the panel, page changes and switching sessions.
   const activeSessionId = useAgentStore((state) => state.activeSessionId);
-  const [input, setInput] = useState(() => readSessionDraft(useAgentStore.getState().activeSessionId));
+  const [input, setInput] = useSessionDraft(activeSessionId);
   const draftOwner = useRef(activeSessionId);
-  useEffect(() => { writeSessionDraft(draftOwner.current, input); }, [input]);
   // A template filled in from this panel puts its prompt here.
-  useEffect(() => onSessionDraftFilled((sessionId, text) => {
-    if (sessionId !== draftOwner.current) return;
-    setInput(text);
-    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+  useEffect(() => onSessionDraftFilled((sessionId) => {
+    requestAnimationFrame(() => {
+      if (sessionId === useAgentStore.getState().activeSessionId) inputRef.current?.focus({ preventScroll: true });
+    });
   }), []);
   // Pinned, the panel stays open while the user works in the page (for example selecting cues to ask about).
   const [pinned, setPinned] = useState(readPinned);
@@ -246,6 +245,7 @@ function DockSurface({ arrival }: { arrival: DockRect | null }) {
 
   const agentProfile = useModelStore((state) => state.getAgentProfile());
   const configured = !!agentProfile?.apiKey?.trim() && isAgentProfileApiFormatSupported(agentProfile);
+  const [configNotice, animateNotice] = useAnimate<HTMLDivElement>();
 
   // Page awareness: the registered page or the known route name, plus what it shows.
   const page = usePageContextStore((state) => [...state.pages].reverse().find((item) => item.route === state.pathname));
@@ -313,11 +313,16 @@ function DockSurface({ arrival }: { arrival: DockRect | null }) {
   // While a reply runs the message waits in the session's queue; now stops the reply and sends it next.
   const send = (now = false) => {
     const text = input.trim();
-    if (!text || !configured) return;
+    if (!text || useAgentStore.getState().activeSessionId !== activeSessionId) return;
+    if (!configured) {
+      if (configNotice.current) void animateNotice(configNotice.current,
+        reduceMotion ? { opacity: [1, 0.5, 1] } : { x: [0, -4, 3, -2, 0] }, { duration: 0.32, ease: "easeOut" });
+      return;
+    }
+    if (submitUserMessage(text, { now, sessionId: activeSessionId }) === "ignored") return;
     rememberInput(text);
     setInput("");
     atBottom.current = true;
-    submitUserMessage(text, { now });
   };
   const onInputKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -351,7 +356,6 @@ function DockSurface({ arrival }: { arrival: DockRect | null }) {
   useEffect(() => {
     if (draftOwner.current === activeSessionId) return;
     draftOwner.current = activeSessionId;
-    setInput(readSessionDraft(activeSessionId));
     requestAnimationFrame(() => scrollToEnd());
   }, [activeSessionId, scrollToEnd]);
   // Like the home page: when a reply finishes, the open panel is ready for the next message.
@@ -483,9 +487,11 @@ function DockSurface({ arrival }: { arrival: DockRect | null }) {
           </div>
 
           <div className="relative z-10 shrink-0 border-t bg-background p-3">
-            {!configured && <div className="mb-2 flex items-center gap-2 rounded-smooth-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-2" data-testid="agent-dock-not-configured">
+            {!configured && <div ref={configNotice} id="dock-agent-setup" role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-smooth-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-2" data-testid="agent-dock-not-configured">
               <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
-              <span className="min-w-0 flex-1 text-xs leading-5 text-amber-700 dark:text-amber-400">{t("home:agent_not_configured")}</span>
+              <span className="min-w-0 flex-1 basis-40 text-xs leading-5 text-amber-700 dark:text-amber-400 [overflow-wrap:anywhere]">
+                {agentProfile?.apiKey?.trim() ? t("home:agent_api_format_unsupported", { format: agentProfile.apiFormat }) : t("home:agent_not_configured")}
+              </span>
               <Button type="button" variant="outline" size="sm" className="h-7 shrink-0 gap-1 rounded-full px-2 text-xs" onClick={() => navigate(settingPath("model"))}><Settings className="size-3" />{t("home:go_settings")}</Button>
             </div>}
             <MessageQueue onEdit={editQueuedMessage} />
@@ -495,6 +501,7 @@ function DockSurface({ arrival }: { arrival: DockRect | null }) {
                 isDragOver && "border-primary/40 bg-primary/5")}>
               {isDragOver && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-xs font-medium text-primary">{t("home:drop_files_hint")}</div>}
               <Textarea ref={inputRef} rows={1} data-testid="agent-dock-input" aria-label={t("home:agent_input_label")} placeholder={t(isStreaming ? "home:agent_input_placeholder_busy" : "home:agent_input_placeholder")}
+                aria-describedby={!configured ? "dock-agent-setup" : undefined}
                 value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={onInputKey}
                 className="agent-dock-input max-h-32 min-h-0 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-2 pt-1.5 pb-1 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent" />
               <div className={cn("flex items-center justify-between gap-2 pt-1.5", isDragOver && "opacity-0")}>

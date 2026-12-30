@@ -15,7 +15,7 @@ export async function closeAllServers(): Promise<void> {
   open.clear();
 }
 
-function track(server: net.Server, extra: Record<string, unknown> = {}): Promise<Started & Record<string, unknown>> {
+function track<T extends object>(server: net.Server, extra: T): Promise<Started & T> {
   const sockets = new Set<net.Socket>();
   server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => {
@@ -34,11 +34,11 @@ function track(server: net.Server, extra: Record<string, unknown> = {}): Promise
 }
 
 export async function startHttpServer(handler: http.RequestListener): Promise<Started> {
-  return track(http.createServer(handler));
+  return track(http.createServer(handler), {});
 }
 
 export async function startHttpsServer(handler: http.RequestListener): Promise<Started> {
-  return track(https.createServer({ cert: LOCALHOST_TEST_CERT, key: LOCALHOST_TEST_KEY }, handler));
+  return track(https.createServer({ cert: LOCALHOST_TEST_CERT, key: LOCALHOST_TEST_KEY }, handler), {});
 }
 
 export interface ConnectProxy extends Started {
@@ -82,7 +82,7 @@ export async function startConnectProxy(options: { status?: number; redirectTo?:
     upstream.on('error', () => client.destroy());
     client.on('error', () => upstream.destroy());
   });
-  return track(server, { connects, forwards }) as Promise<ConnectProxy>;
+  return track(server, { connects, forwards });
 }
 
 export interface SocksProxy extends Started {
@@ -98,6 +98,7 @@ export async function startSocks5Proxy(options: { requireAuth?: boolean; reply?:
       if (options.requireAuth) { client.end(Buffer.from([0x05, 0xff])); return; }
       client.write(Buffer.from([0x05, 0x00]));
       client.once('data', request => {
+        if (!Buffer.isBuffer(request)) { client.destroy(); return; }
         const type = request[3];
         let host: string; let offset: number;
         if (type === 0x01) { host = [...request.subarray(4, 8)].join('.'); offset = 8; }
@@ -116,7 +117,7 @@ export async function startSocks5Proxy(options: { requireAuth?: boolean; reply?:
       });
     });
   });
-  return track(server, { targets }) as Promise<SocksProxy>;
+  return track(server, { targets });
 }
 
 /** A SOCKS4a server (what a PAC "SOCKS host:port" entry means). */
@@ -124,6 +125,7 @@ export async function startSocks4Proxy(): Promise<SocksProxy> {
   const targets: string[] = [];
   const server = net.createServer(client => {
     client.once('data', request => {
+      if (!Buffer.isBuffer(request)) { client.destroy(); return; }
       if (request[0] !== 0x04 || request[1] !== 0x01) { client.destroy(); return; }
       const port = request.readUInt16BE(2);
       const ip = [...request.subarray(4, 8)];
@@ -141,7 +143,7 @@ export async function startSocks4Proxy(): Promise<SocksProxy> {
       client.on('error', () => upstream.destroy());
     });
   });
-  return track(server, { targets }) as Promise<SocksProxy>;
+  return track(server, { targets });
 }
 
 /** A port that nothing listens on (bound, then released). */

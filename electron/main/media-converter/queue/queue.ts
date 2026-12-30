@@ -79,6 +79,8 @@ export interface MediaQueueOptions {
 
 /** What one item was started with. Settings and plan are frozen. */
 interface Job {
+  /** Transient. Persisting the names must not persist the authority to replace a file. */
+  agentReplacements?: ExecutionJob['agentReplacements'];
   settings: Readonly<ConversionSettings>;
   /** Null after a restart and for an `already_target` skip: a retry plans again before anything runs. */
   plan: Readonly<ConversionPlan> | null;
@@ -159,6 +161,7 @@ function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
 
 /** One file an agent's plan checked: what was shown to the user is what runs. */
 export interface PlannedFile {
+  readonly agentReplacements?: ExecutionJob['agentReplacements'];
   readonly path: string;
   /** The file when it was planned; another or an edited one is `input_changed` and never runs. */
   readonly state: InputFileState;
@@ -647,7 +650,7 @@ export class MediaQueue {
         id: input.id, media: file.media, state: { status: 'queued' }, progress: null, result: null, log: null,
         addedAt: this.#clock.now(), finishedAt: null, generation: 0, origin: 'agent',
         job: {
-          settings: deepFreeze(file.settings), plan, summary: plan.summary,
+          settings: deepFreeze(file.settings), plan, summary: plan.summary, agentReplacements: deepFreeze(file.agentReplacements ?? []),
           output: {
             mode: file.output.beside ? 'source' : 'directory', directoryId: null, directory: file.output.directory, conflict: file.output.conflict,
             confirmedReplace: Object.freeze([...file.output.confirmedReplace]),
@@ -1001,6 +1004,7 @@ export class MediaQueue {
     const executionJob: ExecutionJob = Object.freeze({
       itemId: item.id, inputPath: input.path, media: item.media, settings: job.settings, plan: job.plan, targets: job.targets,
       conflict: job.output.conflict, confirmedReplace: job.output.confirmedReplace, lowUsage: this.#options.lowUsage,
+      ...(item.origin === 'agent' ? { agentReplacements: job.agentReplacements ?? [] } : {}),
       inputPaths: Object.freeze(this.#inputs.paths()),
     });
     const hooks: ExecutionHooks = {

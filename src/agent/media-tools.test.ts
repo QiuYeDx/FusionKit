@@ -68,7 +68,8 @@ describe("prepare_media_conversion", () => {
     api.agentPlan.mockResolvedValue({ ok: true, value: plan({ settings: { task: "convert", target: "mkv", preferRemux: true, tier: "balanced" }, files: [{ ...plan().files[0], replaces: ["a.mkv"] }] }) });
     expect(await call("prepare_media_conversion", input)).toMatchObject({ success: true, data: { executionStatus: "prepared", replaces: ["a.mkv"] } });
     expect(api.agentPlan).toHaveBeenCalledWith(expect.objectContaining({ conflict: "overwrite" }));
-    expect(actions()[0]).toMatchObject({ status: "ready", requiresConfirmation: true, media: { replaces: ["a.mkv"] } });
+    expect(actions()[0]).toMatchObject({ status: "ready", requiresConfirmation: true,
+      media: { replaces: ["a.mkv"], replacementPaths: ["D:/Videos/a.mkv"] } });
     expect(api.agentStart).not.toHaveBeenCalled();
   });
 

@@ -100,6 +100,14 @@ $env:FUSIONKIT_RECORDER_VOLUME_E2E = '1'
 pnpm exec vitest run test/media-editing test/audio-editor test/audio-recorder test/media-converter --minWorkers=1 --maxWorkers=1 --reporter=default --reporter=json --outputFile.json=test-results/windows-media.json
 ```
 
+单独检查助手与 MCP 的媒体操作时，使用同一测试构建，保留 `FUSIONKIT_MEDIA_ACCEPTANCE=1`，在上一组结束后串行执行下列命令。只在允许桌面测试的时间运行。它们使用回环服务、临时配置和随附的 FFmpeg，替换文件移到本次测试的隔离目录。跳过的用例不能计为通过，尤其应核对运行时是否齐全。
+
+```powershell
+pnpm exec vitest run test/home-agent-media.electron.test.ts test/external-agent-media.electron.test.ts --minWorkers=1 --maxWorkers=1
+```
+
+按[人工验收清单](../media-converter/acceptance-I5.md)另外核对用户授权、取消范围和成品，自动化不代替人工验收。
+
 **2.4** 跑其余测试。这个过滤条件只排除了以 `.electron.test.ts` 结尾的文件，其他名称的界面测试仍可能打开窗口。
 
 ```powershell

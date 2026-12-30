@@ -1,10 +1,20 @@
-import { useCallback, useRef, useState, type Dispatch, type DragEvent, type KeyboardEvent, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type DragEvent, type KeyboardEvent, type RefObject, type SetStateAction } from "react";
+import { readSessionDraft, subscribeSessionDrafts, writeSessionDraft } from "@/agent/session-drafts";
 import { getFilePathFromFile } from "@/utils/filePath";
 
 // Composer behaviour shared by the home page and the floating panel, so both inputs work the same way.
 
 const INPUT_HISTORY_KEY = "fusionkit-input-history";
 const INPUT_HISTORY_MAX = 50;
+
+/** Both composers read the active session synchronously, including on the first frame after a switch. */
+export function useSessionDraft(sessionId: string) {
+  const value = useSyncExternalStore(subscribeSessionDrafts, () => readSessionDraft(sessionId));
+  const set = useCallback<Dispatch<SetStateAction<string>>>(next => {
+    writeSessionDraft(sessionId, typeof next === "function" ? next(readSessionDraft(sessionId)) : next);
+  }, [sessionId]);
+  return [value, set] as const;
+}
 
 function readHistory(): string[] {
   try {
@@ -28,6 +38,10 @@ export function useInputHistory(input: string, setInput: Dispatch<SetStateAction
   const recalled = useRef<string | null>(null);
   // Counted from the oldest message: the newest of n messages is n/n.
   const [position, setPosition] = useState<{ current: number; total: number } | null>(null);
+  useEffect(() => {
+    // History is shared. The unsent text to return to on ArrowDown belongs to this session only.
+    index.current = -1; recalled.current = null; draft.current = ""; setPosition(null);
+  }, [setInput]);
   const show = (history: string[]) => {
     recalled.current = history[history.length - 1 - index.current];
     setPosition({ current: history.length - index.current, total: history.length });
@@ -59,8 +73,7 @@ export function useInputHistory(input: string, setInput: Dispatch<SetStateAction
       show(history);
       return true;
     }
-    if (event.key === "ArrowDown" && index.current >= 0) {
-      if (!browsing && element && element.selectionStart !== element.value.length) return false;
+    if (event.key === "ArrowDown" && browsing) {
       event.preventDefault();
       index.current -= 1;
       const history = readHistory();

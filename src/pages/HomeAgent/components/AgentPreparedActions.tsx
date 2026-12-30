@@ -16,7 +16,8 @@ import { actionErrorMessage } from "./action-error";
 import AgentActionReceipt from "./AgentActionReceipt";
 import AgentKnowledgeChanges, { knowledgeChangesSummary, knowledgeSavedSummary } from "./AgentKnowledgeChanges";
 import { actionFailureReceipt, actionReceipt, agentToolPath, groupPreparedActions, objectValue } from "../presentation";
-import { mediaLossText, mediaSummaryValues, replaceWarningKey } from "@/services/media-converter/agent-labels";
+import { mediaLossText, mediaSummaryValues } from "@/services/media-converter/agent-labels";
+import { ReplacementNotice } from "@/components/media/ReplacementNotice";
 import { resourceNameKey } from "@/pages/Tools/Subtitle/SubtitleStudio/resource-names";
 
 const mediaTitles = { "home:prepared_media_compress_summary": "media:settings.task.compress", "home:prepared_media_convert_summary": "media:settings.task.convert",
@@ -118,7 +119,7 @@ function ActionCard({ action, busy, flat = false }: { action: PreparedAction; bu
         <AlertTriangle aria-hidden className="mt-1 size-3 shrink-0" />
         <div className="min-w-0 [overflow-wrap:anywhere]">
           {action.media.losses.map(loss => <p key={loss.code}>{mediaLossText(t as never, loss)}</p>)}
-          {action.media.replaces.length > 0 && <p>{t(replaceWarningKey(), { count: action.media.replaces.length })} {action.media.replaces.slice(0, 5).join(", ")}{action.media.replaces.length > 5 ? " …" : ""}</p>}
+          <ReplacementNotice media={action.media} />
         </div>
       </div>}
       {action.error && <p className="text-xs leading-5 text-destructive [overflow-wrap:anywhere]">{actionErrorMessage(action.error, t)}</p>}

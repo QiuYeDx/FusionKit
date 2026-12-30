@@ -20,6 +20,42 @@ beforeEach(() => {
 afterEach(() => { Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow }); vi.useRealTimers(); });
 
 describe("confirmations", () => {
+  it("checks permissions at approval time and never grants a revoked operation for the connection", async () => {
+    const execute = vi.fn();
+    const call = confirmed(ctx(), "write_studio_translations", display, execute);
+    const id = pending()[0].id;
+    trust("read_only");
+    useExternalConfirmationsStore.getState().decide(id, true, { allowSession: true });
+    await expect(call).rejects.toMatchObject({ code: "read_only" });
+    expect(execute).not.toHaveBeenCalled();
+    expect(useExternalConfirmationsStore.getState().grants).toEqual({});
+  });
+
+  it("claims once before notifying listeners of a connection allowance", async () => {
+    const execute = vi.fn(async () => "saved");
+    const call = confirmed(ctx(), "write_studio_translations", display, execute);
+    const id = pending()[0].id;
+    const unsubscribe = useExternalConfirmationsStore.subscribe(state => {
+      if (state.grants.s1) state.decide(id, true);
+    });
+    try {
+      useExternalConfirmationsStore.getState().decide(id, true, { allowSession: true });
+      await expect(call).resolves.toBe("saved");
+      expect(execute).toHaveBeenCalledOnce();
+    } finally { unsubscribe(); }
+  });
+
+  it("cannot approve an aborted prompt in the same turn as the cancellation", async () => {
+    const controller = new AbortController(), execute = vi.fn();
+    const call = confirmed(ctx("s1", controller.signal), "write_studio_translations", display, execute);
+    const id = pending()[0].id;
+    controller.abort();
+    useExternalConfirmationsStore.getState().decide(id, true, { allowSession: true });
+    await expect(call).rejects.toMatchObject({ code: "cancelled" });
+    expect(execute).not.toHaveBeenCalled();
+    expect(useExternalConfirmationsStore.getState().grants).toEqual({});
+  });
+
   it("runs at once when nothing needs asking, and refuses changes when read-only", async () => {
     trust("auto");
     await expect(confirmed(ctx(), "write_studio_translations", display, async () => "done")).resolves.toBe("done");

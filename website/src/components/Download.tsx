@@ -121,8 +121,10 @@ export function Download() {
                 </li>
               ))}
             </ul>
-            <CommandLine command={download.cannotOpen.command} copy={download.cannotOpen.copy} copied={download.cannotOpen.copied} />
-            <p className="mt-2 text-xs leading-5 text-muted-foreground">{download.cannotOpen.commandNote}</p>
+            <details className="mt-3">
+              <summary className="cursor-pointer text-xs leading-5 text-muted-foreground">{download.cannotOpen.commandNote}</summary>
+              <CommandLine command={download.cannotOpen.command} copy={download.cannotOpen.copy} copied={download.cannotOpen.copied} />
+            </details>
           </Reveal>
         </div>
       </Container>

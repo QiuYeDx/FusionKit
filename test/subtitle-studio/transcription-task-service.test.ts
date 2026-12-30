@@ -964,7 +964,13 @@ it.each(['transcript_ready', 'no_content'] as const)('keeps optional ASMR playba
   }
 });
 
-it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partial subtitles (hold automatic steps: %s)', async hold => {
+it.each([
+  { translate: true, exportFile: true, hold: true },
+  { translate: true, exportFile: false, hold: false },
+  { translate: false, exportFile: true, hold: true },
+  { translate: false, exportFile: true, hold: false },
+  { translate: false, exportFile: false, hold: true },
+])('keeps partial ASMR subtitles with translation=$translate, export=$exportFile, hold=$hold', async ({ translate, exportFile, hold }) => {
   const { ASMR_VAD_DEFINITION: timing } = await import('../../electron/main/speech-resources/engine/asmr-vad-definition');
   const modelId = 'anime-whisper-q8_0';
   const handoff = vi.fn();
@@ -989,7 +995,9 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
   });
   const input = await f.request(ownerA, 1, true);
   const request = { ...input, config: { ...input.config, mode: 'japanese_asmr' as const, modelId, language: 'ja', vadEnabled: true },
-    autoTranslation: automaticRequest(), ...(hold ? { holdOnReview: true } : {}) };
+    ...(translate ? { autoTranslation: automaticRequest() } : {}),
+    ...(exportFile ? { autoExport: { format: 'srt', mode: 'source', order: 'source-first', conflictPolicy: 'indexed' } as const } : {}),
+    ...(hold ? { holdOnReview: true } : {}) };
   const { tasks: [admitted] } = await f.service.enqueue(ownerA, request);
   await f.service.waitForIdle();
   const [task] = f.service.list(ownerA);
@@ -997,8 +1005,8 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
     asmrTimingModel: { id: timing.resourceId, sha256: timing.sha256, backend: 'cpu' } });
   const snapshot = await f.repository.readSnapshot(task.documentId!);
   expect(snapshot.document.cues[0]?.source.plain).toBe('こんにちは。');
-  if (hold) {
-    // Only a request that asked to hold them keeps the automatic steps waiting.
+  if (hold && (translate || exportFile)) {
+    // A hold is meaningful only if an automatic step was requested.
     expect(task.asmrAutomationHeld).toBe(true);
     expect(task.automaticTranslation).toBeUndefined();
     expect(snapshot.automaticTranslation).toBeUndefined();
@@ -1006,10 +1014,10 @@ it.each([true, false])('keeps ASMR review ranges owner-scoped and commits partia
     expect(handoff).not.toHaveBeenCalled();
     expect(exportDocument).not.toHaveBeenCalled();
   } else {
-    // Review ranges alone do not block translation or export.
     expect(task.asmrAutomationHeld).toBeUndefined();
-    expect(task.automaticTranslation).toBeDefined();
-    expect(handoff).toHaveBeenCalledOnce();
+    expect(!!task.automaticTranslation).toBe(translate);
+    expect(handoff).toHaveBeenCalledTimes(translate ? 1 : 0);
+    expect(exportDocument).toHaveBeenCalledTimes(exportFile && !translate ? 1 : 0);
   }
   expect(f.service.review(ownerA, admitted.taskId, 0, 1)).toEqual({ total: 1, ranges });
   expect(f.service.review(ownerA, admitted.taskId, 0, 1, true)).toEqual({ total: 1, ranges: [optional] });

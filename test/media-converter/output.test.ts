@@ -7,7 +7,7 @@ import { verifyLocalSubtitleRuntimeBundle, type LocalSubtitleResourceEnvironment
 import type { NativeInputSelection } from '../../electron/main/subtitle-studio/drop-input-service';
 import { MediaOutputs, OUTPUT_POLICY, OutputError, numberedName, outputIsInput, outputLimitArgs, retryWhileBusy, windowsVolumeFileSystem,
   type MediaOutputsOptions, type OutputTarget, type PartialFile } from '../../electron/main/media-converter/engine/output';
-import { InputRegistry, resolveDroppedMediaPaths } from '../../electron/main/media-converter/engine/inputs';
+import { InputRegistry, readInputState, resolveDroppedMediaPaths } from '../../electron/main/media-converter/engine/inputs';
 import { MediaRuntime } from '../../electron/main/media-converter/engine/runtime';
 import { keepAllTestRuns, pruneStaleRuns, removeTestRun } from '../support/staleRuns';
 
@@ -221,6 +221,64 @@ describe('publishing without replacing anything', () => {
     expect(await readFile(result.path, 'utf8')).toBe('converted');
     expect(sleeps).toEqual([150, 300]);
     expect(await names(out)).toEqual(['clip.mp4']);
+  });
+
+  it.each(['rename', 'unlink'])('leaves another writer’s data intact across a busy placeholder %s', async step => {
+    let busy = true;
+    const { out, outputs } = await setup('placeholder-retry-' + step, {
+      sleep: async () => { await writeFile(path.join(out, 'clip.mp4'), 'another writer'); },
+      fs: {
+        link: async () => { throw errno('EISDIR'); },
+        rename: async (from, to) => {
+          if (step === 'unlink') throw errno('EACCES');
+          if (busy) { busy = false; throw errno('EBUSY'); }
+          await rename(from, to);
+        },
+        unlink: async file => {
+          if (step === 'unlink' && busy && path.basename(file) === 'clip.mp4') { busy = false; throw errno('EBUSY'); }
+          await unlink(file);
+        },
+      },
+    });
+    const publish = outputs.publish(await finished(outputs, out, 'converted'), target('a'));
+    if (step === 'rename') {
+      const result = await publish;
+      expect(path.basename(result.path)).toBe('clip (1).mp4');
+      expect(await readFile(result.path, 'utf8')).toBe('converted');
+    } else expect((await failure(publish)).code).toBe('output_dir_unwritable');
+    expect(await readFile(path.join(out, 'clip.mp4'), 'utf8')).toBe('another writer');
+  });
+
+  it('does not unlink a published name that changed before link verification', async () => {
+    const { out, outputs } = await setup('swapped-link', { fs: { link: async (from, to) => {
+      await link(from, to);
+      await unlink(to);
+      await writeFile(to, 'another writer');
+    } } });
+    const partial = await finished(outputs, out, 'converted');
+    expect((await failure(outputs.publish(partial, target('a')))).code).toBe('output_dir_unwritable');
+    expect(await readFile(path.join(out, 'clip.mp4'), 'utf8')).toBe('another writer');
+  });
+
+  it.each(['discard', 'startup'])('checks partial ownership again after a busy %s cleanup', async phase => {
+    let file = '';
+    const options: Partial<MediaOutputsOptions> = {
+      fs: { unlink: async current => {
+        if (current === file && !existsSync(file + '.original')) throw errno('EBUSY');
+        await unlink(current);
+      } },
+      sleep: async () => { await rename(file, file + '.original'); await writeFile(file, 'new occupant'); },
+    };
+    const { out, state, outputs } = await setup('partial-retry-' + phase, options);
+    const partial = await finished(outputs, out, 'unfinished');
+    file = partial.path;
+    if (phase === 'discard') expect(await outputs.discardPartial(partial)).toBe(true);
+    else {
+      const restarted = new MediaOutputs({ root: state, trashItem: noTrash, ...options });
+      expect(await restarted.cleanupAtStartup()).toMatchObject({ deleted: 0, removed: 1 });
+    }
+    expect(await readFile(file, 'utf8')).toBe('new occupant');
+    expect(await journal(state)).toEqual([]);
   });
 
   it('a placeholder that is no longer empty is not removed after a failed rename', async () => {
@@ -446,6 +504,52 @@ describe('names within a batch', () => {
     expect(a).toEqual({ path: path.join(out, 'clip.mp4'), replaced: false, warnings: [] });
     expect(await readFile(a.path, 'utf8')).toBe('a');
     expect(await readFile(b.path, 'utf8')).toBe('b');
+  });
+
+  it('refuses a trash retry when the approved output has become an input alias', async () => {
+    const trash = vi.fn(async () => { throw errno('EBUSY'); });
+    const { out, outputs } = await setup('agent-retry-input', { trashItem: trash, sleep: () => link(file, input) });
+    const file = path.join(out, 'clip.mp4'), input = path.join(out, 'input.mp4');
+    await writeFile(file, 'original');
+    const state = await readInputState(file);
+    if (typeof state === 'string') throw new Error(state);
+    const result = await failure(outputs.publish(await finished(outputs, out, 'converted'), target('agent', {
+      conflict: 'overwrite', inputs: [input], agentReplacements: [{ fileName: 'clip.mp4', state }],
+    })));
+    expect(result.code).toBe('output_is_input');
+    expect(trash).toHaveBeenCalledOnce();
+    expect(await readFile(file, 'utf8')).toBe('original');
+  });
+
+  it.each(['changed', 'namesake', 'busy', 'restored', 'unchanged'])('binds an agent overwrite to the approved object (%s)', async scenario => {
+    const trash = vi.fn(async (file: string) => {
+      if (scenario === 'busy') throw errno('EBUSY');
+      await rename(file, path.join(out, 'old.mp4'));
+    });
+    const { out, outputs } = await setup('agent-version', { trashItem: trash,
+      sleep: async () => { await writeFile(path.join(out, 'clip.mp4'), 'different'); } });
+    const file = path.join(out, 'clip.mp4');
+    await writeFile(file, 'old');
+    const before = await readInputState(file);
+    if (typeof before === 'string') throw new Error(before);
+    if (scenario === 'changed') await appendFile(file, ' edited');
+    if (scenario === 'namesake') {
+      await rename(file, path.join(out, 'original.mp4'));
+      await writeFile(file, 'new');
+      await utimes(file, new Date(), new Date(before.mtimeMs));
+    }
+    const result = await outputs.publish(await finished(outputs, out, 'converted'), target('agent', {
+      conflict: 'overwrite', agentReplacements: scenario === 'restored' ? [] : [{ fileName: 'clip.mp4', state: before }],
+    }));
+    expect(await readFile(result.path, 'utf8')).toBe('converted');
+    expect(trash).toHaveBeenCalledTimes(scenario === 'busy' || scenario === 'unchanged' ? 1 : 0);
+    if (scenario === 'unchanged') {
+      expect(result).toMatchObject({ replaced: true, path: file });
+      expect(await readFile(path.join(out, 'old.mp4'), 'utf8')).toBe('old');
+    } else {
+      expect(result).toMatchObject({ replaced: false, path: path.join(out, 'clip (1).mp4'), warnings: ['output_name_collision'] });
+      expect(await readFile(file, 'utf8')).toBe(({ changed: 'old edited', namesake: 'new', busy: 'different', restored: 'old' })[scenario]);
+    }
   });
 
   it('with overwrite, an item never replaces a name another item of the batch holds; after the batch it may', async () => {

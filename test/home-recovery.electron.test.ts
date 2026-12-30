@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './support/desktopEnvironment';
 import { createServer } from 'node:http';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -25,7 +26,7 @@ describe.runIf(process.env.FUSIONKIT_HOME_COMPOSER_E2E === '1')('home page when 
     try {
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
       const port = (server.address() as { port: number }).port;
-      app = await electron.launch({ args: ['.', `--user-data-dir=${path.join(root, 'profile')}`], cwd: process.cwd(), env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, VITE_DEV_SERVER_URL: '', NODE_ENV: 'test' } });
+      app = await electron.launch({ args: ['.', `--user-data-dir=${path.join(root, 'profile')}`], cwd: process.cwd(), env: desktopEnvironment() });
       const page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message));
       const win = await app.browserWindow(page);
       await win.evaluate(window => { window.setSize(786, 600); window.webContents.setBackgroundThrottling(false); });
@@ -60,12 +61,23 @@ describe.runIf(process.env.FUSIONKIT_HOME_COMPOSER_E2E === '1')('home page when 
       await input.fill('怎么导出字幕'); await input.press('Enter');
       const retry = page.locator('[data-action=retry]');
       await uiExpect(retry).toBeVisible();
+      const sentBeforeEdit = sent.length;
+      await input.fill('请保留我的下一条草稿');
+      const restore = page.getByTestId('agent-restore-question');
+      await restore.click();
+      await restore.click();
+      await uiExpect(input).toHaveValue('怎么导出字幕\n请保留我的下一条草稿');
+      await uiExpect(input).toBeFocused();
+      expect(sent.length).toBe(sentBeforeEdit);
+      await input.fill('请保留我的下一条草稿');
       await page.screenshot({ path: path.join(artifacts, '01-failed.png') });
       failing = false; const before = sent.length;
       await retry.click();
       await uiExpect(page.locator('[data-message-role=assistant]')).toContainText('好的');
       await uiExpect(page.locator('[data-message-role=user]')).toHaveCount(1);
       await uiExpect(retry).toHaveCount(0);
+      await uiExpect(restore).toHaveCount(0);
+      await uiExpect(input).toHaveValue('请保留我的下一条草稿');
       expect(sent.length).toBe(before + 1);
       expect(sent.at(-1)!.split('怎么导出字幕').length - 1).toBe(1);
 

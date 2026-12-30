@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { expect as uiExpect, type ElectronApplication } from '@playwright/test';
-import { ARTIFACTS, agentMediaAvailable, codecsOf, launchApp, makeClip, ready, shot } from './support/agentMedia';
+import { ARTIFACTS, agentMediaAvailable, codecsOf, defaultCompression, launchApp, makeClip, ready, shot } from './support/agentMedia';
 
 /**
- * The built-in assistant with a scripted model and this Mac's real engine (V-AGENT-03-2): a typed path
+ * The built-in assistant with a scripted model and the platform's real engine (V-AGENT-03-2): a typed path
  * becomes a card, confirming it converts the file, the status comes back with the output path, and what
  * the user did not type or ask for is refused.
  */
@@ -57,10 +57,11 @@ describe.runIf(agentMediaAvailable)('the assistant converts media', () => {
       const card = () => page.getByTestId('agent-prepared-action').last();
 
       queue.push(call('prepare_media_conversion', { task: 'compress', paths: [clip] }), text('已准备好，请在卡片上确认。'));
-      await ask(`把 ${clip} 压缩一下`);
-      await uiExpect(card()).toHaveAttribute('data-action-status', 'ready');
+      await ask(`把 \`${clip}\` 压缩一下`);
+      await uiExpect(card()).toHaveAttribute('data-action-status', 'ready', { timeout: 60_000 });
       await uiExpect(card()).toContainText('压缩视频');
-      await uiExpect(card()).toContainText('1 个视频 · 均衡 · HEVC · 保持原分辨率 · 保存在各自原文件旁');
+      const { codec, label } = await defaultCompression(page);
+      await uiExpect(card()).toContainText(`1 个视频 · 均衡 · ${label} · 保持原分辨率 · 保存在各自原文件旁`);
       expect(requests[0].tools.map(item => item.name)).toEqual(expect.arrayContaining(['inspect_media_files', 'prepare_media_conversion', 'get_media_tasks']));
       expect(await readdir(path.dirname(clip))).toHaveLength(1);
       await shot(page, 'home-01-ready-zh-light-1280');
@@ -70,7 +71,7 @@ describe.runIf(agentMediaAvailable)('the assistant converts media', () => {
       await uiExpect(card()).toHaveAttribute('data-action-status', 'completed');
       const output = clip.replace(/\.mp4$/, '-compressed.mp4');
       await uiExpect.poll(async () => readdir(path.dirname(clip)), { timeout: 60_000 }).toEqual(expect.arrayContaining([path.basename(output)]));
-      expect(codecsOf(output)).toEqual(['hevc', 'aac']);
+      expect(codecsOf(output)).toEqual([codec, 'aac']);
       queue.push(call('get_media_tasks', {}), text('压缩完成。'));
       await ask('好了吗？');
       await uiExpect.poll(() => requests.length).toBeGreaterThanOrEqual(5);

@@ -581,6 +581,8 @@
     "resolution": "最大 {{size}}p",
     "location_source": "それぞれの元ファイルの横",
     "location_directory": "「{{directory}}」",
+    "review_targets": "保存先を確認（{{count}} 件）",
+    "changed_target": "保存前にもう一度確認します。変更されたファイルや確認できないファイルは残し、出力に連番を付けます。",
     "losses_title": "出力では次の点が変わります。元のファイルはそのまま残ります：",
     "loss_line": "{{loss}}（{{count}} 件）",
     "loss_line_one": "{{loss}}（{{count}} 件）",

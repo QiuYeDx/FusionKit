@@ -378,7 +378,7 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
       const review = record.asmrReview = ranges?.filter(range => !range.optional);
       const optional = record.asmrOptionalReview = ranges?.filter(range => range.optional);
       // Review ranges alone never stop the automatic steps: only a request that asked to hold them does.
-      const held = !!review?.length && record.holdOnReview === true;
+      const held = result.status === 'committed' && !!review?.length && record.holdOnReview === true;
       const asmr = {
         ...(review?.length ? { asmrReviewCount: review.length } : {}),
         ...(optional?.length ? { asmrOptionalReviewCount: optional.length } : {}),
@@ -509,7 +509,7 @@ export function createTranscriptionTaskService(options: TranscriptionTaskService
               ...(knowledge ? { knowledge: knowledge.snapshot } : {}) } } } : {}),
           ...(knowledge ? { releaseAutomaticKnowledge: () => { if (--knowledgeRemaining === 0) releaseKnowledge(); } } : {}),
           ...(request.autoExport ? { autoExport: structuredClone(request.autoExport) } : {}),
-          ...(request.holdOnReview && asmrMode ? { holdOnReview: true } : {}),
+          ...(request.holdOnReview && asmrMode && (request.autoTranslation || request.autoExport) ? { holdOnReview: true } : {}),
           summary: publicSummary({ taskId, batchId, generation: 1, displayName: input.displayName, status: 'queued', progress: 0,
             createdAt: now, updatedAt: now, modelId: managedModel.id, ...(request.config.mode ? { mode: request.config.mode } : {}), resolvedBackend: backendResolution.resolvedBackend,
             ...(asmrMode && managedVad ? { asmrTimingModel: { id: JAPANESE_ASMR_VAD_MODEL_ID, backend: 'cpu' as const, sha256: managedVad.sha256 } } : {}),

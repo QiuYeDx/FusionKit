@@ -279,7 +279,7 @@ export const content: Record<Lang, Content> = {
       stepsTitle: '三步上手',
       steps: [
         { title: '选 DeepSeek，配好密钥', body: '第一次打开时跟着新手引导选 DeepSeek，点“获取 Key”，粘贴后“测试并保存”。用 Claude Code、Codex 或 Cursor 可以跳过。' },
-        { title: '一键准备本地转写', body: '点“一键准备”，自动下载约 1 GB 的推荐模型和语音检测；连不上官方地址时自动改用国内镜像。' },
+        { title: '一键准备本地转写', body: '日语对白或耳语选“日语 / ASMR”，其他语言选“标准转写”。一键准备只下载所选模式缺少的模型。' },
         { title: '告诉 Agent 要做什么', body: '回到首页，用一句话说明要做的事，确认后自动完成。' },
       ],
       note: '本地转写支持 Windows x64（CPU / CUDA）与 macOS arm64（Metal / CPU）。Windows 版可在应用内更新。',
@@ -293,16 +293,16 @@ export const content: Record<Lang, Content> = {
       },
       cannotOpen: {
         title: '打不开怎么办',
-        intro: '安装包没有购买苹果和微软的签名证书，第一次打开时系统可能会拦一下，放行一次即可。',
+        intro: '个人构建未使用 Apple Developer ID 或微软代码签名证书。请先核对来源和校验值，来源不明或校验不符时停止安装。',
         items: [
           { title: 'macOS“无法验证开发者”', body: '打开“系统设置 → 隐私与安全性”，在下方点“仍要打开”；macOS 12 是“系统偏好设置 → 安全性与隐私 → 通用”。' },
-          { title: 'macOS“已损坏，无法打开”', body: '文件没有坏。先把 FusionKit 拖进“应用程序”，再在“终端”运行下面这行命令，然后重新打开。' },
+          { title: 'macOS“已损坏，无法打开”', body: '先从可信来源重新取得安装包并核对完整性。若仍报错，请让提供者检查构建。遇到恶意软件或篡改警告时请勿打开。' },
           { title: 'Windows“已保护你的电脑”', body: '点“更多信息”，再点“仍要运行”。' },
         ],
         command: 'xattr -dr com.apple.quarantine /Applications/FusionKit.app',
         copy: '复制命令',
         copied: '已复制',
-        commandNote: '这条命令只去掉下载标记，不会改动应用本身。在 macOS 上换成新版 FusionKit 后如果又打不开，按同样的方法再放行一次。',
+        commandNote: '仅在核实应用可信且确认问题来自下载标记时使用。移除下载标记会跳过这份应用的部分安全检查。',
       },
     },
     footer: {
@@ -472,7 +472,7 @@ export const content: Record<Lang, Content> = {
       stepsTitle: 'Three steps to start',
       steps: [
         { title: 'Choose DeepSeek and add a key', body: 'The setup guide opens on first launch: choose DeepSeek, click "Get key", paste it and click "Test and save". Skip it if you use Claude Code, Codex or Cursor.' },
-        { title: 'Prepare transcription in one click', body: 'One click downloads the recommended model (about 1 GB) and voice detection, through mirrors when the official addresses cannot be reached.' },
+        { title: 'Prepare transcription in one click', body: 'Choose Japanese / ASMR for Japanese speech and whispers, or Standard for other languages. Setup downloads only the models missing for that mode.' },
         { title: 'Tell the Agent what you need', body: 'Say it in one sentence on the home page; the Agent does the rest once you confirm.' },
       ],
       note: 'Local transcription runs on Windows x64 (CPU / CUDA) and macOS arm64 (Metal / CPU). The Windows version updates inside the app.',
@@ -486,16 +486,16 @@ export const content: Record<Lang, Content> = {
       },
       cannotOpen: {
         title: "If FusionKit won't open",
-        intro: 'The installers are not signed with paid Apple or Microsoft certificates, so the system may stop FusionKit the first time. Allow it once.',
+        intro: 'Personal builds have no Apple Developer ID or Microsoft code-signing certificate. Check the source and checksum. Stop if the source is unknown or verification fails.',
         items: [
           { title: 'macOS: developer cannot be verified', body: 'Open System Settings → Privacy & Security and click "Open Anyway" near the bottom. On macOS 12 it is System Preferences → Security & Privacy → General.' },
-          { title: 'macOS: "FusionKit is damaged"', body: 'The file is fine. Drag FusionKit into Applications, run the command below in Terminal, then open it again.' },
+          { title: 'macOS reports damage', body: 'Get a fresh copy from a trusted source and verify its integrity. Ask the sender to check the build if the warning persists. Stop if macOS reports malware or tampering.' },
           { title: 'Windows: "Windows protected your PC"', body: 'Click "More info", then "Run anyway".' },
         ],
         command: 'xattr -dr com.apple.quarantine /Applications/FusionKit.app',
         copy: 'Copy command',
         copied: 'Copied',
-        commandNote: 'The command only removes the download mark and does not change the app. If FusionKit will not open after you update it on macOS, allow it once more the same way.',
+        commandNote: 'Use only if the app has been verified and quarantine alone is the cause. Removing this attribute bypasses some security checks for this copy.',
       },
     },
     footer: {

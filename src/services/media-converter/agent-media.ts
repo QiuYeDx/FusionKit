@@ -134,7 +134,7 @@ export async function listMediaTasks(input: MediaTasksInput) {
 export async function findMediaTask(taskId: string): Promise<AgentTask> {
   const page = await unwrap(api().agentTasks({ taskIds: [taskId], status: 'all', offset: 0, limit: 1 }));
   const [task] = page.tasks;
-  if (!task) throw mediaError('task_not_found');
+  if (!task || task.taskId !== taskId) throw mediaError('task_not_found');
   return task;
 }
 export async function cancelMediaTask(taskId: string): Promise<void> { await unwrap(api().agentCancel({ taskId })); }

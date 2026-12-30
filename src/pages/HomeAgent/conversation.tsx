@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import type { NavigateFunction } from "react-router-dom";
 import { useShallow } from "zustand/react/shallow";
 import AgentOrb from "@/components/agent-orb/AgentOrb";
-import { Check, CheckCircle2, Copy, ListPlus, MessageSquareMore, PauseCircle, RotateCw, XCircle, Zap } from "lucide-react";
+import { Check, CheckCircle2, Copy, ListPlus, MessageSquareMore, PauseCircle, PencilLine, RotateCw, XCircle, Zap } from "lucide-react";
+import { restoreSessionQuestion } from "@/agent/session-drafts";
+import { isTypedUserMessage } from "@/agent/user-intent-authority";
 import useAgentStore from "@/store/agent/useAgentStore";
 import { usePreparedActionsStore } from "@/agent/prepared-actions";
 import { reportUiEvent, retryFailedReply } from "@/agent/orchestrator";
@@ -279,8 +281,15 @@ export function ConversationFeed({ contexts, onCheckProgress, canCheckProgress }
   const last = messages.at(-1);
   // Only the newest reply can be tried again, and a failure without a known cause has no card to hold the button.
   const retryId = !isStreaming && last?.role === "assistant" && (last.failure || session.status === "error") ? last.id : undefined;
+  const previous = messages.at(-2);
+  const edit = retryId && previous && isTypedUserMessage(previous) && !last?.toolCalls?.length ? () => {
+    const current = useAgentStore.getState();
+    if (current.isStreaming || current.activeSessionId !== session.id || current.session.messages.at(-1)?.id !== retryId
+      || current.session.messages.at(-2)?.id !== previous.id) return;
+    restoreSessionQuestion(session.id, previous.content);
+  } : undefined;
   const render = (item: FeedItem) => <FeedItemView key={item.key} item={item} contexts={contexts} pendingNamePlanId={pendingNamePlanId}
-    pendingExecution={pendingExecution} busy={isStreaming} retryId={retryId} />;
+    pendingExecution={pendingExecution} busy={isStreaming} retryId={retryId} sessionId={session.id} edit={edit} />;
   return <>
     {items.slice(0, split).map(render)}
     {isStreaming && <StreamingAssistant widgetContext={contexts.streamingWidgetContext} />}
@@ -290,18 +299,21 @@ export function ConversationFeed({ contexts, onCheckProgress, canCheckProgress }
   </>;
 }
 
-function FeedItemView({ item, contexts, pendingNamePlanId, pendingExecution, busy, retryId }: {
+function FeedItemView({ item, contexts, pendingNamePlanId, pendingExecution, busy, retryId, sessionId, edit }: {
   item: FeedItem;
   contexts: AgentWidgetContexts;
   pendingNamePlanId?: string;
   pendingExecution: PendingExecution | null;
   busy: boolean;
   retryId?: string;
+  sessionId: string;
+  edit?: () => void;
 }) {
   switch (item.kind) {
     case "user": return <UserMessage message={item.message} />;
     case "event": return <UiEventLine message={item.message} />;
-    case "text": return <AssistantText message={item.message} widgetContext={contexts.widgetContext} canRetry={item.message.id === retryId} />;
+    case "text": return <AssistantText message={item.message} widgetContext={contexts.widgetContext}
+      retrySession={item.message.id === retryId ? sessionId : undefined} edit={item.message.id === retryId ? edit : undefined} />;
     case "tools": return <ToolGroup entries={item.entries} />;
     case "name-plan": {
       const context = isNamePlanResultFor(item.message, pendingNamePlanId) ? contexts.namePlanWidgetContext : contexts.widgetContext;
@@ -324,9 +336,11 @@ const UserMessage = React.memo(function UserMessage({ message }: { message: Agen
   );
 });
 
-const AssistantText = React.memo(function AssistantText({ message, widgetContext, canRetry }: { message: AgentMessage; widgetContext: MarkdownWidgetContext; canRetry: boolean }) {
+const AssistantText = React.memo(function AssistantText({ message, widgetContext, retrySession, edit }: {
+  message: AgentMessage; widgetContext: MarkdownWidgetContext; retrySession?: string; edit?: () => void;
+}) {
   const { t } = useTranslation();
-  const retry = canRetry ? () => retryFailedReply() : undefined;
+  const retry = retrySession ? () => retryFailedReply(retrySession, message.id) : undefined;
   return (
     <div className="min-w-0 text-sm leading-relaxed" data-message-role="assistant">
       <AgentMarkdown
@@ -336,6 +350,8 @@ const AssistantText = React.memo(function AssistantText({ message, widgetContext
       />
       {message.failure ? <AgentFailureGuide category={message.failure.category} onRetry={retry} />
         : retry && <Button type="button" variant="outline" size="xs" className="mt-2" data-testid="agent-retry" onClick={retry}><RotateCw />{t("common:model_error.actions.retry")}</Button>}
+      {edit && <Button type="button" variant="ghost" size="xs" className="mt-1.5" data-testid="agent-restore-question" onClick={edit}>
+        <PencilLine />{t("home:restore_question")}</Button>}
     </div>
   );
 });

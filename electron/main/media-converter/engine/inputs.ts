@@ -36,6 +36,12 @@ export interface InputFileState {
   readonly mtimeMs: number;
 }
 
+/** Main process only. Confirmation applies to this version of this file, never a future namesake. */
+export interface AgentReplacement {
+  readonly fileName: string;
+  readonly state: InputFileState;
+}
+
 const errorCode = (error: unknown) => typeof error === 'object' && error !== null && typeof (error as { code?: unknown }).code === 'string'
   ? (error as { code: string }).code : undefined;
 export const isMissingPathError = (error: unknown) => errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR';

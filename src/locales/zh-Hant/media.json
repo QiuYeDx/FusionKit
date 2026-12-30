@@ -581,6 +581,8 @@
     "resolution": "最高 {{size}}p",
     "location_source": "儲存在各自原檔案旁",
     "location_directory": "儲存到「{{directory}}」",
+    "review_targets": "核對目標路徑（{{count}}）",
+    "changed_target": "寫入前會再次檢查。若檔案已變更或無法確認身分，成品會以編號另存。",
     "losses_title": "轉換後會有以下變化，原檔案不受影響：",
     "loss_line": "{{loss}}（{{count}} 個檔案）",
     "loss_line_one": "{{loss}}（{{count}} 個檔案）",

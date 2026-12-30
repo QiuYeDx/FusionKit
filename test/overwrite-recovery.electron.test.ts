@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './support/desktopEnvironment';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,7 @@ describe('interrupted subtitle replacements (Electron)', () => {
     await mkdir(ARTIFACTS, { recursive: true });
     root = await mkdtemp(path.join(os.tmpdir(), 'fk-overwrite-'));
     app = await electron.launch({ args: ['.', `--user-data-dir=${root}`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'], cwd: process.cwd(),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, VITE_DEV_SERVER_URL: '', NODE_ENV: 'test', FUSIONKIT_TEST_WINDOW: 'quiet' } as Record<string, string> });
+      env: desktopEnvironment({ FUSIONKIT_TEST_WINDOW: 'quiet' }) });
     page = await app.firstWindow();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1080, 786));
   });
@@ -106,6 +107,21 @@ describe('interrupted subtitle replacements (Electron)', () => {
     await uiExpect(page.locator('[data-sonner-toast]').filter({ hasText: '已恢复原来的字幕文件' })).toHaveCount(1);
     await uiExpect(pending).toHaveCount(0);
   }, 90_000);
+
+  it('keeps the last known file visible but disabled until a successful recheck', async () => {
+    const snapshot = { status: 'ready' as const, items: [item(1)] };
+    await open(snapshot, { theme: 'light', lang: 'zh' });
+    await app.evaluate(() => { (globalThis as unknown as { recoveries: Answer }).recoveries = { status: 'blocked' }; });
+    await page.getByTestId('titlebar-notifications').click();
+    await page.getByTestId('notification-pending').click();
+    await uiExpect(page.getByTestId('overwrite-recovery-stale')).toBeVisible();
+    const row = page.getByTestId('overwrite-recovery-item').getByRole('button');
+    await uiExpect(row).toBeDisabled();
+    await app.evaluate((_electron, current) => { (globalThis as unknown as { recoveries: Answer }).recoveries = current; }, snapshot);
+    await page.getByTestId('overwrite-recovery-refresh').click();
+    await uiExpect(row).toBeEnabled();
+    await uiExpect(page.getByTestId('overwrite-recovery-stale')).toHaveCount(0);
+  });
 
   it('opens from the toast, in a narrow window and the longest language', async () => {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(786, 700));

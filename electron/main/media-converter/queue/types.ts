@@ -3,6 +3,7 @@ import type {
   PlanWarningCode,
 } from '../../../../src/media-converter/contract';
 import type { ProbeOutcome } from '../engine/probe';
+import type { AgentReplacement } from '../engine/inputs';
 import type { ConversionPlan, PlanOutcome, PlannerCapabilities } from '../plan/types';
 
 /**
@@ -37,6 +38,8 @@ export interface ExecutionJob {
    * A file found under any other name is not replaced; the output is numbered instead (design §10).
    */
   readonly confirmedReplace: readonly string[];
+  /** Present for agent jobs only. Empty after a restart or when no prior file was confirmed. */
+  readonly agentReplacements?: readonly AgentReplacement[];
   /** Read when the run starts: idle priority and about half the cores. */
   readonly lowUsage: boolean;
   /** Every input of the queue when the run starts: none is ever replaced (`output_is_input`). */

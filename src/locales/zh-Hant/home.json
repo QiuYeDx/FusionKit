@@ -152,6 +152,7 @@
   "agent_response_incomplete": "模型回應未完整結束，已停止後續操作。",
   "agent_context_trimmed": "早期對話已按上下文預算省略；完整記錄仍可匯出。",
   "agent_no_profile": "請先在設定頁面設定 Agent 所用的模型。",
+  "restore_question": "放回輸入框編輯",
   "agent_retry_prompt": "請接著完成剛才沒做完的部分。",
   "agent_call_error": "呼叫出錯：{{error}}",
   "result_submitted": "已加入任務佇列",

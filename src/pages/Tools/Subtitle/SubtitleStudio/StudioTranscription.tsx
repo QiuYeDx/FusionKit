@@ -62,6 +62,7 @@ const taskStatusKeys = {
 const ASMR_REVIEW_REASON = { empty: 'studio:transcription.asmr_review_empty', too_long: 'studio:transcription.asmr_review_long', uncertain: 'studio:transcription.asmr_review_uncertain' } as const;
 const resourceStatusKeys = { ready: 'studio:transcription.resource_ready', not_installed: 'studio:transcription.resource_not_installed', installing: 'studio:transcription.resource_installing', invalid: 'studio:transcription.resource_invalid' } as const;
 const readinessKeys = {
+  device_unavailable: 'studio:transcription.device_unavailable',
   automatic_translation_not_ready: 'knowledge:automatic.configuration',
   busy: 'studio:transcription.readiness_busy', uncertain_submission: 'studio:transcription.readiness_unknown',
   configuration_invalid: 'studio:transcription.readiness_config', runtime_not_ready: 'studio:transcription.readiness_runtime',
@@ -162,7 +163,7 @@ function AudioTypeLabel({ profile }: { profile: TranscriptionAudioProfile }) {
 /** The model and the device a task used; `reason` says why an automatic choice ended on the CPU. */
 function TaskModelLabel({ name, backend, reason }: { name: string; backend: string; reason?: string }) {
   const text = reason ? `${name} · ${backend.toUpperCase()} · ${reason}` : `${name} · ${backend.toUpperCase()}`;
-  return <MorphTooltip maxWidth={320} content={text}><span tabIndex={0} className="studio-task-model" data-cpu-reason={reason ? '' : undefined}>{text}</span></MorphTooltip>;
+  return <MorphTooltip maxWidth={320} content={text}><span tabIndex={0} className="studio-task-model" data-backend={backend} data-cpu-reason={reason ? '' : undefined}>{text}</span></MorphTooltip>;
 }
 
 /** Keep the original media duration separate from the time spent in the queue. */
@@ -321,10 +322,12 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
   const availableDevices = devices.filter(([value]) => value === 'auto' || value === 'cpu'
     || (state.runtime?.status === 'verified' && (state.runtime.target.platform === 'win32' ? value === 'cuda' : value === 'metal')));
   const selectedDevice = devices.find(([value]) => value === effectiveConfig.devicePreference);
+  const needsAsmrSetup = asmr && (readiness.reason === 'vad_not_ready' || readiness.reason === 'model_not_ready');
+  const offerCpu = readiness.reason === 'device_unavailable' || readiness.reason === 'accelerator_not_ready';
   const deviceHintKey = deviceHint({ platform, gpu: system.gpu, cudaReady, device: effectiveConfig.devicePreference });
   // "NVIDIA GPU" on a computer without one: choose another device rather than install the pack.
   const readinessKey = readiness.reason === 'accelerator_not_ready' && cuda === 'not_applicable' ? 'studio:transcription.device_hint_cuda_no_nvidia'
-    : asmr && (readiness.reason === 'vad_not_ready' || readiness.reason === 'model_not_ready') ? 'studio:transcription.asmr_missing_resources'
+    : needsAsmrSetup ? 'studio:transcription.asmr_missing_resources'
       : readiness.reason ? readinessKeys[readiness.reason] : undefined;
   const setConfig = (patch: Partial<Config>) => controller.setConfig({ ...state.config, ...patch });
   const audioType = transcriptionAudioTypeOf(state.config.advanced);
@@ -409,6 +412,10 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
               </ul>
               <div className="studio-transcription-model-meta"><span>{t('studio:transcription.asmr_language')}</span>
                 <Button ref={resourceTrigger} data-testid="studio-transcription-manage-resources" variant="ghost" size="sm" onClick={() => setResourcesOpen(true)}><HardDrive />{t('studio:transcription.manage_resources')}</Button></div>
+              <div className="studio-transcription-model-meta"><span>{t('studio:transcription.asmr_other_language')}</span>
+                <Button variant="outline" size="sm" data-testid="studio-transcription-standard" disabled={state.submitting}
+                  onClick={() => controller.setMode('standard')}>{t('studio:transcription.switch_standard')}</Button>
+              </div>
             </ToolField> : <>
             <ToolField label={t('studio:transcription.model')} htmlFor="studio-transcription-model" className="studio-transcription-wide-field">
               <Select value={model?.resourceId ?? ''} onValueChange={modelId => setConfig({ modelId })} disabled={state.submitting || !transcriptionModels.length}>
@@ -493,7 +500,12 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
         <ToolPanel title={t('studio:transcription.selected_media')} icon={AudioLines} badge={<Badge variant="secondary" className="font-mono text-[11px]">{state.drafts.length}</Badge>}
           actions={state.drafts.length ? <Button variant="ghost" size="sm" disabled={state.submitting} onClick={() => void controller.clearDrafts()}><X />{t('studio:transcription.clear_media')}</Button> : undefined}
           className="studio-transcription-media-panel"
-          footer={<div className="studio-transcription-start-bar"><div className="studio-transcription-start-meta"><span>{asmr ? t('studio:transcription.pipeline_asmr') : model ? nameOf(model) : t('studio:transcription.choose_model')}</span><span id="studio-transcription-readiness">{invalidNumeric ? t('studio:transcription.readiness_config') : readinessKey ? t(readinessKey) : t('studio:transcription.ready_count', { count: readiness.readyCount })}</span></div><Button variant="ghost" size="sm" className="lg:hidden" onClick={settings}><Settings2 />{t('studio:transcription.settings')}</Button><Button data-testid="studio-transcription-start" size="sm" disabled={!readiness.canEnqueue || invalidNumeric} aria-describedby="studio-transcription-readiness" onClick={() => void controller.enqueue()}>{state.submitting ? <LoaderCircle className="studio-spin" /> : <Play />}{t(state.submitting ? 'studio:transcription.starting' : 'studio:transcription.start')}</Button></div>}>
+          footer={<div className="studio-transcription-start-bar"><div className="studio-transcription-start-meta"><span>{asmr ? t('studio:transcription.pipeline_asmr') : model ? nameOf(model) : t('studio:transcription.choose_model')}</span><span id="studio-transcription-readiness">{invalidNumeric ? t('studio:transcription.readiness_config') : readinessKey ? t(readinessKey) : t('studio:transcription.ready_count', { count: readiness.readyCount })}</span></div>
+            {needsAsmrSetup && <Button variant="outline" size="sm" data-testid="studio-transcription-setup-asmr" onClick={() => setResourcesOpen(true)}>
+              <Download />{t('studio:transcription.asmr_setup')}</Button>}
+            {offerCpu && <Button variant="outline" size="sm" data-testid="studio-transcription-use-cpu" disabled={state.submitting}
+              onClick={() => controller.setDevice('cpu')}><Cpu />{t('studio:transcription.use_cpu')}</Button>}
+            <Button variant="ghost" size="sm" className="lg:hidden" onClick={settings}><Settings2 />{t('studio:transcription.settings')}</Button><Button data-testid="studio-transcription-start" size="sm" disabled={!readiness.canEnqueue || invalidNumeric} aria-describedby="studio-transcription-readiness" onClick={() => void controller.enqueue()}>{state.submitting ? <LoaderCircle className="studio-spin" /> : <Play />}{t(state.submitting ? 'studio:transcription.starting' : 'studio:transcription.start')}</Button></div>}>
           {!!state.drafts.length && <StudioScrollFade maxHeight={290}><ul className="studio-transcription-media-list">{state.drafts.map(draft => <li key={draft.id} data-testid="studio-transcription-media-row" data-draft-id={draft.id} data-state={draft.status}>
             <AudioLines className="studio-transcription-row-icon" /><div className="studio-transcription-row-content"><StudioFileName name={draft.displayName} focusable /><div className="studio-transcription-row-meta">{draft.media && <span>{bytes(draft.media.byteSize)}</span>}{draft.probe && <span>{duration(draft.probe.durationMs)}</span>}{draft.status === 'probing' && <span><LoaderCircle className="size-3 studio-spin" />{t('studio:transcription.checking_media')}</span>}</div>
               {draft.editor && <p className="text-[11px] leading-5 text-muted-foreground" data-testid="editor-linked-draft">
@@ -553,6 +565,8 @@ export function StudioTranscription({ header, onOpenDocument, openResources, onR
         <DialogDescription className="text-xs leading-5">{reviewPage?.optional
           ? t('studio:transcription.asmr_optional_hint')
           : t(reviewPage?.documentId ? 'studio:transcription.asmr_review_hint' : 'studio:transcription.asmr_review_hint_no_document')}</DialogDescription>
+        {reviewPage?.documentId && state.tasks.some(task => task.taskId === reviewPage.taskId && task.asmrAutomationHeld) &&
+          <p className="studio-transcription-help" data-testid="studio-review-held-next">{t('studio:transcription.held_next')}</p>}
         {reviewPage && reviewPage.reviewCount > 0 && reviewPage.optionalCount > 0 &&
           <Button variant="outline" size="sm" className="mt-1 h-7 justify-self-start text-xs" data-testid="studio-review-switch"
             disabled={opening !== null} onClick={() => {

@@ -8,7 +8,7 @@ import type { EngineReasonCode } from '../../../../src/media-converter/contract'
 import { atomicWriteUtf8File } from '../../translation/atomic-file';
 import { localSubtitleFilesystemObjectIdentityForHandle, localSubtitleFilesystemObjectIdentityForPath, sameLocalSubtitleFilesystemObjectIdentity,
   snapshotLocalSubtitleFilesystemObjectIdentity, type LocalSubtitleFilesystemObjectIdentity } from '../../subtitle-studio/transcription/native/filesystem-object-identity';
-import { canonicalPath, fullyQualifiedPath, isMissingPathError } from './inputs';
+import { canonicalPath, fullyQualifiedPath, isMissingPathError, readInputState, sameInputState, type AgentReplacement } from './inputs';
 import { usableObjectIdentity } from './probe';
 
 /**
@@ -368,6 +368,8 @@ export interface OutputTarget {
   baseName: string;
   extension: string;
   conflict: OutputConflictPolicy;
+  /** Omitted for manual jobs. An empty array explicitly denies moving any existing file. */
+  agentReplacements?: readonly AgentReplacement[];
   /** Every input of the queue: none is ever replaced (`output_is_input`). */
   inputs: readonly string[];
 }
@@ -554,13 +556,8 @@ export class MediaOutputs {
    * the startup cleanup.
    */
   async discardPartial(partial: PartialFile): Promise<boolean> {
-    let current: Identity | undefined;
-    try { current = await this.#identityOfPath(partial.path); }
+    try { await this.#unlinkPartial(partial.path, partial.identity); }
     catch (error) { if (!isMissingPathError(error)) return false; }
-    if (current && sameIdentity(current, partial.identity)) {
-      try { await retryWhileBusy(() => this.#fs.unlink(partial.path), this.#sleep); }
-      catch (error) { if (!isMissingPathError(error)) return false; }
-    }
     this.#live.delete(partial.id);
     await this.#journal.drop(partial.id);
     return true;
@@ -599,8 +596,9 @@ export class MediaOutputs {
       if (!this.#claims.claim(request.owner, base)) warnings.add('output_name_collision');
       if (request.conflict === 'overwrite' && !this.#claims.heldByOther(request.owner, base)) {
         if (base.length > OUTPUT_POLICY.maxPathChars) throw new OutputError('output_path_too_long', 'The output path is too long.');
-        const replaced = await this.#overwrite(partial, base, request.inputs, placement);
+        const replaced = await this.#overwrite(partial, base, request.inputs, placement, request.agentReplacements);
         if (replaced !== null) return done(base, replaced);
+        if (request.agentReplacements) warnings.add('output_name_collision');
       }
       for (let index = 0; index < OUTPUT_POLICY.maxNumbered; index++) {
         const candidate = path.join(partial.directory, numberedName(request.baseName, request.extension, index));
@@ -621,8 +619,10 @@ export class MediaOutputs {
   }
 
   /** Replaced → true, nothing there → false, a non-file or a name that cannot be inspected there → null (number instead). */
-  async #overwrite(partial: PartialFile, target: string, inputs: readonly string[], placement: Placement): Promise<boolean | null> {
+  async #overwrite(partial: PartialFile, target: string, inputs: readonly string[], placement: Placement,
+    agentReplacements?: readonly AgentReplacement[]): Promise<boolean | null> {
     let replaced = false;
+    const expected = agentReplacements?.find(file => file.fileName === path.basename(target))?.state;
     for (let round = 0; round < OUTPUT_POLICY.overwriteRounds; round++) {
       let existing: BigIntStats | undefined;
       // A name that cannot be inspected (a file pending deletion answers EPERM) is never moved: the output is numbered instead.
@@ -630,9 +630,25 @@ export class MediaOutputs {
       catch (error) { if (!isMissingPathError(error)) return null; }
       if (existing) {
         if (!existing.isFile() || existing.isSymbolicLink()) return null;
-        if (await outputIsInput(target, inputs, this.#identityOptions())) throw new OutputError('output_is_input', 'The output would replace an input.');
-        try { await retryWhileBusy(() => this.#trashItem(target), this.#sleep); }
-        catch (error) { throw new OutputError('overwrite_trash_failed', 'The replaced file could not be moved to the recycle bin.', { cause: error }); }
+        try {
+          const moved = await retryWhileBusy(async () => {
+            // Check again on *each* busy retry. A different file can appear during encoding or the wait.
+            await this.#assertPartial(partial);
+            if (await outputIsInput(target, inputs, this.#identityOptions())) throw new OutputError('output_is_input', 'The output would replace an input.');
+            if (agentReplacements) {
+              if (replaced || !expected || !usableObjectIdentity(expected.objectIdentity)) return false;
+              const current = await readInputState(target);
+              if (typeof current === 'string' || !sameInputState(expected, current)) return false;
+            }
+            await this.#trashItem(target);
+            return true;
+          }, this.#sleep);
+          if (!moved) return null;
+        }
+        catch (error) {
+          if (error instanceof OutputError) throw error;
+          throw new OutputError('overwrite_trash_failed', 'The replaced file could not be moved to the recycle bin.', { cause: error });
+        }
         replaced = true;
       }
       // Never a plain rename onto the name: a file that appeared after the trash is not replaced unseen.
@@ -653,8 +669,7 @@ export class MediaOutputs {
       return this.#placeOverPlaceholder(partial, candidate);
     }
     if (!(await this.#holds(candidate, partial.identity))) {
-      // The partial name was swapped between the check and the link: take back only the name just made.
-      await retryWhileBusy(() => this.#fs.unlink(candidate), this.#sleep).catch(() => undefined);
+      // Another program may already have replaced the new link. Never unlink an unverified name.
       throw new OutputError('output_dir_unwritable', 'The partial file was replaced before it was published.');
     }
     // FK-PIT-0044: the partial name goes before anything reads the published file. If it cannot be
@@ -678,11 +693,14 @@ export class MediaOutputs {
     finally { await handle.close().catch(() => undefined); }
     let size: bigint;
     try {
-      await this.#assertPartial(partial);
       size = (await lstat(partial.path, { bigint: true })).size;
-      // The rename replaces whatever the name holds: only the empty placeholder made above, never what another program wrote there since.
-      if (!(await this.#isPlaceholder(candidate, placeholder))) return 'exists';
-      await retryWhileBusy(() => this.#fs.rename(partial.path, candidate), this.#sleep);
+      const placed = await retryWhileBusy(async () => {
+        await this.#assertPartial(partial);
+        if (!(await this.#isPlaceholder(candidate, placeholder))) return false;
+        await this.#fs.rename(partial.path, candidate);
+        return true;
+      }, this.#sleep);
+      if (!placed) return 'exists';
     } catch (error) {
       await this.#removePlaceholder(candidate, placeholder);
       throw error instanceof OutputError ? error : new OutputError('output_dir_unwritable', 'The output could not be renamed into place.', { cause: error });
@@ -707,7 +725,19 @@ export class MediaOutputs {
 
   /** Only a placeholder that is still empty and still the same file is removed; anything that cannot be proven to be it stays. */
   async #removePlaceholder(candidate: string, placeholder: Identity) {
-    if (await this.#isPlaceholder(candidate, placeholder)) await retryWhileBusy(() => this.#fs.unlink(candidate), this.#sleep).catch(() => undefined);
+    await retryWhileBusy(async () => {
+      if (await this.#isPlaceholder(candidate, placeholder)) await this.#fs.unlink(candidate);
+    }, this.#sleep).catch(() => undefined);
+  }
+
+  /** The pending name can change hands while a busy filesystem makes us wait. */
+  async #unlinkPartial(file: string, expected: Identity, emptyOnly = false): Promise<'deleted' | 'absent'> {
+    return retryWhileBusy(async () => {
+      if (!sameIdentity(await this.#identityOfPath(file), expected)) return 'absent' as const;
+      if (emptyOnly && !(await this.#hasSize(file, 0n))) return 'absent' as const;
+      await this.#fs.unlink(file);
+      return 'deleted' as const;
+    }, this.#sleep);
   }
 
   /** Something holds the name: a file, or one pending deletion, whose lstat answers EPERM. */
@@ -787,13 +817,11 @@ export class MediaOutputs {
       return await this.#nearestVolume(directory) === record.volume ? 'absent' : 'keep';
     }
     if (volume !== record.volume) return 'keep';
-    let current: Identity;
-    try { current = await this.#identityOfPath(record.path); }
-    catch (error) { return isMissingPathError(error) ? 'absent' : 'keep'; }
-    // ffmpeg only runs once the identity is recorded, so without one only an empty file can be ours.
-    const ours = record.identity ? sameIdentity(current, record.identity) : await this.#hasSize(record.path, 0n);
-    if (!ours) return 'absent';
-    try { await retryWhileBusy(() => this.#fs.unlink(record.path), this.#sleep); return 'deleted'; }
+    try {
+      // A journal entry without an identity can only own an empty file. Pin its identity across retries too.
+      const expected = record.identity ?? await this.#identityOfPath(record.path);
+      return await this.#unlinkPartial(record.path, expected, record.identity === null);
+    }
     catch (error) { return isMissingPathError(error) ? 'absent' : 'keep'; }
   }
 

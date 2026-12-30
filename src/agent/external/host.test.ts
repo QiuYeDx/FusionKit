@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Model } from "@/type/model";
 import useModelStore from "@/store/useModelStore";
 import type { ExternalAgentApi, ExternalAgentStatus, ExternalToolCall, ExternalToolResponse } from "./contract";
-import { ExternalToolError } from "./errors";
+import { checkActive, ExternalToolError } from "./errors";
+import { confirmed, resetExternalConfirmations, useExternalConfirmationsStore } from "./confirmations";
 import { installExternalAgentHost } from "./host";
 import { EXTERNAL_ACTIVITY_LIMIT, useExternalAgentStore } from "./store";
 
@@ -71,6 +72,52 @@ describe("external tool host", () => {
     expect(crashed.detail.reason).toContain("[redacted]");
     expect(crashed.detail.reason).not.toContain("sk-secret-123");
     expect(crashed.detail.reason.length).toBe(600);
+  });
+
+  it("keeps the live trust setting when the initial snapshot arrives late and forgets a disconnected operation", async () => {
+    const { api, listeners, responses, send, status } = fakeApi();
+    const stop = installExternalAgentHost(api, {
+      get_fusionkit_status: (_input, ctx) => new Promise((_resolve, reject) => {
+        ctx.signal.addEventListener("abort", () => reject(new ExternalToolError("cancelled")), { once: true });
+      }),
+    });
+    try {
+      listeners.status[0]({ ...status, trust: "read_only" });
+      await Promise.resolve();
+      expect(useExternalAgentStore.getState().status?.trust).toBe("read_only");
+      const id = send("get_fusionkit_status");
+      listeners.status[0]({ ...status, sessions: [] });
+      expect(await answer(responses, id)).toEqual({ ok: false, error: "cancelled" });
+      expect(useExternalAgentStore.getState().activity.s1).toBeUndefined();
+    } finally { stop(); }
+  });
+
+  it("keeps a delayed approval tied to its session after the original call returned pending", async () => {
+    const { api, listeners, responses, send, status } = fakeApi();
+    resetExternalConfirmations();
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const cancel = vi.fn();
+    const stop = installExternalAgentHost(api, {
+      cancel_media_task: (_input, ctx) => confirmed(ctx, "cancel_media_task",
+        { action: "media", summary: "cancel_media", values: { name: "clip" }, items: [] }, async () => {
+          await gate;
+          checkActive(ctx);
+          cancel();
+        }, { waitMs: 1 }),
+    });
+    try {
+      listeners.status[0](status);
+      const request = send("cancel_media_task", { taskId: "t1" });
+      expect(await answer(responses, request)).toMatchObject({ ok: false, error: "confirmation_pending" });
+      const state = () => useExternalConfirmationsStore.getState();
+      state().decide(state().requests[0].id, true);
+      expect(state().requests[0].status).toBe("running");
+      listeners.status[0]({ ...status, sessions: [] });
+      resume();
+      await vi.waitFor(() => expect(state().requests[0].outcome).toMatchObject({ ok: false, error: "cancelled" }));
+      expect(cancel).not.toHaveBeenCalled();
+    } finally { resume(); stop(); resetExternalConfirmations(); }
   });
 
   it("aborts a running tool when the call is cancelled", async () => {

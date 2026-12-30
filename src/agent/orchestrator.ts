@@ -339,12 +339,15 @@ export function submitUserMessage(content: string, options: { now?: boolean; ses
  * Tries again after a reply that failed. A request that did nothing yet is simply sent again in place of the
  * failed exchange; once tools have run, the agent is asked to go on from there, so that no step runs twice.
  */
-export function retryFailedReply(sessionId = useAgentStore.getState().activeSessionId): void {
-  const slot = useAgentStore.getState().slots[sessionId];
+export function retryFailedReply(sessionId = useAgentStore.getState().activeSessionId, expectedReplyId?: string): void {
+  const state = useAgentStore.getState();
+  if (expectedReplyId && state.activeSessionId !== sessionId) return;
+  const slot = state.slots[sessionId];
   if (!slot || turns.has(sessionId)) return;
   const [request, reply] = slot.session.messages.slice(-2);
   if (reply?.role !== "assistant" || !(reply.failure || slot.session.status === "error")) return;
-  if (request.role === "user") {
+  if (expectedReplyId && reply.id !== expectedReplyId) return;
+  if (request.role === "user" && !request.event && !reply.toolCalls?.length) {
     useAgentStore.getState().forSession(sessionId).removeMessages([request.id, reply.id]);
     void runTurn(sessionId, { ...request, id: generateId(), timestamp: Date.now() });
     return;

@@ -1,11 +1,12 @@
 import { LOCAL_SUBTITLE_PRODUCTION_CONTRACT } from '../../subtitle-studio/transcription/domain';
+import { JAPANESE_ASMR_MODEL_ID, JAPANESE_ASMR_VAD_MODEL_ID, type StudioTranscriptionMode } from '../../subtitle-studio/transcription/japanese-asmr-contract';
 import type { LocalSubtitleManagedResourceSummary } from '../../subtitle-studio/transcription/ipc-contract';
 import type { TranscriptionResourceJob } from '../../subtitle-studio/ipc-contract';
 import { getStudioTranscriptionController, type StudioTranscriptionController, type StudioTranscriptionState } from './transcription-controller';
 import { getSystemSetupStore, vcRuntimeMayExplain } from '../system-setup/system-setup-store';
 
 /**
- * "One-click prepare" for local transcription: installs the recommended model and then voice
+ * "One-click prepare" for local transcription: installs the chosen pipeline's model and then voice
  * detection through the Studio controller (the same downloads as the resource rows). On Windows
  * the VC++ runtime is checked first, so nobody downloads 1 GB that cannot load. The resource
  * manager and the welcome wizard share this one run; it continues in the background.
@@ -30,6 +31,8 @@ export interface LocalPreparationState {
   /** 0–100 over all steps, weighted by size. */
   readonly progress: number;
   readonly origin?: LocalPreparationOrigin;
+  /** Fixed when the user clicks prepare, including while waiting for a runtime repair. */
+  readonly mode: StudioTranscriptionMode;
   /** Bumps on every run, so views can tell a new outcome from one they already reported. */
   readonly run: number;
 }
@@ -40,9 +43,13 @@ type Controller = Pick<StudioTranscriptionController, 'getState' | 'subscribe' |
 const TERMINAL_JOB = new Set(['completed', 'failed', 'cancelled']);
 export const RECOMMENDED_MODEL_ID = 'large-v3-q5_0';
 
-/** The recommended model (the catalog's default) and voice detection, as listed now. */
-export function preparationTargets(resources: readonly Resource[]): { model?: Resource; vad?: Resource } {
+/** Never substitute the standard pair for a missing ASMR catalog entry. */
+export function preparationTargets(resources: readonly Resource[], mode: StudioTranscriptionMode = 'standard'): { model?: Resource; vad?: Resource } {
   const models = resources.filter(resource => resource.resourceType === 'model');
+  if (mode === 'japanese_asmr') return {
+    model: models.find(resource => resource.resourceId === JAPANESE_ASMR_MODEL_ID),
+    vad: resources.find(resource => resource.resourceType === 'vad' && resource.resourceId === JAPANESE_ASMR_VAD_MODEL_ID),
+  };
   return {
     model: models.find(resource => resource.isDefault) ?? models.find(resource => resource.resourceId === RECOMMENDED_MODEL_ID),
     vad: resources.find(resource => resource.resourceId === LOCAL_SUBTITLE_PRODUCTION_CONTRACT.vad.id),
@@ -53,8 +60,8 @@ export function preparationTargets(resources: readonly Resource[]): { model?: Re
  * What one-click prepare would still install: the model first, then voice detection, whose own load
  * check runs with the recommended model and so cannot install before it.
  */
-export function preparationPlan(resources: readonly Resource[]) {
-  const { model, vad } = preparationTargets(resources);
+export function preparationPlan(resources: readonly Resource[], mode: StudioTranscriptionMode = 'standard') {
+  const { model, vad } = preparationTargets(resources, mode);
   const targets = [model, vad].filter((resource): resource is Resource => !!resource);
   const missing = targets.filter(resource => resource.status !== 'ready');
   return { targets, missing, missingBytes: missing.reduce((sum, resource) => sum + resource.byteSize, 0), ready: targets.length === 2 && !missing.length, model, vad };
@@ -80,7 +87,7 @@ export class LocalPreparation {
   readonly #controller: () => Controller;
   readonly #runtimeReady: () => Promise<boolean>;
   readonly #listeners = new Set<() => void>();
-  #state: LocalPreparationState = Object.freeze({ phase: 'idle', steps: [], progress: 0, run: 0 });
+  #state: LocalPreparationState = Object.freeze({ phase: 'idle', steps: [], progress: 0, run: 0, mode: 'standard' });
   #operation?: Promise<LocalPreparationState>;
   #cancelled = false;
 
@@ -91,7 +98,7 @@ export class LocalPreparation {
     this.#runtimeReady = options.runtimeReady ?? (() => getSystemSetupStore().vcRuntimeReady());
     const repaired = options.runtimeRepaired ?? (() => getSystemSetupStore().getSnapshot().vc?.status === 'ok');
     this.#unsubscribeRuntime = (options.runtimeChanges ?? getSystemSetupStore().subscribe)(() => {
-      if (this.#state.phase === 'runtime_needed' && !this.#operation && repaired()) void this.start({ origin: this.#state.origin });
+      if (this.#state.phase === 'runtime_needed' && !this.#operation && repaired()) void this.start({ origin: this.#state.origin, mode: this.#state.mode });
     });
   }
 
@@ -119,14 +126,16 @@ export class LocalPreparation {
    * Starts (or joins) a run. `skipRuntimeCheck` continues after the user chose to download anyway.
    * Resolves with the final state; never rejects.
    */
-  start = (options: { origin?: LocalPreparationOrigin; skipRuntimeCheck?: boolean } = {}): Promise<LocalPreparationState> => {
+  start = (options: { origin?: LocalPreparationOrigin; skipRuntimeCheck?: boolean; mode?: StudioTranscriptionMode } = {}): Promise<LocalPreparationState> => {
     if (this.#operation) return this.#operation;
     this.#cancelled = false;
-    this.#emit({ phase: 'checking', steps: [], origin: options.origin ?? this.#state.origin ?? 'studio', run: this.#state.run + 1 });
-    this.#operation = this.#run(options.skipRuntimeCheck === true).catch(() => {
+    const mode = options.mode ?? (this.#state.phase === 'runtime_needed' ? this.#state.mode : this.#controller().getState().mode ?? 'standard');
+    // A subscriber reacting to "checking" must join this run, even synchronously.
+    this.#operation = Promise.resolve().then(() => this.#run(options.skipRuntimeCheck === true)).catch(() => {
       this.#emit({ phase: 'failed' });
       return this.#state;
     }).finally(() => { this.#operation = undefined; });
+    this.#emit({ phase: 'checking', mode, steps: [], origin: options.origin ?? this.#state.origin ?? 'studio', run: this.#state.run + 1 });
     return this.#operation;
   };
 
@@ -145,17 +154,18 @@ export class LocalPreparation {
   async #run(skipRuntimeCheck: boolean): Promise<LocalPreparationState> {
     const controller = this.#controller();
     await controller.start();
-    const plan = preparationPlan(controller.getState().resources);
+    if (this.#cancelled) return this.#state;
+    const plan = preparationPlan(controller.getState().resources, this.#state.mode);
     if (plan.targets.length < 2) { this.#emit({ phase: 'failed' }); return this.#state; }
     if (plan.ready) { this.#selectModel(controller, plan.model!); this.#emit({ phase: 'completed' }); return this.#state; }
-    if (!skipRuntimeCheck && !(await this.#runtimeReady())) { this.#emit({ phase: 'runtime_needed' }); return this.#state; }
+    if (!skipRuntimeCheck && !(await this.#runtimeReady())) { this.#emit({ phase: this.#cancelled ? 'cancelled' : 'runtime_needed' }); return this.#state; }
     if (this.#cancelled) { this.#emit({ phase: 'cancelled' }); return this.#state; }
     this.#emit({ phase: 'installing', steps: plan.missing.map(resource => ({ resourceId: resource.resourceId, kind: resource.resourceType === 'vad' ? 'vad' as const : 'model' as const,
       byteSize: resource.byteSize, status: 'pending' as const, progress: 0 })) });
     let failed: LocalPreparationStep | undefined;
     for (const step of this.#state.steps) {
       if (this.#cancelled) { this.#updateStep(step.resourceId, { status: 'cancelled' }); continue; }
-      // Voice detection cannot install without the model, and nothing else is worth downloading after a failure.
+      // The standard VAD loads with the model. Stop either pipeline on its first failure.
       if (failed) { this.#updateStep(step.resourceId, { status: 'skipped' }); continue; }
       await this.#install(controller, step.resourceId);
       const result = this.#state.steps.find(item => item.resourceId === step.resourceId);
@@ -167,7 +177,7 @@ export class LocalPreparation {
     // A load check the VC++ runtime can explain asks Windows again: with it missing, the run waits for
     // the repair (and continues after it) instead of ending as a plain failure.
     if (phase === 'failed' && failed && vcRuntimeMayExplain(failed.errorCode) && !(await this.#runtimeReady())) {
-      this.#emit({ phase: 'runtime_needed' });
+      this.#emit({ phase: this.#cancelled ? 'cancelled' : 'runtime_needed' });
       return this.#state;
     }
     this.#emit({ phase });
@@ -177,6 +187,8 @@ export class LocalPreparation {
   /** After preparing, transcription uses the recommended model unless the chosen one is ready. */
   #selectModel(controller: Controller, model: Resource) {
     const state = controller.getState();
+    // ASMR has its own fixed recognition model. Never write it into the user's standard settings.
+    if (this.#state.mode === 'japanese_asmr' || state.mode === 'japanese_asmr') return;
     const chosen = state.resources.find(resource => resource.resourceType === 'model' && resource.resourceId === state.config.modelId);
     if (chosen?.status !== 'ready' && !state.submitting) controller.setConfig({ ...state.config, modelId: model.resourceId });
   }

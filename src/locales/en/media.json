@@ -581,6 +581,8 @@
     "resolution": "up to {{size}}p",
     "location_source": "next to its original",
     "location_directory": "in “{{directory}}”",
+    "review_targets": "Review output paths ({{count}})",
+    "changed_target": "Targets are checked again before saving. Changed or unverified files are kept and the new output gets a numbered name.",
     "losses_title": "These things change in the output; the originals stay as they are:",
     "loss_line": "{{loss}} ({{count}} files)",
     "loss_line_one": "{{loss}} (1 file)",

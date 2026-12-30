@@ -40,30 +40,53 @@ export function installExternalAgentHost(given?: ExternalAgentApi | null,
   registry: Partial<ExternalToolImplementations> = EXTERNAL_TOOL_IMPLEMENTATIONS): () => void {
   const api = given === undefined ? (typeof window === "undefined" ? undefined : window.externalAgent) : given;
   if (!api) return () => {};
+  let disposed = false;
+  let receivedStatus = false;
   const running = new Map<string, AbortController>();
+  // A confirmation can outlive its original RPC reply. Keep the connection's
+  // cancellation signal alive until disconnect, including during a later approval.
+  const sessions = new Map<string, AbortController>();
   const stopStatus = api.onStatus((status) => {
+    receivedStatus = true;
+    const live = new Set(status.enabled && status.state === "running" ? status.sessions.map(session => session.id) : []);
+    for (const [id, session] of sessions) if (!live.has(id)) {
+      sessions.delete(id);
+      session.abort();
+    }
     useExternalAgentStore.getState().setStatus(status);
-    forgetEndedSessions(new Set(status.sessions.map((session) => session.id)));
+    forgetEndedSessions(live);
   });
   const stopCancel = api.onCancel(({ callId }) => running.get(callId)?.abort());
   const stopCall = api.onCall((call) => {
     const controller = new AbortController();
+    const session = sessions.get(call.sessionId) ?? new AbortController();
+    sessions.set(call.sessionId, session);
     running.set(call.callId, controller);
+    const signal = AbortSignal.any([controller.signal, session.signal]);
     const note: ActivityNote = {};
     useExternalAgentStore.setState(state => ({ running: state.running + 1 }));
-    void runExternalTool(call, controller.signal, registry, note).then(async (result) => {
+    void runExternalTool(call, signal, registry, note).then(async (result) => {
       running.delete(call.callId);
       useExternalAgentStore.setState(state => ({ running: Math.max(0, state.running - 1) }));
-      useExternalAgentStore.getState().record(call.sessionId, { callId: call.callId, tool: call.tool, ok: result.ok, ...(!result.ok ? { error: result.error } : {}), at: Date.now() });
+      // A late result cannot bring a disconnected session back into the activity panel.
+      const store = useExternalAgentStore.getState();
+      if (!disposed && !session.signal.aborted && (!receivedStatus || store.status?.sessions.some(session => session.id === call.sessionId))) {
+        store.record(call.sessionId, { callId: call.callId, tool: call.tool, ok: result.ok, ...(!result.ok ? { error: result.error } : {}), at: Date.now() });
+      }
       try { await api.respond({ callId: call.callId, result, ...(isEmptyNote(note) ? {} : { activity: note }) }); }
       catch { /* The main process already gave up on this call. */ }
     });
   });
-  void api.getStatus().then((result) => { if (result.ok) useExternalAgentStore.getState().setStatus(result.value); }).catch(() => undefined);
+  void api.getStatus().then((result) => {
+    if (!disposed && !receivedStatus && result.ok) useExternalAgentStore.getState().setStatus(result.value);
+  }).catch(() => undefined);
   api.ready();
   return () => {
+    disposed = true;
     stopCall(); stopCancel(); stopStatus();
-    for (const controller of running.values()) controller.abort();
+    for (const session of sessions.values()) session.abort();
+    sessions.clear();
     running.clear();
+    forgetEndedSessions(new Set());
   };
 }

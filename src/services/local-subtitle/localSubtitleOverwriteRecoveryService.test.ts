@@ -195,6 +195,7 @@ describe("local subtitle overwrite recovery service", () => {
     const one = service.recover("recovery-1");
     const two = service.recover("recovery-1");
     expect(one).toBe(two);
+    await expect(service.recover("recovery-2")).resolves.toEqual({ kind: "error", code: "resource_busy" });
     pending.resolve({ ok: false, error: ipcError("recovery_pending") });
 
     await expect(one).resolves.toEqual({
@@ -206,6 +207,33 @@ describe("local subtitle overwrite recovery service", () => {
     expect(service.getState()).toMatchObject({
       feedback: { kind: "error", code: "recovery_pending" },
     });
+  });
+
+  it("keeps stale rows read-only and never resurrects a settled item when the new query fails", async () => {
+    const api = createApi();
+    const stale = deferred<ReturnType<typeof ready>>();
+    const old = ready([item("recovery-1"), item("recovery-2")]);
+    api.listOverwriteRecoveries.mockResolvedValueOnce(old).mockImplementationOnce(() => stale.promise)
+      .mockResolvedValueOnce({ ok: false, error: ipcError("invalid_content") })
+      .mockResolvedValueOnce({ ok: true, data: { status: "blocked" } })
+      .mockResolvedValueOnce(ready([item("recovery-2")]));
+    api.recoverOverwrite.mockResolvedValueOnce({ ok: true, data: { status: "recovered", outcome: "finalized" } });
+    const service = new LocalSubtitleOverwriteRecoveryService({ getApi: () => api });
+    await service.refresh();
+    const focus = service.refresh();
+    const action = service.recover("recovery-1");
+    await vi.waitFor(() => expect(service.getState().items).toHaveLength(1));
+    stale.resolve(old);
+    expect(await focus).toBe(false);
+    await action;
+    expect(service.getState()).toMatchObject({ queryErrorCode: "invalid_content", items: [{ recoveryId: "recovery-2" }] });
+    expect(await service.recover("recovery-2")).toMatchObject({ kind: "error", code: "invalid_state" });
+    await service.refresh();
+    expect(service.getState()).toMatchObject({ availability: "blocked", items: [{ recoveryId: "recovery-2" }] });
+    expect(await service.recover("recovery-2")).toMatchObject({ kind: "error", code: "invalid_state" });
+    expect(api.recoverOverwrite).toHaveBeenCalledOnce();
+    await service.refresh();
+    expect(service.getState()).toMatchObject({ availability: "ready", queryErrorCode: null, items: [{ recoveryId: "recovery-2" }] });
   });
 
   it("represents blocked, unavailable, and list failures without persisting data", async () => {

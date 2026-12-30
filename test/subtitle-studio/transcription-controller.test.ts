@@ -173,6 +173,28 @@ it('starts in the default mode only when no mode was saved, and keeps an explici
   const standard = { ...structuredClone(DEFAULT_TRANSCRIPTION_PREFERENCES), mode: 'standard' as const };
   expect(fixture(undefined, { defaultMode: 'japanese_asmr', preferences: { read: () => standard, write: vi.fn() } }).controller.getState().mode).toBe('standard');
 });
+it('uses the confirmed ASMR device only for this batch without enabling page automation or saving its settings', async () => {
+  const write = vi.fn();
+  const saved = { ...structuredClone(DEFAULT_TRANSCRIPTION_PREFERENCES), mode: 'standard' as const, asmrDevice: 'cpu' as const,
+    autoTranslation: { ...DEFAULT_TRANSCRIPTION_PREFERENCES.autoTranslation, enabled: true } };
+  const f = fixture(undefined, { defaultMode: 'japanese_asmr', preferences: { read: () => saved, write } });
+  f.api.listTranscriptionResources.mockResolvedValue(ok({ resources: [...resources().resources,
+    { resourceId: 'anime-whisper-q8_0', resourceType: 'model', displayName: 'Anime Whisper', status: 'ready', byteSize: 100, isDefault: false, compatibleBackends: ['cpu', 'cuda'] },
+    { resourceId: 'whisper-vad-encdec-asmr-onnx', resourceType: 'vad', displayName: 'ASMR VAD', status: 'ready', byteSize: 100, isDefault: false, compatibleBackends: ['cpu'] }], jobs: [] }));
+  await f.choose(media());
+  const page = f.controller.getState();
+  const batch = { config: { ...page.config, mode: 'japanese_asmr' as const, devicePreference: 'cuda' as const },
+    autoTranslation: { ...page.autoTranslation, enabled: false } };
+  expect(f.controller.batchReadiness({ ...batch, config: { ...batch.config, devicePreference: 'metal' } }).reason).toBe('device_unavailable');
+  expect(f.controller.batchReadiness(batch).canEnqueue).toBe(true);
+  expect(await f.controller.enqueue({ batch, expectedDraftIds: page.drafts.map(row => row.id), autoExport: null })).not.toBeNull();
+  const request = f.api.enqueueTranscription.mock.calls[0][0];
+  expect(request.config).toMatchObject({ devicePreference: 'cuda', language: 'ja', modelId: 'anime-whisper-q8_0' });
+  expect(request.autoTranslation).toBeUndefined();
+  expect(f.controller.getState()).toMatchObject({ mode: 'standard', asmrDevice: 'cpu', autoTranslation: saved.autoTranslation });
+  expect(write).not.toHaveBeenCalled();
+});
+
 it('submits a batch in the mode it was given, leaving the page in its own mode', async () => {
   const f = fixture(undefined, { defaultMode: 'japanese_asmr' });
   await f.choose(media());
