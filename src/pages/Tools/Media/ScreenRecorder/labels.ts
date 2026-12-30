@@ -7,13 +7,14 @@ export const ERROR_LABELS = {
   mic_denied: "errors.mic_denied", mic_missing: "errors.mic_missing", invalid_request: "errors.invalid_request", busy: "errors.busy",
   not_recording: "errors.not_recording", source_missing: "errors.source_missing", capture_failed: "errors.capture_failed",
   source_ended: "errors.source_ended", output_dir_unwritable: "errors.output_dir_unwritable", disk_space_low: "errors.disk_space_low",
-  runtime_unavailable: "errors.runtime_unavailable", save_failed: "errors.save_failed", empty_recording: "errors.empty_recording",
+  runtime_unavailable: "errors.runtime_unavailable", save_failed: "errors.save_failed", frames_reduced: "warning.frames_reduced", picture_incomplete: "warning.picture_incomplete", empty_recording: "errors.empty_recording",
   not_found: "errors.not_found", file_changed: "errors.file_changed", name_taken: "errors.name_taken", rename_failed: "errors.rename_failed", trash_failed: "errors.trash_failed", unknown: "errors.unknown",
 } as const satisfies Record<ScreenErrorCode, string>;
 
 /** What a saved recording that ended early or lacks something says. */
 export const WARNING_LABELS = {
   source_ended: "warning.source_ended", disk_space_low: "warning.disk_space_low", save_failed: "warning.save_failed", runtime_unavailable: "warning.runtime_unavailable",
+  frames_reduced: "warning.frames_reduced", picture_incomplete: "warning.picture_incomplete",
 } as const satisfies Partial<Record<ScreenErrorCode, string>>;
 export const warningLabel = (code: ScreenErrorCode | null) => code && Object.hasOwn(WARNING_LABELS, code) ? WARNING_LABELS[code as keyof typeof WARNING_LABELS] : null;
 

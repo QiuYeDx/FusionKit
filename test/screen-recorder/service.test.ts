@@ -203,7 +203,7 @@ describe('screen recorder service', () => {
 
   it('ends by itself at the chosen length, and pauses do not count', async () => {
     const { capture, service, saved } = setup();
-    const progress = (recordedMs: number) => capture.onProgress!({ recordedMs, system: 0, microphone: null, systemLost: false, microphoneLost: false });
+    const progress = (recordedMs: number) => capture.onProgress!({ recordedMs, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null });
     await service.start({ ...request, stopAfter: 5 }, source, null);
     expect(service.snapshot().active).toMatchObject({ stopAfterMs: 300_000 });
     progress(299_900);
@@ -211,6 +211,28 @@ describe('screen recorder service', () => {
     progress(300_000); progress(300_100);
     expect(await saved()).toMatchObject({ warning: null });
     expect(capture.calls.filter(call => call === 'stop')).toHaveLength(1);
+  });
+
+  it('says so when the encoder was too slow, and more clearly when picture is missing', async () => {
+    const { capture, service, saved, runtime } = setup();
+    const lengths = (picture: string) => Buffer.from(JSON.stringify({ format: { duration: '20.0' }, streams: [{ codec_type: 'audio', duration: '20.0' }, { codec_type: 'video', duration: picture }] }));
+    const usual = runtime.run.getMockImplementation()!;
+    let picture = '19.9';
+    runtime.run.mockImplementation(async (tool, args) => { const result = await usual(tool, args); return tool === 'ffprobe' ? { ...result, stdout: lengths(picture) } : result; });
+    const record = async (slowedTo: number | null) => {
+      await service.start(request, source, null);
+      capture.onProgress!({ recordedMs: 1000, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo });
+      capture.onProgress!({ recordedMs: 2000, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null });
+      await service.stop();
+      const { id, warning, durationMs } = await saved();
+      await service.remove(id);
+      return { warning, durationMs };
+    };
+    expect(await record(null)).toEqual({ warning: null, durationMs: 20_000 });
+    expect(await record(30)).toEqual({ warning: 'frames_reduced', durationMs: 20_000 });
+    picture = '4.7';
+    expect(await record(null)).toMatchObject({ warning: 'picture_incomplete' });
+    expect(await record(30)).toMatchObject({ warning: 'picture_incomplete' });
   });
 
   it('mutes only a microphone that is recorded, and starts the next one open', async () => {

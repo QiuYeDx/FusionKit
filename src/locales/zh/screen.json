@@ -54,7 +54,8 @@
     "stop_hint_no_keys": "停止快捷键被其他软件占用，请回到 FusionKit 停止。",
     "low_disk": "磁盘空间快用完了，空间不足时会自动停止并保存。",
     "window_hint": "录制期间请不要最小化这个窗口，否则画面会停住。",
-    "stops_at": "录到 {{time}} 时自动停止并保存"
+    "stops_at": "录到 {{time}} 时自动停止并保存",
+    "slowed": "电脑暂时跟不上，已降到每秒 {{fps}} 帧，画面不会中断。"
   },
   "permission": {
     "title": "需要屏幕录制权限",
@@ -145,7 +146,9 @@
     "source_ended": "画面中途断开，已保存断开前的内容。",
     "disk_space_low": "磁盘空间不足，录制已提前结束。",
     "save_failed": "写入磁盘时出错，录制已提前结束。",
-    "runtime_unavailable": "视频处理组件不可用，已直接保存原始录制，拖动进度可能较慢。"
+    "runtime_unavailable": "视频处理组件不可用，已直接保存原始录制，拖动进度可能较慢。",
+    "frames_reduced": "录制时电脑较忙，部分画面的帧率低于设定。可以降低分辨率或帧率后再录。",
+    "picture_incomplete": "电脑太忙，部分画面没有录完整，声音不受影响。请降低分辨率或帧率后再录。"
   },
   "errors": {
     "platform_unsupported": "当前系统不支持录屏。",

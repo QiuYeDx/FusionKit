@@ -54,7 +54,8 @@
     "stop_hint_no_keys": "停止快速鍵被其他軟體占用，請回到 FusionKit 停止。",
     "low_disk": "磁碟空間快用完了，空間不足時會自動停止並儲存。",
     "window_hint": "錄製期間請不要最小化這個視窗，否則畫面會停住。",
-    "stops_at": "錄到 {{time}} 時自動停止並儲存"
+    "stops_at": "錄到 {{time}} 時自動停止並儲存",
+    "slowed": "電腦暫時跟不上，已降到每秒 {{fps}} 格，畫面不會中斷。"
   },
   "permission": {
     "title": "需要螢幕錄製權限",
@@ -145,7 +146,9 @@
     "source_ended": "畫面中途中斷，已儲存中斷前的內容。",
     "disk_space_low": "磁碟空間不足，錄製已提前結束。",
     "save_failed": "寫入磁碟時出錯，錄製已提前結束。",
-    "runtime_unavailable": "影片處理元件無法使用，已直接儲存原始錄製，拖曳進度可能較慢。"
+    "runtime_unavailable": "影片處理元件無法使用，已直接儲存原始錄製，拖曳進度可能較慢。",
+    "frames_reduced": "錄製時電腦較忙，部分畫面的影格率低於設定。可以降低解析度或影格率後再錄。",
+    "picture_incomplete": "電腦太忙，部分畫面沒有錄完整，聲音不受影響。請降低解析度或影格率後再錄。"
   },
   "errors": {
     "platform_unsupported": "目前系統不支援錄屏。",

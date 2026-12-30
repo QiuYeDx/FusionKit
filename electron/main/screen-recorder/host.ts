@@ -17,7 +17,8 @@ const READY_MS = 10_000;
 const ACQUIRE_MS = 20_000;
 /** macOS may ask the user about the sound or the microphone first: that takes as long as they need. */
 const MAC_ACQUIRE_MS = 120_000;
-const STOP_MS = 12_000;
+/** The page itself waits up to 10 s for the encoder and 8 s for the end. */
+const STOP_MS = 20_000;
 const MAX_CHUNK_BYTES = 256 * 1024 * 1024;
 
 export const acquiredSchema = z.object({
@@ -26,7 +27,8 @@ export const acquiredSchema = z.object({
 }).strict();
 export type Acquired = z.infer<typeof acquiredSchema>;
 const peak = z.number().min(0).max(1).nullable();
-const progressSchema = z.object({ recordedMs: z.number().int().nonnegative(), system: peak, microphone: peak, systemLost: z.boolean(), microphoneLost: z.boolean() }).strict();
+const progressSchema = z.object({ recordedMs: z.number().int().nonnegative(), system: peak, microphone: peak, systemLost: z.boolean(), microphoneLost: z.boolean(),
+  slowedTo: z.number().int().positive().nullable() }).strict();
 export type HostProgress = Omit<ScreenProgress, 'bytes'>;
 
 export type CaptureRequest = Pick<ScreenStart, 'region' | 'systemSound' | 'microphoneId' | 'resolution' | 'fps' | 'quality'> & { source: { id: string; name: string } };

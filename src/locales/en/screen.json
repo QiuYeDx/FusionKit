@@ -54,7 +54,8 @@
     "stop_hint_no_keys": "Another program holds the stop shortcut. Return to FusionKit to stop.",
     "low_disk": "The disk is nearly full. The recording stops and is saved when space runs out.",
     "window_hint": "Do not minimize this window while recording, or its picture freezes.",
-    "stops_at": "Stops and saves at {{time}}"
+    "stops_at": "Stops and saves at {{time}}",
+    "slowed": "This computer cannot keep up. Recording continues at {{fps}} fps."
   },
   "permission": {
     "title": "Screen recording is not allowed yet",
@@ -145,7 +146,9 @@
     "source_ended": "The picture was lost midway. Everything before that is saved.",
     "disk_space_low": "The recording ended early because the disk was nearly full.",
     "save_failed": "The recording ended early because writing to the disk failed.",
-    "runtime_unavailable": "The media tools are unavailable, so the raw capture was saved. Seeking may be slow."
+    "runtime_unavailable": "The media tools are unavailable, so the raw capture was saved. Seeking may be slow.",
+    "frames_reduced": "The computer was busy, so part of the video has fewer frames than chosen. Try a lower resolution or frame rate.",
+    "picture_incomplete": "The computer was too busy and part of the picture is missing. The sound is complete. Try a lower resolution or frame rate."
   },
   "errors": {
     "platform_unsupported": "This system cannot record the screen.",

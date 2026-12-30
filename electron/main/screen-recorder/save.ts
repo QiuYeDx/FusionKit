@@ -31,13 +31,15 @@ const codeOf = (error: unknown): ScreenErrorCode => {
   return ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EROFS', 'EISDIR'].includes(code ?? '') ? 'output_dir_unwritable' : 'save_failed';
 };
 
-async function lengthOf(runtime: FfmpegRunner, file: string, signal: AbortSignal): Promise<number | null> {
+/** The length of the whole file, and of its picture alone. */
+async function lengthOf(runtime: FfmpegRunner, file: string, signal: AbortSignal): Promise<{ file: number | null; picture: number | null }> {
   try {
-    const { stdout } = await runtime.run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration', '-of', 'csv=p=0', 'file:' + file],
+    const { stdout } = await runtime.run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration:stream=codec_type,duration', '-of', 'json', 'file:' + file],
       { timeoutMs: 30_000, stdoutMaxBytes: 64 * 1024, stderrMaxBytes: 64 * 1024, signal });
-    const seconds = Number.parseFloat(stdout.toString('utf8'));
-    return seconds > 0 ? Math.round(seconds * 1000) : null;
-  } catch { return null; }
+    const { format, streams } = JSON.parse(stdout.toString('utf8')) as { format?: { duration?: string }; streams?: { codec_type?: string; duration?: string }[] };
+    const milliseconds = (value: string | undefined) => { const seconds = Number.parseFloat(value ?? ''); return seconds > 0 ? Math.round(seconds * 1000) : null; };
+    return { file: milliseconds(format?.duration), picture: milliseconds(streams?.find(stream => stream.codec_type === 'video')?.duration) };
+  } catch { return { file: null, picture: null }; }
 }
 
 /** A small JPEG from early in the file, past a first picture that may still be fading in. */
@@ -74,8 +76,10 @@ export async function saveRecording(runtime: FfmpegRunner, source: string, journ
     }
     signal.throwIfAborted();
     const filePath = await publishWithoutOverwrite(partial, journal.outputDirectory, journal.baseName, journal.container, signal);
-    return { filePath, sizeBytes: (await stat(filePath)).size, identity: await recordingIdentity(filePath).catch(() => undefined), warning,
-      durationMs: warning ? null : await lengthOf(runtime, filePath, signal) };
+    const length = warning ? null : await lengthOf(runtime, filePath, signal);
+    // The sound went on without the picture: never let that pass in silence.
+    if (length?.file && length.picture && length.file - length.picture > Math.max(1500, length.file * 0.02)) warning = 'picture_incomplete';
+    return { filePath, sizeBytes: (await stat(filePath)).size, identity: await recordingIdentity(filePath).catch(() => undefined), warning, durationMs: length?.file ?? null };
   } catch (error) {
     await rm(partial, { force: true }).catch(() => undefined);
     if (signal.aborted) throw new ScreenRecorderError('busy', 'Saving was cancelled.', { cause: error });

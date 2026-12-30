@@ -8,6 +8,8 @@
   /** A picture that does not change sends no frames. One is repeated this often, so that the file keeps growing and ends on time. */
   var BEAT_MS = 500;
   var KEYFRAME_MS = 2000;
+  /** The most a stop waits for frames the encoder still has. */
+  var REST_MS = 10000;
   /** The first the browser can write is used. MP4 with H.264 and AAC plays everywhere; the others are for a system without those encoders. */
   var TYPES = [
     { mime: 'video/mp4;codecs=avc1.640033,mp4a.40.2', silent: 'video/mp4;codecs=avc1.640033', container: 'mp4', audio: 'aac' },
@@ -175,6 +177,8 @@
     var size = null, canvas = null, paint = null, last = null, lastAt = 0;
     function stamp() { return Math.round(performance.now() * 1000); }
     function send(frame) {
+      // Less than asked for while the encoder is behind; the newest picture is kept, and repeated if none follows.
+      if (session.pace && performance.now() - lastAt < session.pace.interval() * 0.9) { frame.close(); return; }
       lastAt = performance.now();
       // The encoder is behind: this frame is left out rather than queued.
       if (session.released || writer.desiredSize <= 0) { frame.close(); return; }
@@ -228,7 +232,7 @@
 
   async function acquire(command) {
     release(current);
-    var session = current = { released: false, cleanups: [], system: null, microphone: null, lost: null, repeat: null, recorder: null };
+    var session = current = { released: false, cleanups: [], system: null, microphone: null, lost: null, repeat: null, recorder: null, pace: null, fps: command.fps };
     var stage = 'picture';
     try {
       var picture = await openPicture(session, command);
@@ -259,33 +263,48 @@
     var recorder = session.recorder;
     var sequence = 0, writes = Promise.resolve();
     var recorded = 0, since = performance.now();
+    var file = window.screenPace.createFragmentReader();
+    session.pace = window.screenPace.createPace(session.fps);
     session.elapsed = function () { return Math.round(recorded + (since === null ? 0 : performance.now() - since)); };
     session.pause = function () { if (recorder.state === 'recording') { recorder.pause(); recorded = session.elapsed(); since = null; } };
     session.resume = function () { if (recorder.state === 'paused') { recorder.resume(); session.repeat(); since = performance.now(); } };
     recorder.ondataavailable = function (event) {
       if (!event.data.size) return;
       var blob = event.data;
-      writes = writes.then(async function () { bridge.chunk({ sequence: sequence++, data: await blob.arrayBuffer() }); });
+      writes = writes.then(async function () {
+        var data = await blob.arrayBuffer();
+        file.add(data);
+        if (file.milliseconds() !== null) session.pace.wrote(session.elapsed(), file.milliseconds());
+        bridge.chunk({ sequence: sequence++, data: data });
+      });
     };
     recorder.onerror = function () { bridge.ended({ reason: 'encoder' }); };
     session.finish = function () {
       var durationMs = session.elapsed();
       clearInterval(session.meter);
       return new Promise(function (resolve) {
-        // An encoder that hangs must not hold back what is already written.
-        var timer = setTimeout(resolve, 8000);
-        recorder.onstop = function () { clearTimeout(timer); resolve(); };
-        if (recorder.state === 'inactive') { clearTimeout(timer); resolve(); return; }
+        if (recorder.state === 'inactive') { resolve(); return; }
         // The last frame again, so that a still picture lasts until now.
         if (recorder.state === 'recording') session.repeat();
-        setTimeout(function () { if (recorder.state !== 'inactive') recorder.stop(); }, 60);
+        setTimeout(function () {
+          if (recorder.state === 'inactive') { resolve(); return; }
+          // Stopping throws away what the encoder has not come to. While paused it gets nothing new and finishes that.
+          if (recorder.state === 'recording') recorder.pause();
+          setTimeout(function () {
+            // An encoder that hangs must not hold back what is already written.
+            var timer = setTimeout(resolve, 8000);
+            recorder.onstop = function () { clearTimeout(timer); resolve(); };
+            if (recorder.state === 'inactive') { clearTimeout(timer); resolve(); } else recorder.stop();
+          }, file.milliseconds() === null ? 100 : session.pace.rest(durationMs, file.milliseconds(), REST_MS, file.started()));
+        }, 60);
       }).then(function () { return writes; }).then(function () { bridge.stopped({ durationMs: durationMs }); });
     };
     recorder.start(1000);
     since = performance.now();
     session.meter = setInterval(function () {
+      if (since !== null && file.milliseconds() !== null) session.pace.update(session.elapsed(), file.milliseconds());
       bridge.progress({
-        recordedMs: session.elapsed(),
+        recordedMs: session.elapsed(), slowedTo: session.pace.slowedTo(),
         system: session.system && session.system.peak(), microphone: session.microphone && session.microphone.peak(),
         systemLost: !!(session.system && session.system.lost), microphoneLost: !!(session.microphone && session.microphone.lost),
       });

@@ -11,7 +11,7 @@ import { inputDeviceSchema, inputIdSchema, outputDirectorySummarySchema, RECORDI
 export const SCREEN_ERROR_CODES = [
   'platform_unsupported', 'screen_denied', 'sound_denied', 'mic_denied', 'mic_missing', 'invalid_request', 'busy', 'not_recording',
   'source_missing', 'capture_failed', 'source_ended', 'output_dir_unwritable', 'disk_space_low', 'runtime_unavailable', 'save_failed',
-  'empty_recording', 'not_found', 'file_changed', 'name_taken', 'rename_failed', 'trash_failed', 'unknown',
+  'frames_reduced', 'picture_incomplete', 'empty_recording', 'not_found', 'file_changed', 'name_taken', 'rename_failed', 'trash_failed', 'unknown',
 ] as const;
 export const screenErrorCodeSchema = z.enum(SCREEN_ERROR_CODES);
 export type ScreenErrorCode = z.infer<typeof screenErrorCodeSchema>;
@@ -126,6 +126,8 @@ const peak = z.number().min(0).max(1).nullable();
 export const screenProgressSchema = z.object({
   recordedMs: z.number().int().nonnegative(), bytes: z.number().int().nonnegative(),
   system: peak, microphone: peak, systemLost: z.boolean(), microphoneLost: z.boolean(),
+  /** Frames a second while the encoder cannot keep up with those asked for; else null. */
+  slowedTo: z.number().int().positive().nullable(),
 }).strict();
 export type ScreenProgress = z.infer<typeof screenProgressSchema>;
 

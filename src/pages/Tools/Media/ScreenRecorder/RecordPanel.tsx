@@ -186,6 +186,7 @@ function Running({ snapshot, controller }: { snapshot: ScreenSnapshot; controlle
       {snapshot.countdown ?? formatClock(progress.recordedMs)}
     </div>
     {limit ? <p data-testid="screen-limit" className="-mt-2 text-[11px] tabular-nums text-muted-foreground">{t("record.stops_at", { time: formatClock(limit) })}</p> : null}
+    {live && progress.slowedTo !== null && <p role="status" data-testid="screen-slowed" className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400"><TriangleAlert aria-hidden className="size-3.5 shrink-0" />{t("record.slowed", { fps: progress.slowedTo })}</p>}
     <p className="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground">
       <span className="truncate">{snapshot.active?.sourceName}</span>
       {progress.bytes > 0 && <span data-testid="screen-bytes" className="shrink-0 tabular-nums">· {formatBytes(progress.bytes, i18n.language)}</span>}

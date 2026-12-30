@@ -46,6 +46,8 @@ interface Active {
   writes: Promise<void>;
   bytes: number;
   recordedMs: number;
+  /** The encoder could not keep up at some point. */
+  slowed: boolean;
   broken: ScreenErrorCode | null;
   powerId: number | null;
   heartbeat: ReturnType<typeof setInterval> | null;
@@ -79,6 +81,7 @@ export class ScreenRecorderService {
       const active = this.#active;
       if (!active || (this.#phase !== 'recording' && this.#phase !== 'paused')) return;
       active.recordedMs = progress.recordedMs;
+      active.slowed ||= progress.slowedTo !== null;
       deps.emitProgress({ ...progress, bytes: active.bytes });
       const limit = this.#info?.stopAfterMs;
       if (limit && progress.recordedMs >= limit) void this.#end(null).catch(error => deps.log('The recording could not be ended.', error));
@@ -189,7 +192,7 @@ export class ScreenRecorderService {
       const file = await open(this.#deps.store.capture(journal), 'wx');
       // Cancelled while the file was being opened: nothing owns it yet.
       if (attempt.cancelled) { await file.close(); check(); }
-      const active: Active = this.#active = { journal, file, writes: Promise.resolve(), bytes: 0, recordedMs: 0, broken: null, powerId: null, heartbeat: null };
+      const active: Active = this.#active = { journal, file, writes: Promise.resolve(), bytes: 0, recordedMs: 0, slowed: false, broken: null, powerId: null, heartbeat: null };
       try { active.powerId = this.#deps.power.start(); } catch (error) { this.#deps.log('The sleep blocker could not start.', error); }
       active.heartbeat = setInterval(() => { void this.#beat(active); }, HEARTBEAT_MS);
       this.#takeKeys();
@@ -291,7 +294,7 @@ export class ScreenRecorderService {
       const { journal } = active;
       if (!keep) await this.#deps.store.remove(journal.id).catch(error => this.#deps.log('The discarded recording could not be removed.', error));
       else {
-        const next: ScreenJournal = { ...journal, durationMs: duration || active.recordedMs, warning: active.broken ?? warning,
+        const next: ScreenJournal = { ...journal, durationMs: duration || active.recordedMs, warning: active.broken ?? warning ?? (active.slowed ? 'frames_reduced' : null),
           state: active.bytes ? 'saving' : 'failed', failure: active.bytes ? null : 'empty_recording' };
         this.#journals.set(journal.id, next);
         await this.#deps.store.write(next).catch(error => this.#deps.log('The journal could not be written.', error));
@@ -344,7 +347,7 @@ export class ScreenRecorderService {
     try {
       const saved = await this.#deps.save(this.#deps.store.capture(journal), journal, this.#saveAbort.signal);
       next = { ...journal, state: 'published', publishedPath: saved.filePath, identity: saved.identity, sizeBytes: saved.sizeBytes, savedAt: this.#deps.now(),
-        durationMs: saved.durationMs ?? journal.durationMs, failure: null, warning: journal.warning ?? saved.warning };
+        durationMs: saved.durationMs ?? journal.durationMs, failure: null, warning: saved.warning === 'picture_incomplete' && journal.warning === 'frames_reduced' ? saved.warning : journal.warning ?? saved.warning };
       this.#available.set(journal.id, true);
     } catch (error) {
       // The application is closing: the next run finds the capture and offers it again.

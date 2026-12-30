@@ -14,7 +14,7 @@ export class ScreenClientError extends Error {
 export const screenErrorCodeOf = (error: unknown): ScreenErrorCode => error instanceof ScreenClientError ? error.code : 'unknown';
 
 export interface ScreenState { readonly snapshot: ScreenSnapshot | null; readonly error: ScreenErrorCode | null }
-const NO_PROGRESS: ScreenProgress = Object.freeze({ recordedMs: 0, bytes: 0, system: null, microphone: null, systemLost: false, microphoneLost: false });
+const NO_PROGRESS: ScreenProgress = Object.freeze({ recordedMs: 0, bytes: 0, system: null, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null });
 
 export class ScreenRecorderController {
   #state: ScreenState = { snapshot: null, error: null };
