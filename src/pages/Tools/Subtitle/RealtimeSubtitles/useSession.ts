@@ -30,7 +30,7 @@ export function useSession(controller: RealtimeController, status: RealtimeStatu
   const setDisplay = useCallback((display: DisplayMode) => {
     if (!DISPLAY_MODES.includes(display)) return;
     preferences.set({ display });
-    if (status && status.phase !== "idle") controller.call("setDisplay", { display }).catch(failed);
+    if (status && (status.phase !== "idle" || status.preview)) controller.call("setDisplay", { display }).catch(failed);
   }, [controller, failed, preferences, status]);
   return { start, setDisplay, failed, taskModel };
 }

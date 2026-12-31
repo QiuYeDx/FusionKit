@@ -339,7 +339,7 @@ app.whenReady().then(async () => {
       : window.loadFile(path.join(RENDERER_DIST, page)),
     addToConverter: (filePath) => mediaConverter?.addRecording(filePath) ?? Promise.resolve(null) }); }
   catch { console.error("Screen recorder initialization failed."); }
-  try { realtimeSubtitles = registerRealtimeSubtitles({ getWindow: () => win, userDataPath: app.getPath("userData"),
+  try { realtimeSubtitles = registerRealtimeSubtitles({ getWindow: () => win, openWindow: showMainWindow, userDataPath: app.getPath("userData"),
     preloadDirectory: path.join(__dirname, "../preload"),
     loadPage: (window, page) => VITE_DEV_SERVER_URL
       ? window.loadURL(new URL(page, VITE_DEV_SERVER_URL).href)
@@ -590,15 +590,20 @@ app.whenReady().then(async () => {
   // The Windows build ships the VC++ redistributable in resources/vc-redist; from source there is none.
   setupSystemSetupIPC({ resourcesPath: app.isPackaged ? process.resourcesPath : undefined });
 
-  app.on("activate", () => {
-    const allWindows = BrowserWindow.getAllWindows().filter((window) => !isCaptureWindow(window));
-    if (allWindows.length) {
-      allWindows[0].focus();
-    } else {
-      createWindow();
-    }
-  });
+  app.on("activate", showMainWindow);
 });
+
+// While the subtitle window is open macOS counts a window as visible, and leaves a minimized or hidden one where it is.
+function showMainWindow() {
+  const window = BrowserWindow.getAllWindows().find((one) => !isCaptureWindow(one));
+  if (!window) {
+    void createWindow();
+    return;
+  }
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
+  window.focus();
+}
 
 // The recorders' hidden windows must not keep the application alive once its last real window is gone.
 app.on("browser-window-created", (_event, created) => {

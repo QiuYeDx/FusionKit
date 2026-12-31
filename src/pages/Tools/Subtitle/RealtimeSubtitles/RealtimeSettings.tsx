@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, RotateCcw, Settings2, SlidersHorizontal, Subtitles } from "lucide-react";
+import { KeyRound, Palette, RotateCcw, Settings2, SlidersHorizontal, Subtitles } from "lucide-react";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,7 @@ import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 import { ToolSwitchRow } from "../../_shared/ui/ToolSwitchRow";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { LibraryTerms } from "./LibraryTerms";
-import { DISPLAY_LABELS, isMac, LANGUAGE_LABELS, MODEL_HINTS, REGION_LABELS, SCENE_LABELS, SILENCE_LABELS } from "./labels";
+import { DISPLAY_LABELS, isMac, LANGUAGE_LABELS, MODEL_HINTS, overlayTexts, REGION_LABELS, SCENE_LABELS, SILENCE_LABELS } from "./labels";
 import { useSession } from "./useSession";
 
 /** The settings of the next session. What it shows and how the subtitle window looks can change while one runs. */
@@ -38,7 +38,7 @@ export function RealtimeSettings({ status, controller }: { status: RealtimeStatu
   const glossary = useMemo(() => parseGlossary(preferences.glossary), [preferences.glossary]);
   const conflicts = glossary.issues.filter(issue => issue.code === "conflict"), long = glossary.issues.filter(issue => issue.code === "too_long");
   const names = (issues: typeof glossary.issues) => issues.slice(0, 3).map(issue => issue.text).join("、") + (issues.length > 3 ? "…" : "");
-  const overlay = status?.overlay;
+  const overlay = status?.overlay, preview = status?.preview ?? false, open = locked || preview;
   const style = (change: Partial<OverlayStyle>) => { controller.call("setOverlay", change).catch(failed); };
 
   return <div data-testid="realtime-settings" data-locked={locked || undefined}>
@@ -82,9 +82,17 @@ export function RealtimeSettings({ status, controller }: { status: RealtimeStatu
       <div className="-mb-3">
       <ToolConfigDisclosure icon={Subtitles} title={t("window.title")} testId="realtime-window" defaultOpen className="border-b-0">
         <div className="space-y-4">
-          <ToolSwitchRow id="realtime-visible" testId="realtime-visible" label={t("window.visible")} hint={t("window.visible_hint")} checked={overlay?.visible ?? true} disabled={!overlay} onCheckedChange={visible => style({ visible })} />
+          <div className="space-y-1.5">
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" className="h-8 min-w-0 flex-1 text-xs" data-testid="realtime-adjust" disabled={!overlay} onClick={() => { controller.call("adjustOverlay", { display: status && locked ? status.display : display, texts: overlayTexts(t) }).catch(failed); }}>
+                <Palette className="size-3.5" /><span className="truncate">{t(open ? "window.adjust" : "window.preview")}</span></Button>
+              {preview && <Button type="button" variant="ghost" size="sm" className="h-8 text-xs" data-testid="realtime-close-preview" onClick={() => { controller.call("closePreview", {}).catch(failed); }}>{t("window.close_preview")}</Button>}
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">{t("window.preview_hint")}</p>
+          </div>
+          <ToolSwitchRow id="realtime-visible" testId="realtime-visible" label={t("window.visible")} hint={t("window.visible_hint")} checked={overlay?.visible ?? true} disabled={!locked} onCheckedChange={visible => style({ visible })} />
           <ToolSwitchRow id="realtime-locked" testId="realtime-locked" label={t("window.locked")} hint={status?.lockShortcut ? t("window.locked_hint_keys", { keys: formatAccelerator(status.lockShortcut, isMac()) }) : t("window.locked_hint")}
-            checked={overlay?.locked ?? false} disabled={!locked} onCheckedChange={value => style({ locked: value })} />
+            checked={overlay?.locked ?? false} disabled={!open} onCheckedChange={value => style({ locked: value })} />
           <div className="space-y-1.5" style={{ "--tool-media": "var(--tool-text)" } as CSSProperties}>
           <Slider label={t("window.font")} testId="realtime-font" value={overlay?.fontSize ?? OVERLAY_FONT.initial} min={OVERLAY_FONT.min} max={OVERLAY_FONT.max} step={OVERLAY_FONT.step} unit="px" disabled={!overlay} commit={fontSize => style({ fontSize })} />
           <Slider label={t("window.opacity")} testId="realtime-opacity" value={overlay?.opacity ?? 65} min={0} max={100} step={5} unit="%" disabled={!overlay} commit={opacity => style({ opacity })} />

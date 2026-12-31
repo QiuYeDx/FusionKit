@@ -10,6 +10,7 @@ import { formatClock } from "@/pages/Tools/Media/AudioRecorder/clock";
 import { ERROR_LABELS, isRealtimeSupported, statusLabel } from "@/pages/Tools/Subtitle/RealtimeSubtitles/labels";
 import type { RealtimeStatus } from "@/realtime-subtitles/contract";
 import { getRealtime, realtimeErrorCodeOf, useRealtimeState } from "@/services/realtime-subtitles/controller";
+import { useRealtimeSubtitlesPreferences } from "@/store/tools/realtime-subtitles/useRealtimeSubtitlesPreferences";
 import { showSystemNotification } from "@/utils/notification";
 import { showToast } from "@/utils/toast";
 
@@ -27,6 +28,17 @@ function useInterruptions(status: RealtimeStatus | null) {
   }, [status, t]);
 }
 
+/** What the panel of the subtitle window shows from now on is also what the next session begins with. */
+function useDisplayOfWindow(status: RealtimeStatus | null) {
+  const before = useRef<RealtimeStatus | null>(null);
+  const set = useRealtimeSubtitlesPreferences(state => state.set);
+  useEffect(() => {
+    const previous = before.current, open = (one: RealtimeStatus) => one.phase !== "idle" || one.preview;
+    before.current = status;
+    if (status && previous && open(status) && open(previous) && status.display !== previous.display) set({ display: status.display });
+  }, [status, set]);
+}
+
 /** Realtime subtitles in the title bar: on every page but its own a session shows its clock and can be stopped. */
 export default function RealtimeSubtitlesCapsule() {
   return isRealtimeSupported() ? <Capsule /> : null;
@@ -40,6 +52,7 @@ function Capsule() {
   const controller = getRealtime();
   const { status } = useRealtimeState(controller);
   useInterruptions(status);
+  useDisplayOfWindow(status);
   const phase = status?.phase ?? "idle";
   const label = `${t("title")} · ${t(statusLabel(status))} · ${formatClock(status?.activeMs ?? 0)}`;
   return <AnimatePresence initial={false}>

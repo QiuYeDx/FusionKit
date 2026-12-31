@@ -4,10 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { REALTIME_METHODS, REALTIME_OVERLAY_CHANNELS, realtimeChannel } from '../../src/realtime-subtitles/channels';
-import { realtimeRequestSchemas, workspaceIdSchema } from '../../src/realtime-subtitles/contract';
+import { DEFAULT_OVERLAY, OVERLAY_BACKGROUNDS, OVERLAY_COLORS, OVERLAY_FONT, OVERLAY_TEXTS, overlayStyleSchema, realtimeRequestSchemas, workspaceIdSchema } from '../../src/realtime-subtitles/contract';
 import { ConnectionStore, type KeyBox } from '../../electron/main/realtime-subtitles/credentials';
-import { registerRealtimeIpc, testServer, type RealtimeHandlers } from '../../electron/main/realtime-subtitles';
-import { defaultBounds, fitBounds, OVERLAY_SIZE } from '../../electron/main/realtime-subtitles/overlay';
+import { registerRealtimeIpc, sampleUnits, testServer, type RealtimeHandlers } from '../../electron/main/realtime-subtitles';
+import { defaultBounds, fitBounds, growBounds, OVERLAY_SIZE, panelPlace, placeBounds, resizeBounds, scaleHeight, snapBounds } from '../../electron/main/realtime-subtitles/geometry';
+import { savedStyle } from '../../electron/main/realtime-subtitles/overlay';
 import { assertLegacyRealtimeSubtitlesChannelAllowed, createRealtimeSubtitlesApi } from '../../electron/preload/realtime-subtitles-api';
 
 vi.mock('electron', () => ({ app: {}, BrowserWindow: class {}, dialog: {}, globalShortcut: {}, ipcMain: {}, powerMonitor: {}, powerSaveBlocker: {}, safeStorage: {}, screen: {}, session: {}, shell: {} }));
@@ -23,6 +24,61 @@ describe('subtitle window', () => {
   it('comes back to a screen that is there', () => {
     expect(fitBounds({ x: 1600, y: 500, width: 900, height: 160 }, [left])).toEqual(defaultBounds(left));
     expect(fitBounds(null, [right, left])).toEqual(defaultBounds(right));
+  });
+  it('goes to a place, and to the middle or an edge it is dragged near', () => {
+    const bounds = { x: 100, y: 300, width: 600, height: 200 };
+    expect(placeBounds(bounds, left, 'top')).toEqual({ x: 420, y: 73, width: 600, height: 200 });
+    expect(placeBounds(bounds, left, 'middle').y).toBe(363);
+    expect(placeBounds(bounds, right, 'bottom')).toEqual({ x: 2100, y: 832, width: 600, height: 200 });
+    expect(placeBounds(bounds, left, 'wide')).toEqual({ x: 0, y: 300, width: 1440, height: 200 });
+    expect(snapBounds({ ...bounds, x: 411, y: 34 }, left)).toMatchObject({ x: 420, y: 25 });
+    expect(snapBounds({ ...bounds, x: 400, y: 60 }, left)).toMatchObject({ x: 400, y: 60 });
+  });
+  it('is resized from any side, and the other side stays', () => {
+    const bounds = { x: 100, y: 300, width: 600, height: 200 };
+    expect(resizeBounds(bounds, 'se', 50, 20)).toEqual({ x: 100, y: 300, width: 650, height: 220 });
+    expect(resizeBounds(bounds, 'nw', -50, 20)).toEqual({ x: 50, y: 320, width: 650, height: 180 });
+    expect(resizeBounds(bounds, 'n', 99, 999)).toEqual({ x: 100, y: 500 - OVERLAY_SIZE.minHeight, width: 600, height: OVERLAY_SIZE.minHeight });
+    expect(resizeBounds(bounds, 'w', 999, 0)).toMatchObject({ x: 700 - OVERLAY_SIZE.minWidth, width: OVERLAY_SIZE.minWidth });
+  });
+  it('grows with its text and comes back to the size it had', () => {
+    const low = defaultBounds(left), high = { ...low, y: 40 }, large = { ...DEFAULT_OVERLAY, fontSize: 56 }, largest = { ...large, fontSize: OVERLAY_FONT.max, sentences: 4 };
+    const wanted = scaleHeight(low.height, DEFAULT_OVERLAY, large), grown = growBounds(low, left, wanted);
+    expect(grown.height).toBeGreaterThan(low.height * 1.6);
+    expect(grown.y + grown.height).toBe(low.y + low.height);
+    expect(growBounds(high, left, wanted).y).toBe(40);
+    const most = scaleHeight(wanted, large, largest), full = growBounds(grown, left, most);
+    expect(full.height).toBe(612);
+    expect(growBounds(full, left, scaleHeight(most, largest, DEFAULT_OVERLAY))).toEqual(low);
+  });
+  it('has its panel where there is room for it', () => {
+    const size = { width: 300, height: 500 }, low = defaultBounds(left);
+    expect(panelPlace(low, size, left)).toEqual({ x: 900, y: low.y - 510 });
+    expect(panelPlace({ ...low, y: 25 }, size, left).y).toBe(25 + low.height + 10);
+    // Neither over nor under: beside it, or at least on the screen.
+    expect(panelPlace({ x: 400, y: 300, width: 600, height: 300 }, size, left)).toEqual({ x: 1010, y: 300 });
+    // No room at all: at the edge of the screen that is farther from the subtitles.
+    expect(panelPlace({ x: 0, y: 400, width: 1440, height: 400 }, size, left)).toEqual({ x: 1140, y: 25 });
+    expect(panelPlace({ x: 0, y: 100, width: 1440, height: 400 }, size, left)).toEqual({ x: 1140, y: 400 });
+  });
+  it('keeps what it can of a saved look', () => {
+    // As version 0.6.0 first wrote it, and with values nobody can set.
+    expect(savedStyle({ visible: true, locked: false, fontSize: 34, opacity: 20 })).toEqual({ visible: true, locked: false, fontSize: 34, opacity: 20 });
+    expect(savedStyle({ fontSize: 34, color: 'url(x)', edge: 'outline', more: 1 })).toEqual({ fontSize: 34, edge: 'outline' });
+    expect(overlayStyleSchema.parse(DEFAULT_OVERLAY)).toEqual(DEFAULT_OVERLAY);
+  });
+  it('shows samples in turn, the first of them last', () => {
+    const texts = Object.fromEntries(OVERLAY_TEXTS.map(key => [key, key])) as never;
+    expect(sampleUnits(texts, 1).map(unit => unit.source)).toEqual(['sampleSource1']);
+    expect(sampleUnits(texts, 3).map(unit => [unit.source, unit.translation!.text])).toEqual([['sampleSource1', 'sampleTarget1'], ['sampleSource2', 'sampleTarget2'], ['sampleSource1', 'sampleTarget1']]);
+    expect(new Set(sampleUnits(texts, 4).map(unit => unit.id)).size).toBe(4);
+  });
+  it('offers in its panel what the contract allows', () => {
+    const source = readFileSync(path.resolve('public/realtime-subtitles-panel.js'), 'utf8');
+    const list = (values: readonly string[]) => `[${values.map(value => `'${value}'`).join(', ')}]`;
+    expect(source).toContain(`COLORS = ${list(OVERLAY_COLORS)}`);
+    expect(source).toContain(`BACKGROUNDS = ${list(OVERLAY_BACKGROUNDS)}`);
+    expect(source).toContain(`'fontSize', ${OVERLAY_FONT.min}, ${OVERLAY_FONT.max}, ${OVERLAY_FONT.step}`);
   });
   it('has a bridge of its own that imports nothing of the application', () => {
     const source = readFileSync(path.resolve('electron/preload/realtime-subtitles-overlay.ts'), 'utf8');

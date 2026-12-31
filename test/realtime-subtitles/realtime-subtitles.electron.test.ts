@@ -41,8 +41,8 @@ async function start(page: Page) {
   if (await confirm.waitFor({ timeout: 1500 }).then(() => true, () => false)) await confirm.click();
   await page.locator(panel('running')).waitFor();
 }
-async function overlay(): Promise<Page> {
-  const find = () => media.app.windows().find(window => window.url().includes('realtime-subtitles-overlay'));
+async function overlay(name = 'overlay'): Promise<Page> {
+  const find = () => media.app.windows().find(window => window.url().includes('realtime-subtitles-' + name));
   for (let i = 0; i < 100 && !find(); i++) await media.page.waitForTimeout(50);
   return find()!;
 }
@@ -229,6 +229,101 @@ describe.runIf(process.env.FUSIONKIT_REALTIME_E2E === '1')('realtime subtitles (
     expect(media.errors).toEqual([]);
   }, 90_000);
 
+  it('is set up on the desktop before a session, and floats on without the main window', async () => {
+    const { root, page } = await open('look');
+    await page.locator(id('realtime-adjust')).click();
+    const subs = await overlay(), look = await overlay('panel');
+    await subs.locator('.unit').nth(1).waitFor();
+    await look.locator('[data-key=fontSize]').waitFor();
+    await page.locator(id('realtime-close-preview')).waitFor();
+    await settle(page);
+    await shoot(page, root, 'preview-page');
+    await look.waitForTimeout(300);
+    await look.screenshot({ path: path.join(root, 'panel.png') });
+    await subs.screenshot({ path: path.join(root, 'preview.png') });
+    // Nothing is heard and nobody is asked.
+    expect(service.tasks).toHaveLength(0);
+    expect(media.app.windows().some(one => one.url().includes('recorder-host'))).toBe(false);
+    const size = () => media.app.evaluate(({ BrowserWindow }) => { const { width, height } = BrowserWindow.getAllWindows().find(one => one.webContents.getURL().includes('realtime-subtitles-overlay'))!.getBounds(); return { width, height }; });
+    const before = await size();
+
+    const styles = () => subs.evaluate(() => { const main = getComputedStyle(document.querySelector('.unit .main')!), panel = getComputedStyle(document.getElementById('panel')!); return { color: main.color, stroke: main.webkitTextStrokeWidth, align: main.textAlign, size: main.fontSize, font: main.fontFamily.includes('Songti'), units: document.querySelectorAll('.unit:not(.leaving)').length, panel: panel.backgroundColor, first: document.body.dataset.first }; });
+    await look.locator('[data-value=lookYellow]').click();
+    await look.locator('[data-value=right]').click();
+    await look.locator('[data-value=serif]').click();
+    await look.locator('[aria-labelledby=label-sentences] [data-value="3"]').click();
+    await look.locator('[aria-labelledby=label-first] [data-value=source]').click();
+    await look.locator('[data-key=fontSize]').fill('40');
+    await subs.waitForFunction(() => document.body.style.fontSize === '40px' && document.querySelectorAll('.unit:not(.leaving)').length === 3);
+    expect(await styles()).toMatchObject({ color: 'rgb(255, 228, 92)', align: 'right', size: '40px', font: true, units: 3, first: 'source' });
+    expect((await styles()).stroke).not.toBe('0px');
+    expect((await size()).height).toBeGreaterThan(before.height);
+    await subs.waitForTimeout(300);
+    await subs.screenshot({ path: path.join(root, 'yellow.png') });
+    await look.screenshot({ path: path.join(root, 'panel-changed.png') });
+    await look.locator('[data-value=lookLight]').click();
+    await subs.waitForTimeout(300);
+    await subs.screenshot({ path: path.join(root, 'light.png') });
+    // What it shows here is what the page and the next session show.
+    await look.locator('[aria-labelledby=label-show] [data-value=target]').click();
+    await page.locator('[data-testid=realtime-display-target][aria-checked=true], [data-testid=realtime-display-target][data-state=on], [data-testid=realtime-display-target][aria-pressed=true]').waitFor();
+    await subs.waitForFunction(() => [...document.querySelectorAll('.unit .second')].every(node => !node.textContent));
+    await look.locator('#reset').click();
+    await subs.waitForFunction(() => document.body.style.fontSize === '28px');
+    expect(await size()).toEqual(before);
+
+    // The session takes the window over; minimized, the main window takes nothing with it.
+    await look.locator('[data-value=lookOutline]').click();
+    await configure(page);
+    await start(page);
+    await subs.locator('.unit').filter({ hasText: '大家晚上好。' }).waitFor();
+    expect(await subs.locator('.unit').filter({ hasText: '字幕会显示在这里' }).count()).toBe(0);
+    const main = (what: 'minimize' | 'state') => media.app.evaluate(({ BrowserWindow }, what) => {
+      const all = BrowserWindow.getAllWindows(), own = all.find(one => /index\.html/.test(one.webContents.getURL()))!;
+      if (what === 'minimize') own.minimize();
+      return { minimized: own.isMinimized(), subtitles: all.find(one => one.webContents.getURL().includes('realtime-subtitles-overlay'))!.isVisible() };
+    }, what);
+    await main('minimize');
+    await expect.poll(() => main('state')).toEqual({ minimized: true, subtitles: true });
+    const frames = service.frames(), said = await subs.locator('.unit').last().textContent();
+    await subs.waitForFunction(said => document.querySelector('.unit:last-child')?.textContent !== said, said);
+    expect(service.frames()).toBeGreaterThan(frames);
+    // Still set up by hand, and the way back to FusionKit is on the window.
+    await look.locator('[aria-labelledby=label-color] [data-value="#93f0a8"]').click();
+    await subs.waitForFunction(() => document.body.style.getPropertyValue('--color') === '#93f0a8');
+    await subs.locator('#bar [data-action=adjust]').dispatchEvent('click');
+    await expect.poll(() => media.app.windows().some(one => one.url().includes('realtime-subtitles-panel'))).toBe(false);
+    await subs.locator('#bar [data-action=open]').dispatchEvent('click');
+    await expect.poll(() => main('state')).toEqual({ minimized: false, subtitles: true });
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    await expect.poll(() => media.app.windows().some(one => /overlay|panel/.test(one.url()))).toBe(false);
+    expect(media.errors).toEqual([]);
+  }, 90_000);
+
+  it.runIf(process.platform === 'darwin')('goes on when the main window is closed, and brings it back', async () => {
+    const { page } = await open('closed');
+    await configure(page);
+    await start(page);
+    const subs = await overlay();
+    await subs.locator('.unit').first().waitFor();
+    await page.evaluate(() => { window.close(); });
+    await expect.poll(() => media.app.windows().some(one => /index\.html/.test(one.url()))).toBe(false);
+    const frames = service.frames();
+    await subs.waitForTimeout(2500);
+    expect(service.frames()).toBeGreaterThan(frames);
+    // Hiding the subtitles too would leave nothing that shows it runs.
+    await subs.locator('#bar [data-action=hide]').dispatchEvent('click');
+    await expect.poll(() => media.app.windows().some(one => /index\.html/.test(one.url())), { timeout: 10_000 }).toBe(true);
+    const again = media.app.windows().find(one => /index\.html/.test(one.url()))!;
+    await waitForApp(again);
+    await openRoute(again, ROUTE);
+    await again.locator(panel('running')).waitFor();
+    await again.locator(id('realtime-stop')).click();
+    await again.locator(panel('idle')).waitFor();
+    expect(media.mainLog.filter(line => /has been destroyed|Uncaught/.test(line))).toEqual([]);
+  }, 60_000);
+
   it('says what is wrong, and stops before it costs more than allowed', async () => {
     const { root, page } = await open('limits', { refuse: { status: 401, code: 'InvalidApiKey' } }, { theme: 'dark' });
     await configure(page);
@@ -302,6 +397,13 @@ describe.runIf(process.env.FUSIONKIT_REALTIME_E2E === '1')('realtime subtitles (
     expect(await hasHorizontalOverflow(page)).toBe(false);
     await shoot(page, root, 'running');
     await (await overlay()).screenshot({ path: path.join(root, 'overlay.png') });
+    await page.locator(id('realtime-adjust')).click();
+    const sheet = await overlay('panel');
+    await sheet.locator('[data-value=wide]').waitFor();
+    await sheet.waitForTimeout(300);
+    await sheet.screenshot({ path: path.join(root, 'panel.png') });
+    // Every word of the panel is there to be read.
+    expect(await sheet.evaluate(() => [...document.querySelectorAll<HTMLElement>('.options button, .looks button, .row > span')].filter(node => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).display !== 'inline').map(node => node.textContent))).toEqual([]);
     expect(media.errors).toEqual([]);
   }, 60_000);
 });

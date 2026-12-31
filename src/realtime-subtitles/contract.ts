@@ -50,7 +50,11 @@ export type SessionLimits = z.infer<typeof limitsSchema>;
 
 const label = z.string().min(1).max(200);
 /** What the subtitle window says, in the user's language. */
-export const OVERLAY_TEXTS = ['pause', 'resume', 'stop', 'hide', 'lock', 'unlock', 'larger', 'smaller', 'waiting', 'connecting', 'paused', 'standby'] as const;
+export const OVERLAY_TEXTS = [
+  'pause', 'resume', 'stop', 'hide', 'lock', 'unlock', 'larger', 'smaller', 'waiting', 'connecting', 'paused', 'standby', 'adjust', 'open', 'closePreview', 'sampleSource1', 'sampleTarget1', 'sampleSource2', 'sampleTarget2',
+  'panelTitle', 'close', 'look', 'lookClassic', 'lookOutline', 'lookYellow', 'lookLight', 'show', 'bilingual', 'target', 'source', 'first', 'targetFirst', 'sourceFirst', 'size', 'sourceSize', 'color', 'sourceColor',
+  'font', 'sans', 'serif', 'bold', 'edge', 'edgeNone', 'edgeShadow', 'edgeOutline', 'background', 'opacity', 'align', 'left', 'center', 'right', 'sentences', 'keep', 'place', 'top', 'middle', 'bottom', 'wide', 'reset',
+] as const;
 export const overlayTextsSchema = z.object(Object.fromEntries(OVERLAY_TEXTS.map(key => [key, label])) as Record<(typeof OVERLAY_TEXTS)[number], typeof label>).strict();
 export type OverlayTexts = z.infer<typeof overlayTextsSchema>;
 
@@ -80,15 +84,35 @@ export const startRequestSchema = z.object({
 }).strict();
 export type StartRequest = z.infer<typeof startRequestSchema>;
 
-export const OVERLAY_FONT = Object.freeze({ min: 16, max: 64, step: 2, initial: 28 });
+export const OVERLAY_FONT = Object.freeze({ min: 16, max: 96, step: 2, initial: 28 });
+/** Of the text, and of what is behind it. Checked against the panel's page by a test. */
+export const OVERLAY_COLORS = ['#ffffff', '#ffe45c', '#7fe3ff', '#93f0a8', '#ffb3cf', '#ffb35c', '#111113'] as const;
+export const OVERLAY_BACKGROUNDS = ['#0a0a0c', '#14264a', '#ffffff'] as const;
+export const OVERLAY_PLACES = ['top', 'middle', 'bottom', 'wide'] as const;
+export type OverlayPlace = (typeof OVERLAY_PLACES)[number];
 export const overlayStyleSchema = z.object({
   visible: z.boolean(), locked: z.boolean(),
   fontSize: z.number().int().min(OVERLAY_FONT.min).max(OVERLAY_FONT.max),
   /** Of the background, 0 to 100. */
   opacity: z.number().int().min(0).max(100),
+  background: z.enum(OVERLAY_BACKGROUNDS),
+  /** Of the line that is read first, and of the original under it. */
+  color: z.enum(OVERLAY_COLORS), sourceColor: z.enum(OVERLAY_COLORS),
+  /** The original beside a translation, in percent of `fontSize`. */
+  sourceSize: z.number().int().min(50).max(100),
+  font: z.enum(['sans', 'serif']), bold: z.boolean(),
+  edge: z.enum(['none', 'shadow', 'outline']),
+  align: z.enum(['left', 'center', 'right']),
+  first: z.enum(['target', 'source']),
+  /** How many are shown at most. */
+  sentences: z.number().int().min(1).max(4),
+  /** Stays until the next sentence, also through a long silence. */
+  keep: z.boolean(),
 }).strict();
 export type OverlayStyle = z.infer<typeof overlayStyleSchema>;
-export const DEFAULT_OVERLAY: Readonly<OverlayStyle> = Object.freeze({ visible: true, locked: false, fontSize: OVERLAY_FONT.initial, opacity: 65 });
+export const DEFAULT_OVERLAY: Readonly<OverlayStyle> = Object.freeze({
+  visible: true, locked: false, fontSize: OVERLAY_FONT.initial, opacity: 65, background: '#0a0a0c', color: '#ffffff', sourceColor: '#ffffff', sourceSize: 70, font: 'sans', bold: true, edge: 'shadow', align: 'center', first: 'target', sentences: 2, keep: false,
+});
 
 const amount = z.number().nonnegative();
 const count = z.number().int().nonnegative();
@@ -145,7 +169,9 @@ export const realtimeStatusSchema = z.object({
   /** False: the system cannot encrypt, so a key is kept only until FusionKit quits. */
   canSaveKey: z.boolean(),
   overlay: overlayStyleSchema,
-  /** The keys that lock and unlock the subtitle window now; null: another program holds them, or no session runs. */
+  /** The subtitle window shows samples, to be set up without a session. */
+  preview: z.boolean(),
+  /** The keys that lock and unlock the subtitle window now; null: another program holds them, or the window is not open. */
   lockShortcut: z.string().max(60).nullable(),
 }).strict();
 export type RealtimeStatus = z.infer<typeof realtimeStatusSchema>;
@@ -174,6 +200,9 @@ export const realtimeRequestSchemas = {
   setDisplay: z.object({ display: z.enum(DISPLAY_MODES) }).strict(),
   setOverlay: overlayStyleSchema.partial().strict(),
   resetOverlay: none,
+  /** Opens the panel of the subtitle window; without a session, over samples. */
+  adjustOverlay: z.object({ display: z.enum(DISPLAY_MODES), texts: overlayTextsSchema }).strict(),
+  closePreview: none,
   /** Null: every sentence that has none. */
   translate: z.object({ unit: z.string().max(40).nullable() }).strict(),
   clear: none,
@@ -189,7 +218,7 @@ export const realtimeRequestSchemas = {
 export type RealtimeMethod = keyof typeof realtimeRequestSchemas;
 export type RealtimeRequest<K extends RealtimeMethod> = z.input<(typeof realtimeRequestSchemas)[K]>;
 export interface RealtimeValues {
-  getSnapshot: RealtimeSnapshot; start: object; pause: object; resume: object; stop: object; setDisplay: object; setOverlay: object; resetOverlay: object;
+  getSnapshot: RealtimeSnapshot; start: object; pause: object; resume: object; stop: object; setDisplay: object; setOverlay: object; resetOverlay: object; adjustOverlay: object; closePreview: object;
   translate: { units: number }; clear: object; saveConnection: { stored: boolean }; forgetKey: object;
   /** What each part answered; null: it works, or it was not asked. */
   testConnection: { speech: RealtimeErrorCode | null; translation: RealtimeErrorCode | null };

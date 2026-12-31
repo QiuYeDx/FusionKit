@@ -35,6 +35,16 @@ export const LANGUAGE_LABELS = {
 const OVERLAY_LABELS = {
   pause: "realtime:overlay.pause", resume: "realtime:overlay.resume", stop: "realtime:overlay.stop", hide: "realtime:overlay.hide", lock: "realtime:overlay.lock", unlock: "realtime:overlay.unlock", larger: "realtime:overlay.larger", smaller: "realtime:overlay.smaller",
   waiting: "realtime:overlay.waiting", connecting: "realtime:overlay.connecting", paused: "realtime:overlay.paused", standby: "realtime:overlay.standby",
+  adjust: "realtime:overlay.adjust", open: "realtime:overlay.open", closePreview: "realtime:overlay.close_preview", sampleSource1: "realtime:overlay.sample_source_1", sampleTarget1: "realtime:overlay.sample_target_1",
+  sampleSource2: "realtime:overlay.sample_source_2", sampleTarget2: "realtime:overlay.sample_target_2", panelTitle: "realtime:overlay.panel_title", close: "realtime:overlay.close", look: "realtime:overlay.look",
+  lookClassic: "realtime:overlay.look_classic", lookOutline: "realtime:overlay.look_outline", lookYellow: "realtime:overlay.look_yellow", lookLight: "realtime:overlay.look_light", show: "realtime:overlay.show",
+  bilingual: "realtime:overlay.bilingual", target: "realtime:overlay.target", source: "realtime:overlay.source", first: "realtime:overlay.first", targetFirst: "realtime:overlay.target_first",
+  sourceFirst: "realtime:overlay.source_first", size: "realtime:overlay.size", sourceSize: "realtime:overlay.source_size", color: "realtime:overlay.color", sourceColor: "realtime:overlay.source_color",
+  font: "realtime:overlay.font", sans: "realtime:overlay.sans", serif: "realtime:overlay.serif", bold: "realtime:overlay.bold", edge: "realtime:overlay.edge",
+  edgeNone: "realtime:overlay.edge_none", edgeShadow: "realtime:overlay.edge_shadow", edgeOutline: "realtime:overlay.edge_outline", background: "realtime:overlay.background", opacity: "realtime:overlay.opacity",
+  align: "realtime:overlay.align", left: "realtime:overlay.left", center: "realtime:overlay.center", right: "realtime:overlay.right", sentences: "realtime:overlay.sentences",
+  keep: "realtime:overlay.keep", place: "realtime:overlay.place", top: "realtime:overlay.top", middle: "realtime:overlay.middle", bottom: "realtime:overlay.bottom",
+  wide: "realtime:overlay.wide", reset: "realtime:overlay.reset",
 } as const satisfies Record<keyof OverlayTexts, string>;
 export const overlayTexts = (t: (key: (typeof OVERLAY_LABELS)[keyof OverlayTexts]) => string): OverlayTexts =>
   Object.fromEntries(Object.entries(OVERLAY_LABELS).map(([key, label]) => [key, t(label)])) as OverlayTexts;

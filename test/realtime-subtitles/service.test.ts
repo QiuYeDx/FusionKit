@@ -44,7 +44,7 @@ function setup() {
   const service = new RealtimeService({
     source, createTask: (_options, handlers) => { const task = new FakeTask(handlers, () => control.refuse); tasks.push(task); return task; }, createTranslator: () => translator,
     resolveKey: () => ({ apiKey: 'sk-secret-key', workspaceId: '' }), urls: () => ({ speech: '', translation: '' }), power,
-    now: () => Date.now(), epoch: () => Date.now(), newId: () => 'session', surroundings: () => ({ connections: [], canSaveKey: true, overlay: { ...DEFAULT_OVERLAY }, lockShortcut: null }),
+    now: () => Date.now(), epoch: () => Date.now(), newId: () => 'session', surroundings: () => ({ connections: [], canSaveKey: true, overlay: { ...DEFAULT_OVERLAY }, preview: false, lockShortcut: null }),
     emitStatus: status => statuses.push(status), emitCues: event => events.push(event), log: () => undefined,
   });
   /** Plays for this long, a block every 100 ms. */

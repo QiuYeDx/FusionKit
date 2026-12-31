@@ -2,27 +2,36 @@
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; user-select: none; cursor: default; }
 body { color: #fff; font: 28px/1.35 system-ui, "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans", "Yu Gothic UI", sans-serif; }
 #frame { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 14px; }
-#panel { position: absolute; inset: 0; border-radius: inherit; background: #0a0a0c; opacity: 0; transition: opacity 0.2s ease-out; }
+/* Behind the text only; the whole window shows while the pointer or the panel is at it. */
+#panel { position: absolute; inset: var(--top, 0) 0 0; border-radius: inherit; background: var(--back, #0a0a0c); opacity: 0; transition: opacity 0.2s ease-out, top 0.16s ease-out; }
+[data-hover="true"]:not([data-locked="true"]) #panel, [data-adjusting="true"] #panel { top: 0; }
+[data-adjusting="true"] #frame { box-shadow: 0 0 0 1.5px rgb(125 211 252 / 0.75) inset; }
 [data-filled="true"] #panel, [data-hover="true"]:not([data-locked="true"]) #panel { opacity: var(--panel, 0.65); }
 /* Something to hold on to, also with a clear background. */
 [data-hover="true"]:not([data-locked="true"]) #panel { opacity: max(var(--panel, 0.65), 0.35); }
 
 /* The newest text stands at the bottom; what does not fit leaves at the top. */
-#lines { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.3em; padding: 10px 28px 12px; overflow: hidden; text-align: center;
+#lines { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.3em; padding: 10px 28px 12px; overflow: hidden; text-align: var(--align, center);
   mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
 .unit { flex: none; max-width: 100%; transition: opacity 0.16s ease-out; }
 .unit.leaving, .unit.hidden { opacity: 0; }
 .unit.earlier:not(.leaving, .hidden) { opacity: 0.62; }
-.unit p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; text-shadow: 0 1px 2px rgb(0 0 0 / 0.9), 0 0 6px rgb(0 0 0 / 0.55); }
-.unit .main { font-weight: 600; }
-.unit .second { font-size: 0.68em; line-height: 1.4; color: rgb(255 255 255 / 0.8); }
+.unit { display: flex; flex-direction: column; }
+[data-first="source"] .unit .second { order: -1; }
+.unit p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; color: var(--color, #fff); }
+[data-edge-style="shadow"] .unit p { text-shadow: 0 1px 2px rgb(var(--edge) / 0.9), 0 0 6px rgb(var(--edge) / 0.55); }
+[data-edge-style="outline"] .unit p { -webkit-text-stroke: 0.14em rgb(var(--edge)); paint-order: stroke fill; }
+.unit .main { font-weight: var(--weight, 600); }
+.unit .second { font-size: var(--second, 0.7em); line-height: 1.4; }
+.unit .second, .unit .main.source { color: var(--source, #fff); }
+.unit .second.source { opacity: 0.86; }
 .unit p:empty { display: none; }
 /* Still being said, or cut off: not the service's last word. */
-.unit[data-status="partial"] .source, .unit[data-status="interrupted"] .source { color: rgb(255 255 255 / 0.72); font-weight: 500; }
-.unit .wait { color: rgb(255 255 255 / 0.6); letter-spacing: 0.15em; animation: breathe 1.4s ease-in-out infinite; }
+.unit[data-status="partial"] .source, .unit[data-status="interrupted"] .source { opacity: 0.74; }
+.unit .wait { opacity: 0.7; letter-spacing: 0.15em; animation: breathe 1.4s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: 0.4; } }
 
-#note { position: absolute; inset: auto 0 12px; margin: 0; padding: 0 28px; text-align: center; font-size: 15px; color: rgb(255 255 255 / 0.78); text-shadow: 0 1px 3px #000; }
+#note { position: absolute; inset: auto 0 12px; margin: 0; padding: 0 28px; text-align: var(--align, center); font-size: 15px; color: var(--color, #fff); text-shadow: 0 1px 3px rgb(var(--edge)); }
 #note:empty { display: none; }
 
 #bar, #unlock { position: absolute; top: 6px; opacity: 0; pointer-events: none; transition: opacity 0.15s ease-out; }
@@ -33,6 +42,8 @@ button:hover { background: rgb(255 255 255 / 0.16); }
 button:active { background: rgb(255 255 255 / 0.26); }
 button:disabled { opacity: 0.4; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-action="adjust"][aria-pressed="true"] { color: #0a0a0c; background: #7dd3fc; }
+[data-preview="true"] :is([data-action="pause"], [data-action="stop"]) { display: none; }
 [data-action="stop"] rect { fill: currentColor; }
 [data-action="stop"]:hover { background: #dc2626; }
 .resting, [data-resting="true"] .running { display: none; }
@@ -41,8 +52,18 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 [data-hover="true"][data-locked="true"] #unlock { opacity: 0.75; pointer-events: auto; }
 #unlock:hover { opacity: 1; background: rgb(82 82 91); }
 
+i { position: absolute; }
+i[data-edge="n"] { inset: 0 14px auto; height: 6px; cursor: ns-resize; }
+i[data-edge="s"] { inset: auto 14px 0; height: 6px; cursor: ns-resize; }
+i[data-edge="e"] { inset: 14px 0 14px auto; width: 6px; cursor: ew-resize; }
+i[data-edge="w"] { inset: 14px auto 14px 0; width: 6px; cursor: ew-resize; }
+i[data-edge="ne"], i[data-edge="nw"], i[data-edge="sw"] { width: 14px; height: 14px; }
+i[data-edge="ne"] { top: 0; right: 0; cursor: nesw-resize; }
+i[data-edge="nw"] { top: 0; left: 0; cursor: nwse-resize; }
+i[data-edge="sw"] { bottom: 0; left: 0; cursor: nesw-resize; }
 #grip { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; padding: 6px; opacity: 0; color: rgb(255 255 255 / 0.6); cursor: nwse-resize; transition: opacity 0.15s ease-out; }
 #grip svg { width: 10px; height: 10px; stroke-width: 1.5; display: block; }
 [data-hover="true"]:not([data-locked="true"]) #grip { opacity: 1; }
-[data-locked="true"] #grip { pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .unit, #panel, #bar, #unlock { transition: none; } .unit .wait { animation: none; } }
+[data-light="true"] #grip { color: rgb(0 0 0 / 0.6); }
+[data-locked="true"] :is(#grip, i) { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .unit, #panel, #bar, #unlock, #grip { transition: none; } .unit .wait { animation: none; } }

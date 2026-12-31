@@ -18,12 +18,15 @@
         </button>
         <button type="button" tabindex="-1" data-action="smaller"><svg viewBox="0 0 24 24"><path d="M3 18 8.5 5 14 18M5 14h7M16.5 12h5" /></svg></button>
         <button type="button" tabindex="-1" data-action="larger"><svg viewBox="0 0 24 24"><path d="M3 18 8.5 5 14 18M5 14h7M16.5 12h5M19 9.5v5" /></svg></button>
+        <button type="button" tabindex="-1" data-action="adjust"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg></button>
         <button type="button" tabindex="-1" data-action="lock"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></svg></button>
+        <button type="button" tabindex="-1" data-action="open"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><path d="M3.5 9.5h17" /></svg></button>
         <button type="button" tabindex="-1" data-action="hide"><svg viewBox="0 0 24 24"><path d="M6 12h12" /></svg></button>
         <button type="button" tabindex="-1" data-action="stop"><svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" /></svg></button>
       </div>
       <button id="unlock" type="button" tabindex="-1" data-action="lock"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg></button>
-      <div id="grip"><svg viewBox="0 0 12 12"><path d="M11 4 4 11M11 8l-3 3" /></svg></div>
+      <i data-edge="n"></i><i data-edge="e"></i><i data-edge="s"></i><i data-edge="w"></i><i data-edge="ne"></i><i data-edge="nw"></i><i data-edge="sw"></i>
+      <div id="grip" data-edge="se"><svg viewBox="0 0 12 12"><path d="M11 4 4 11M11 8l-3 3" /></svg></div>
     </div>
     <script src="./realtime-subtitles-overlay.js"></script>
   </body>

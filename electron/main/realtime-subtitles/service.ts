@@ -47,7 +47,7 @@ export interface ServiceDependencies {
   epoch: () => number;
   newId: () => string;
   /** What the status says about things that live elsewhere. */
-  surroundings: () => { connections: Connection[]; canSaveKey: boolean; overlay: OverlayStyle; lockShortcut: string | null };
+  surroundings: () => { connections: Connection[]; canSaveKey: boolean; overlay: OverlayStyle; preview: boolean; lockShortcut: string | null };
   emitStatus: (status: RealtimeStatus) => void;
   emitCues: (event: CueEvent) => void;
   log: (message: string, error?: unknown) => void;

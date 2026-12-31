@@ -5,7 +5,7 @@ import { app, dialog, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, s
 import { recorderUnsupportedReason } from '../../../src/audio-recorder/contract';
 import { REALTIME_EVENTS, REALTIME_METHODS, realtimeChannel } from '../../../src/realtime-subtitles/channels';
 import { realtimeRequestSchemas, type OverlayTexts, type RealtimeErrorCode, type RealtimeMethod, type RealtimeResult, type RealtimeStatus, type RealtimeValues, type SentenceSilence } from '../../../src/realtime-subtitles/contract';
-import { unitsOf } from '../../../src/realtime-subtitles/cues';
+import { unitsOf, type CueUnit } from '../../../src/realtime-subtitles/cues';
 import { exportName, exportSubtitles, type ExportFormat } from '../../../src/realtime-subtitles/export';
 import type { z } from 'zod';
 import { HostFrameSource } from '../audio-recorder/host';
@@ -25,6 +25,8 @@ import { QwenMtTranslator, TranslationError } from './translate';
  */
 export interface RegisterRealtimeSubtitlesOptions {
   getWindow: () => BrowserWindow | null;
+  /** Brings the application's window to the front, from the Dock or the taskbar too, or makes it again. */
+  openWindow: () => void;
   userDataPath: string;
   /** Folder of the preload bundles. */
   preloadDirectory: string;
@@ -35,6 +37,15 @@ export interface RegisterRealtimeSubtitlesOptions {
 /** Locks and unlocks the subtitle window from anywhere, while a session runs. */
 export const LOCK_SHORTCUT = 'Ctrl+Alt+Shift+L';
 const log = (message: string, error?: unknown) => console.warn(`[realtime-subtitles] ${message}`, error instanceof Error ? error.message : error ?? '');
+
+/** Sentences to look at while the window is set up: two of them, in turn. */
+export function sampleUnits(texts: OverlayTexts, count: number): CueUnit[] {
+  const pairs = [[texts.sampleSource1, texts.sampleTarget1], [texts.sampleSource2, texts.sampleTarget2]];
+  return Array.from({ length: count }, (_, index) => {
+    const [source, text] = pairs[(count - 1 - index) % 2], id = `sample-${count - index}`;
+    return { id, members: [id], beginMs: 0, endMs: 1, source, status: 'final', translation: { state: 'done', text, language: '', error: null } };
+  });
+}
 
 type Parsed<K extends RealtimeMethod> = z.output<(typeof realtimeRequestSchemas)[K]>;
 export type RealtimeHandlers = { [K in RealtimeMethod]: (request: Parsed<K>) => Promise<RealtimeValues[K]> };
@@ -67,7 +78,9 @@ export function testServer(env: Readonly<Record<string, string | undefined>>, pa
 }
 
 export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOptions) {
-  const { getWindow } = options, { platform } = process;
+  const { platform } = process;
+  /** On macOS the application, and with it a session, outlives its window; what is left then answers nothing any more. */
+  const getWindow = () => { const window = options.getWindow(); return window && !window.isDestroyed() ? window : null; };
   const trust = mainWindowTrust(getWindow);
   if (recorderUnsupportedReason(platform, process.getSystemVersion()) !== null) {
     registerRealtimeIpc(ipcMain, null, Promise.resolve(), trust);
@@ -83,27 +96,41 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
 
   const send = (channel: string, payload: unknown) => { const contents = getWindow()?.webContents; if (contents && !contents.isDestroyed()) contents.send(channel, payload); };
   let texts: OverlayTexts | null = null;
+  /** The window shows samples: there is no session, nothing is heard and nothing is sent. */
+  let preview = false;
   let shortcut = false;
   const overlay = new SubtitleOverlay({
     file: path.join(root, 'overlay.json'), preloadPath: path.join(options.preloadDirectory, 'realtime-subtitles-overlay.mjs'),
-    loadPage: window => options.loadPage(window, 'realtime-subtitles-overlay.html'), platform, onScreen: !test, log,
+    loadPage: window => options.loadPage(window, 'realtime-subtitles-overlay.html'), platform, onScreen: !test || process.env.FUSIONKIT_TEST_WINDOW !== 'quiet', log,
+    loadPanel: window => options.loadPage(window, 'realtime-subtitles-panel.html'),
     onStyle: () => service.notify(),
+    onDisplay: display => { try { service.setDisplay(display); } catch (error) { log('What is shown could not be changed.', error); service.notify(); } },
+    onHidden: () => {
+      if (closePreview()) return;
+      overlay.setStyle({ visible: false });
+      // Something has to show that a session runs.
+      if (!getWindow()) options.openWindow();
+    },
+    hideOthers: () => getWindow()?.hide(),
     press: action => {
+      if (action === 'open') { options.openWindow(); return; }
       const { phase } = service.status();
       const work = action === 'stop' ? service.stop() : phase === 'paused' ? service.resume(service.status().session!.limits) : service.pause();
       work.catch(error => {
         // The limits are raised in the application's own window, which also says so.
-        const window = getWindow();
-        if (error instanceof RealtimeError && ['budget_reached', 'duration_reached'].includes(error.code) && window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); }
+        if (error instanceof RealtimeError && ['budget_reached', 'duration_reached'].includes(error.code)) options.openWindow();
         else log(`The button ${action} came too late.`, error);
       });
     },
   });
 
+  const closePreview = () => { if (!preview) return false; preview = false; service.notify(); return true; };
   /** The window and its shortcut follow the session. */
   const follow = (status: RealtimeStatus) => {
-    const shown = status.phase !== 'idle' && !!texts;
-    overlay.show(shown ? { phase: status.phase, standby: status.standby, display: status.display, texts: texts!, units: service.recent(2) } : null);
+    // The session takes the open window over.
+    if (status.phase !== 'idle') preview = false;
+    const shown = (status.phase !== 'idle' || preview) && !!texts, { sentences } = overlay.style;
+    overlay.show(shown ? { phase: status.phase, preview, standby: status.standby, display: status.display, texts: texts!, units: preview ? sampleUnits(texts!, sentences) : service.recent(sentences) } : null);
     if (shown === shortcut) return;
     shortcut = shown;
     try {
@@ -120,9 +147,9 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
     resolveKey: region => connections.resolve(region), urls,
     power: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
     now: () => performance.now(), epoch: () => Date.now(), newId: () => randomUUID(),
-    surroundings: () => ({ connections: connections.list(), canSaveKey: connections.canSave, overlay: overlay.style, lockShortcut: shortcut ? LOCK_SHORTCUT : null }),
+    surroundings: () => ({ connections: connections.list(), canSaveKey: connections.canSave, overlay: overlay.style, preview, lockShortcut: shortcut ? LOCK_SHORTCUT : null }),
     // Following the session changes the shortcut the status speaks of.
-    emitStatus: status => { follow(status); send(REALTIME_EVENTS.status, { ...status, lockShortcut: shortcut ? LOCK_SHORTCUT : null }); },
+    emitStatus: status => { follow(status); send(REALTIME_EVENTS.status, { ...status, preview, lockShortcut: shortcut ? LOCK_SHORTCUT : null }); },
     emitCues: event => { follow(service.status()); send(REALTIME_EVENTS.cues, event); },
     log,
   });
@@ -165,8 +192,16 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
     resume: async ({ limits }) => { await service.resume(limits); return {}; },
     stop: async () => { await service.stop(); return {}; },
     setDisplay: async ({ display }) => { service.setDisplay(display); return {}; },
-    setOverlay: async change => { overlay.setStyle(change); return {}; },
+    setOverlay: async change => { if (change.visible !== false || !closePreview()) overlay.setStyle(change); return {}; },
     resetOverlay: async () => { overlay.reset(); return {}; },
+    adjustOverlay: async request => {
+      texts = request.texts;
+      if (!service.busy) { preview = true; service.setDisplay(request.display); }
+      service.notify();
+      overlay.adjust(true);
+      return {};
+    },
+    closePreview: async () => { closePreview(); return {}; },
     translate: async ({ unit }) => ({ units: service.translate(unit) }),
     clear: async () => { service.clear(); return {}; },
     saveConnection: async ({ region, workspaceId, apiKey }) => { const stored = await connections.save(region, workspaceId, apiKey); service.notify(); return { stored }; },

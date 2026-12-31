@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>FusionKit subtitle look</title>
+    <link rel="stylesheet" href="./realtime-subtitles-panel.css" />
+  </head>
+  <body>
+    <main id="sheet">
+      <header><h1 id="title"></h1><button id="close" type="button" class="icon"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg></button></header>
+      <div id="rows"></div>
+      <footer><button id="reset" type="button" class="quiet"></button></footer>
+    </main>
+    <script src="./realtime-subtitles-panel.js"></script>
+  </body>
+</html>
