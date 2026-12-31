@@ -19,6 +19,7 @@ export const NAMESPACES = [
   "media",
   "recorder",
   "screen",
+  "realtime",
   "help",
 ] as const;
 

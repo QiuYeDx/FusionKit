@@ -1,6 +1,8 @@
 export const LOCAL_SUBTITLE_TRANSCRIBER_ROUTE =
   "/tools/subtitle/local-transcriber" as const;
 
+export const REALTIME_SUBTITLES_ROUTE = "/tools/subtitle/realtime" as const;
+
 export const MEDIA_CONVERTER_ROUTE = "/tools/media/converter" as const;
 
 export const VIDEO_TRIMMER_ROUTE = "/tools/media/trimmer" as const;
@@ -15,6 +17,7 @@ export const ToolNameMap: { [key: string]: string } = {
   "/tools/subtitle/converter": "menu.subtitle.converter",
   "/tools/subtitle/extractor": "menu.subtitle.extractor",
   [LOCAL_SUBTITLE_TRANSCRIBER_ROUTE]: "menu.subtitle.local_transcriber",
+  [REALTIME_SUBTITLES_ROUTE]: "menu.subtitle.realtime",
   "/tools/rename/name-translator": "menu.rename.name_translator",
   "/tools/text/translator": "menu.text.translator",
   [MEDIA_CONVERTER_ROUTE]: "menu.media.converter",

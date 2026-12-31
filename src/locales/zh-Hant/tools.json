@@ -25,7 +25,8 @@
     "text_translator": "長文本翻譯",
     "media_converter": "影音轉換",
     "audio_recorder": "錄音",
-    "screen_recorder": "錄屏"
+    "screen_recorder": "錄屏",
+    "realtime_subtitles": "即時字幕"
   },
   "field_desc": {
     "video_trimmer": "依畫面或字幕選取片段，合併或分段匯出，保留原始檔案。",
@@ -39,7 +40,8 @@
     "media_converter": "壓縮影片、轉換影音格式、擷取音訊，全程在本機完成，不上傳檔案",
     "audio_recorder": "錄製系統聲音或輸入裝置，也可同時錄製，儲存混音和獨立原軌。",
     "screen_recorder": "錄製螢幕、視窗或框選區域，可帶系統聲音和麥克風，錄完直接裁剪或轉寫。",
-    "subtitle_studio": "本機轉寫音訊影片、AI 翻譯字幕，批次匯出雙語檔案"
+    "subtitle_studio": "本機轉寫音訊影片、AI 翻譯字幕，批次匯出雙語檔案",
+    "realtime_subtitles": "看直播和影片時，把系統聲音即時辨識並翻譯成桌面字幕"
   },
   "chips": {
     "video_trimmer": "關鍵影格 · 依文字選段",
@@ -58,7 +60,9 @@
     "local_batch_formats": "批次 · SRT/LRC",
     "studio_transcription": "本機轉寫",
     "studio_translation": "AI 翻譯",
-    "studio_formats": "SRT · VTT · ASS · SSA · SBV · LRC"
+    "studio_formats": "SRT · VTT · ASS · SSA · SBV · LRC",
+    "realtime_subtitles_window": "桌面置頂 · 雙語",
+    "realtime_subtitles_cloud": "雲端辨識 · 需 API Key"
   },
   "catalog": {
     "intro": "讓靈感更自由，用好工具，完成更好的作品。",

@@ -5,13 +5,15 @@ import { BookOpenText, Sparkles } from "lucide-react";
 import { useReducedMotionPreference } from "@/hooks/use-reduced-motion";
 import { TemplateMenuButton } from "@/pages/HomeAgent/components/PromptTemplates";
 import { TOOL_META, isAudioRecorderSupported, isMediaConverterSupported } from "./_shared/toolMeta";
+import { isRealtimeSupported } from "./Subtitle/RealtimeSubtitles/labels";
 import { FeaturedToolCard, type FeaturedKind } from "./FeaturedToolCard";
 import { ToolTile, type ToolTileItem } from "./ToolTile";
 import "./tools.css";
 
 /**
  * The two AI tools come first, as wide tiles; the three single-purpose tools follow. On a wide window the
- * five fill two rows exactly (2 + 3), on a medium one the first spans the row and the rest pair up.
+ * five fill two rows exactly (2 + 3), on a medium one the first spans the row and the rest pair up. Where realtime
+ * subtitles run there are six, in pairs.
  */
 const CLASSIC_TOOLS: (ToolTileItem & { span: string })[] = [
   { id: "translator", titleKey: "tools:fields.subtitle_translator", descKey: "tools:field_desc.subtitle_translator",
@@ -25,6 +27,16 @@ const CLASSIC_TOOLS: (ToolTileItem & { span: string })[] = [
   { id: "nameTranslator", titleKey: "tools:fields.name_translator", descKey: "tools:field_desc.name_translator",
     chips: ["tools:chips.name_translator_files", "tools:chips.name_translator_safe"], translateChips: true, templateId: "bilingual_names", span: "lg:col-span-2" },
 ];
+
+const REALTIME_TOOL: ToolTileItem = {
+  id: "realtimeSubtitles", titleKey: "tools:fields.realtime_subtitles", descKey: "tools:field_desc.realtime_subtitles",
+  chips: ["tools:chips.realtime_subtitles_window", "tools:chips.realtime_subtitles_cloud"], translateChips: true,
+};
+function classicTools(): (ToolTileItem & { span: string })[] {
+  if (!isRealtimeSupported()) return CLASSIC_TOOLS;
+  const [translator, transcriber, ...others] = CLASSIC_TOOLS;
+  return [translator, transcriber, REALTIME_TOOL, ...others].map(item => ({ ...item, span: "lg:col-span-3" }));
+}
 
 const EXPERIMENTAL_TOOLS: ToolTileItem[] = [
   { id: "textTranslator", titleKey: "tools:fields.text_translator", descKey: "tools:field_desc.text_translator",
@@ -89,7 +101,8 @@ const Tools: React.FC = () => {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotionPreference();
   const mediaTools = MEDIA_TOOLS.filter(mediaToolSupported);
-  const toolCount = CLASSIC_TOOLS.length + mediaTools.length + EXPERIMENTAL_TOOLS.length + FEATURED_TOOLS.length;
+  const classic = classicTools();
+  const toolCount = classic.length + mediaTools.length + EXPERIMENTAL_TOOLS.length + FEATURED_TOOLS.length;
   return (
     <main className="tools-catalog mx-auto max-w-7xl px-4 pb-[104px] pt-5 sm:px-8" data-testid="tools-catalog">
       <motion.header className="tools-header" initial={reduceMotion ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
@@ -113,10 +126,10 @@ const Tools: React.FC = () => {
       </section>
 
       <section className="mt-10" aria-labelledby="classic-tools-title" aria-describedby="classic-tools-title-description">
-        <SectionHeading id="classic-tools-title" testId="tools-classic-heading" title={t("tools:catalog.classic")} count={CLASSIC_TOOLS.length}
+        <SectionHeading id="classic-tools-title" testId="tools-classic-heading" title={t("tools:catalog.classic")} count={classic.length}
           description={t("tools:catalog.classic_description")} />
         <div data-testid="tools-classic-grid" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          {CLASSIC_TOOLS.map((item, index) => <ToolTile key={item.id} item={item} index={index} className={item.span} />)}
+          {classic.map((item, index) => <ToolTile key={item.id} item={item} index={index} className={item.span} />)}
         </div>
       </section>
 
@@ -124,7 +137,7 @@ const Tools: React.FC = () => {
         <SectionHeading id="media-tools-title" testId="tools-media-heading" title={t("tools:catalog.media")} count={mediaTools.length}
           description={t("tools:catalog.media_description")} />
         <div data-testid="tools-media-grid" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          {mediaTools.map((item, index) => <ToolTile key={item.id} item={item} index={CLASSIC_TOOLS.length + index} className="lg:col-span-3" />)}
+          {mediaTools.map((item, index) => <ToolTile key={item.id} item={item} index={classic.length + index} className="lg:col-span-3" />)}
         </div>
       </section>}
 
@@ -132,7 +145,7 @@ const Tools: React.FC = () => {
         <SectionHeading id="experimental-tools-title" testId="tools-experimental-heading" title={t("tools:catalog.experimental")} count={EXPERIMENTAL_TOOLS.length}
           description={t("tools:catalog.experimental_description")} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          {EXPERIMENTAL_TOOLS.map((item, index) => <ToolTile key={item.id} item={item} index={CLASSIC_TOOLS.length + mediaTools.length + index} className="lg:col-span-3" beta />)}
+          {EXPERIMENTAL_TOOLS.map((item, index) => <ToolTile key={item.id} item={item} index={classic.length + mediaTools.length + index} className="lg:col-span-3" beta />)}
         </div>
       </section>
     </main>

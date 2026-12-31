@@ -38,6 +38,12 @@
     body.dataset.filled = String(lines.childElementCount > 0 || hint !== '');
   }
 
+  /** An earlier sentence is shown whole or not at all. */
+  function fit() {
+    var nodes = Array.from(lines.children).filter(function (node) { return !node.classList.contains('leaving'); });
+    nodes.forEach(function (node, index) { node.classList.toggle('hidden', index < nodes.length - 1 && node.offsetTop < 6); });
+  }
+
   function draw(next) {
     if (next.phase === 'running' && (!view || view.phase !== 'running')) runningSince = Date.now();
     view = next;
@@ -48,6 +54,8 @@
     var now = Date.now(), units = view.units.slice(-SHOWN), ids = new Set(units.map(function (unit) { return unit.id; }));
     Array.from(shown.keys()).forEach(function (id) { if (!ids.has(id)) remove(id); });
     Array.from(over.keys()).forEach(function (id) { if (!ids.has(id)) over.delete(id); });
+    // What is being read stays bright until the next sentence can be read as well.
+    var readable = units.reduce(function (last, unit, index) { return unit.status !== 'partial' && textOf(unit).main && textOf(unit).mainKind !== 'wait' ? index : last; }, -1);
     units.forEach(function (unit, index) {
       var text = textOf(unit), all = text.main + '\n' + text.second, entry = shown.get(unit.id);
       if (!all.trim()) return;
@@ -62,7 +70,7 @@
         lines.append(node);
       }
       entry.node.dataset.status = unit.status;
-      entry.node.classList.toggle('earlier', index < units.length - 1);
+      entry.node.classList.toggle('earlier', index < readable);
       entry.main.className = 'main ' + text.mainKind;
       entry.second.className = 'second source';
       put(entry.main, text.main);
@@ -79,8 +87,10 @@
       button.disabled = action === 'pause' && busy || action === 'stop' && view.phase === 'stopping';
     });
     mark();
+    fit();
   }
 
+  addEventListener('resize', fit);
   bridge.onView(draw);
   setInterval(function () {
     if (!view) return;

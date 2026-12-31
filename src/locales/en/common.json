@@ -10,7 +10,8 @@
       "translator": "Subtitle AI Translation",
       "converter": "Subtitle Format Converter",
       "extractor": "Language Extraction",
-      "local_transcriber": "Local Subtitle Transcriber"
+      "local_transcriber": "Local Subtitle Transcriber",
+      "realtime": "Realtime Subtitles"
     },
     "rename": {
       "name_translator": "File/Folder Name Translation"

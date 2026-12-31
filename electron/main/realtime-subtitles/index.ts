@@ -113,7 +113,8 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
     power: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
     now: () => performance.now(), epoch: () => Date.now(), newId: () => randomUUID(),
     surroundings: () => ({ connections: connections.list(), canSaveKey: connections.canSave, overlay: overlay.style, lockShortcut: shortcut ? LOCK_SHORTCUT : null }),
-    emitStatus: status => { follow(status); send(REALTIME_EVENTS.status, status); },
+    // Following the session changes the shortcut the status speaks of.
+    emitStatus: status => { follow(status); send(REALTIME_EVENTS.status, { ...status, lockShortcut: shortcut ? LOCK_SHORTCUT : null }); },
     emitCues: event => { follow(service.status()); send(REALTIME_EVENTS.cues, event); },
     log,
   });

@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import RecorderCapsule from "./recorder/RecorderCapsule";
+import RealtimeSubtitlesCapsule from "./recorder/RealtimeSubtitlesCapsule";
 import ScreenRecorderCapsule from "./recorder/ScreenRecorderCapsule";
 import NotificationCenter from "./notification-center/NotificationCenter";
 
@@ -38,6 +39,7 @@ function AppTitleBar() {
       {/* Top right, away from the centred name and its Windows hover buttons; the notification center grows downwards into a panel.
           The 28px capsule is centred in the 40px bar (6px above and below), so the right inset is 6px too. */}
       <div className="absolute right-1.5 top-1.5 flex items-center gap-1.5">
+        <RealtimeSubtitlesCapsule />
         <ScreenRecorderCapsule />
         <RecorderCapsule />
         <NotificationCenter />

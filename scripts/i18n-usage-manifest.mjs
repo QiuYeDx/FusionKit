@@ -175,6 +175,7 @@ export const I18N_USAGE_MANIFEST = [
       "tools:fields.audio_editor",
       "tools:fields.audio_recorder",
       "tools:fields.screen_recorder",
+      "tools:fields.realtime_subtitles",
     ],
   },
   {
@@ -191,6 +192,7 @@ export const I18N_USAGE_MANIFEST = [
       "tools:field_desc.audio_editor",
       "tools:field_desc.audio_recorder",
       "tools:field_desc.screen_recorder",
+      "tools:field_desc.realtime_subtitles",
     ],
   },
   {
@@ -211,6 +213,8 @@ export const I18N_USAGE_MANIFEST = [
       "tools:chips.audio_recorder_formats",
       "tools:chips.screen_recorder_source",
       "tools:chips.screen_recorder_sound",
+      "tools:chips.realtime_subtitles_window",
+      "tools:chips.realtime_subtitles_cloud",
     ],
   },
   {
@@ -224,6 +228,7 @@ export const I18N_USAGE_MANIFEST = [
       "common:menu.subtitle.translator",
       "common:menu.subtitle.converter",
       "common:menu.subtitle.extractor",
+      "common:menu.subtitle.realtime",
       "common:menu.rename.name_translator",
       "common:menu.text.translator",
       "common:menu.media.converter",

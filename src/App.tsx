@@ -22,6 +22,7 @@ import TranslationKnowledge from "./pages/TranslationKnowledge";
 import SubtitleConverter from "./pages/Tools/Subtitle/SubtitleConverter";
 import SubtitleLanguageExtractor from "./pages/Tools/Subtitle/SubtitleLanguageExtractor";
 import LocalSubtitleTranscriber from "./pages/Tools/Subtitle/LocalSubtitleTranscriber";
+import RealtimeSubtitles from "./pages/Tools/Subtitle/RealtimeSubtitles";
 import NameTranslator from "./pages/Tools/Rename/NameTranslator";
 import LongTextTranslator from "./pages/Tools/Text/LongTextTranslator";
 import MediaConverter from "./pages/Tools/Media/MediaConverter";
@@ -37,7 +38,7 @@ import Update from "@/components/update";
 import WelcomeWizard from "@/components/onboarding/WelcomeWizard";
 import { VcRuntimePageNotice } from "@/components/system-setup/VcRuntimeNotice";
 import LocalSubtitleOverwriteRecoveryPrompt from "@/components/local-subtitle/LocalSubtitleOverwriteRecoveryPrompt";
-import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, SCREEN_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, SCREEN_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE, REALTIME_SUBTITLES_ROUTE } from "@/constants/router";
 import { ToolFileDropScope } from "@/pages/Tools/_shared/ui/ToolFileDropScope";
 
 
@@ -161,6 +162,7 @@ function App() {
                     </>
                   }
                 />
+                <Route path={REALTIME_SUBTITLES_ROUTE} element={<RealtimeSubtitles />} />
                 <Route
                   path="/tools/rename/name-translator"
                   element={<NameTranslator />}

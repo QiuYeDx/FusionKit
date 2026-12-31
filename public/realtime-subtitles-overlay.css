@@ -11,8 +11,8 @@ body { color: #fff; font: 28px/1.35 system-ui, "PingFang SC", "Microsoft YaHei U
 #lines { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.3em; padding: 10px 28px 12px; overflow: hidden; text-align: center;
   mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
 .unit { flex: none; max-width: 100%; transition: opacity 0.35s ease-out; }
-.unit.leaving { opacity: 0; }
-.unit.earlier { opacity: 0.62; }
+.unit.leaving, .unit.hidden { opacity: 0; }
+.unit.earlier:not(.leaving, .hidden) { opacity: 0.62; }
 .unit p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; text-shadow: 0 1px 2px rgb(0 0 0 / 0.9), 0 0 6px rgb(0 0 0 / 0.55); }
 .unit .main { font-weight: 600; }
 .unit .second { font-size: 0.68em; line-height: 1.4; color: rgb(255 255 255 / 0.8); }

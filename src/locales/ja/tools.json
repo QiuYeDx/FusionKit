@@ -25,7 +25,8 @@
     "text_translator": "長文翻訳",
     "media_converter": "音声・動画変換",
     "audio_recorder": "録音",
-    "screen_recorder": "画面録画"
+    "screen_recorder": "画面録画",
+    "realtime_subtitles": "リアルタイム字幕"
   },
   "field_desc": {
     "video_trimmer": "映像や字幕から範囲を選び、元動画を残して結合または分割して書き出します。",
@@ -39,7 +40,8 @@
     "media_converter": "動画の圧縮、音声・動画の形式変換、音声の抽出をこのパソコン上で行います。ファイルはアップロードされません",
     "audio_recorder": "システム音声とマイクなどの入力を個別または同時に録音し、ミックスと各音源を保存できます。",
     "screen_recorder": "画面、ウィンドウ、選択範囲をシステム音声やマイクと一緒に録画し、そのままトリミングや文字起こしができます。",
-    "subtitle_studio": "音声・動画の文字起こし、AI 字幕翻訳、対訳字幕の一括出力"
+    "subtitle_studio": "音声・動画の文字起こし、AI 字幕翻訳、対訳字幕の一括出力",
+    "realtime_subtitles": "配信や動画の音声をその場で認識・翻訳し、デスクトップに字幕を表示"
   },
   "chips": {
     "video_trimmer": "キーフレーム・字幕選択",
@@ -58,7 +60,9 @@
     "local_batch_formats": "一括 · SRT/LRC",
     "studio_transcription": "ローカル文字起こし",
     "studio_translation": "AI 翻訳",
-    "studio_formats": "SRT · VTT · ASS · SSA · SBV · LRC"
+    "studio_formats": "SRT · VTT · ASS · SSA · SBV · LRC",
+    "realtime_subtitles_window": "デスクトップ表示 · 2 言語",
+    "realtime_subtitles_cloud": "クラウド認識 · 要 API キー"
   },
   "catalog": {
     "intro": "便利なツールで、ひらめきをもっと自由に。",

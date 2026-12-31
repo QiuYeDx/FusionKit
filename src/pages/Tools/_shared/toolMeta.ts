@@ -12,8 +12,9 @@ import {
   MonitorDot,
   Scissors,
   Film,
+  MessageSquareText,
 } from "lucide-react";
-import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, SCREEN_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE } from "@/constants/router";
+import { VIDEO_TRIMMER_ROUTE, AUDIO_EDITOR_ROUTE, AUDIO_RECORDER_ROUTE, SCREEN_RECORDER_ROUTE, LOCAL_SUBTITLE_TRANSCRIBER_ROUTE, MEDIA_CONVERTER_ROUTE, REALTIME_SUBTITLES_ROUTE } from "@/constants/router";
 
 export type ToolKey =
   | "translationKnowledge"
@@ -22,6 +23,7 @@ export type ToolKey =
   | "converter"
   | "extractor"
   | "localSubtitleTranscriber"
+  | "realtimeSubtitles"
   | "nameTranslator"
   | "textTranslator"
   | "mediaConverter"
@@ -88,6 +90,14 @@ export const TOOL_META: Record<ToolKey, ToolMeta> = {
     category: "subtitle",
     status: "stable",
     route: LOCAL_SUBTITLE_TRANSCRIBER_ROUTE,
+  },
+  realtimeSubtitles: {
+    id: "realtimeSubtitles",
+    toneVar: "--tool-text",
+    icon: MessageSquareText,
+    category: "subtitle",
+    status: "stable",
+    route: REALTIME_SUBTITLES_ROUTE,
   },
   nameTranslator: {
     id: "nameTranslator",
