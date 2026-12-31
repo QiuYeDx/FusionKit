@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var bridge = window.screenControls;
-  var clock = document.getElementById('clock');
+  var clock = document.getElementById('clock'), rate = document.getElementById('rate');
   var pause = document.getElementById('pause'), mute = document.getElementById('mute'), stop = document.getElementById('stop');
   function name(button, text) { if (button.title !== text) { button.title = text; button.setAttribute('aria-label', text); } }
   bridge.onState(function (state) {
@@ -10,6 +10,8 @@
     document.body.dataset.phase = state.phase;
     document.body.dataset.muted = String(state.muted === true);
     clock.textContent = state.clock;
+    rate.textContent = state.rate ? state.rate.fps + ' fps' : '';
+    rate.dataset.slow = String(!!state.rate && state.rate.slow);
     pause.hidden = waiting;
     mute.hidden = waiting || state.muted === null;
     pause.disabled = mute.disabled = stop.disabled = busy;

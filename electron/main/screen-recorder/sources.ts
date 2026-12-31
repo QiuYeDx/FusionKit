@@ -16,19 +16,20 @@ export class ScreenSources {
   readonly #known = new Map<string, { source: ScreenSource; displayId: string }>();
   constructor(private readonly options: { synthetic: boolean; ownWindowId: () => string | null }) {}
 
-  async list(kind: Kind): Promise<ScreenSource[]> {
+  /** Without pictures the list is there sooner. */
+  async list(kind: Kind, pictures = true): Promise<ScreenSource[]> {
     const found = this.options.synthetic
       ? SYNTHETIC.filter(source => source.kind === kind).map(source => ({ source, displayId: String(screen.getPrimaryDisplay().id) }))
-      : await this.#read(kind);
+      : await this.#read(kind, pictures);
     for (const [id, { source }] of this.#known) if (source.kind === kind) this.#known.delete(id);
     for (const entry of found) this.#known.set(entry.source.id, entry);
     return found.map(entry => entry.source);
   }
 
-  async #read(kind: Kind) {
+  async #read(kind: Kind, pictures: boolean) {
     const own = this.options.ownWindowId();
     const displays = new Map(screen.getAllDisplays().map(display => [String(display.id), display]));
-    const sources = await desktopCapturer.getSources({ types: [kind], thumbnailSize: THUMBNAIL, fetchWindowIcons: kind === 'window' });
+    const sources = await desktopCapturer.getSources({ types: [kind], thumbnailSize: pictures ? THUMBNAIL : { width: 0, height: 0 }, fetchWindowIcons: pictures && kind === 'window' });
     return sources.filter(({ id, name }) => id !== own && (kind === 'screen' || name.trim())).map(({ id, name, thumbnail, appIcon, display_id: displayId }) => {
       const display = kind === 'screen' ? displays.get(displayId) : undefined;
       return { displayId, source: {

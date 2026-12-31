@@ -220,6 +220,84 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
     } finally { await media.close(); }
   }, 90_000);
 
+  it('starts by its key, follows the sound to another output and says how often the picture changes', async () => {
+    const root = await createTestRun(path.resolve('test-results/screen-recorder'), 'key-');
+    const media = await open(root);
+    try {
+      const { page, app, output } = media;
+      await chooseOutput(page);
+      for (const id of ['screen-minimize', 'screen-fps-60', 'screen-quality-game']) await page.locator(`[data-testid=${id}]`).click();
+      const key = page.locator('[data-testid=screen-start-key-key]');
+      const shown = process.platform === 'darwin' ? '⌃⌥⇧F9' : 'Ctrl + Alt + Shift + F9';
+      // The system's keyboard is not touched: what is registered is kept here and called.
+      await app.evaluate(({ globalShortcut }) => {
+        const keys = (globalThis as any).__screenKeys = new Map<string, () => void>();
+        globalShortcut.register = ((accelerator: string, run: () => void) => { keys.set(accelerator, run); return true; }) as typeof globalShortcut.register;
+        globalShortcut.unregister = ((accelerator: string) => { keys.delete(accelerator); }) as typeof globalShortcut.unregister;
+      });
+      const held = () => app.evaluate(() => [...(globalThis as any).__screenKeys.keys()] as string[]);
+      const press = () => app.evaluate(() => { (globalThis as any).__screenKeys.get('Ctrl+Alt+Shift+F9')(); });
+      // The keys that stop a recording cannot start one.
+      await key.click();
+      await page.keyboard.press('Control+Alt+Shift+S');
+      await page.locator('[data-sonner-toast]').filter({ hasText: '已用于停止或暂停录屏' }).waitFor();
+      await key.click();
+      expect(await held()).toEqual([]);
+      await page.keyboard.press('Control+Alt+Shift+F9');
+      await page.locator('[data-testid=screen-start-key][data-status=active]').waitFor();
+      expect(await key.innerText()).toBe(shown);
+      expect(await held()).toEqual(['Ctrl+Alt+Shift+F9']);
+      await page.locator('[data-testid=screen-games]').scrollIntoViewIfNeeded();
+      await settle(page);
+      await shoot(page, root, 'games');
+
+      // A window that was never chosen is not replaced by something else.
+      await page.locator('[data-testid=screen-mode-window]').click();
+      await page.locator('[data-testid=screen-source]').filter({ hasText: 'Test window' }).waitFor();
+      await openRoute(page, '/tools');
+      await press();
+      await page.locator('[data-sonner-toast]').filter({ hasText: '还没有选好录制内容' }).waitFor();
+      await openRoute(page, ROUTE);
+      // A window, because the bar has no place beside a whole screen on a Mac with one display.
+      await page.locator('[data-testid=screen-source]').click();
+      await page.locator('[data-testid=screen-source][aria-checked=true]').waitFor();
+
+      // From any page, and without the countdown of the settings.
+      await openRoute(page, '/tools');
+      await press();
+      await page.locator('[data-testid=titlebar-screen]').waitFor();
+      await openRoute(page, ROUTE);
+      await phase(page, 'recording');
+      await page.waitForTimeout(2500);
+      const heard = await app.evaluate(async ({ BrowserWindow }) => {
+        const host = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('screen-recorder-host'))!;
+        return host.webContents.executeJavaScript("navigator.mediaDevices.dispatchEvent(new Event('devicechange'))");
+      });
+      expect(heard).toBe(true);
+      // The test picture has 30 frames a second, half of what was asked for.
+      await page.locator('[data-testid=screen-capture-slow]').waitFor();
+      expect(await page.locator('[data-testid=screen-captured-fps]').innerText()).toMatch(/实际 (2[6-9]|3[0-3]) fps/);
+      const bar = await controlsOf(media);
+      await bar.locator('#rate[data-slow=true]').waitFor();
+      await bar.screenshot({ path: path.join(root, 'bar-slow.png'), omitBackground: true });
+      await page.locator('[data-testid=screen-panel]').scrollIntoViewIfNeeded();
+      await shoot(page, root, 'capture-slow');
+      await page.waitForTimeout(5500);
+      await press();
+      await phase(page, 'recording');
+      await page.locator('[data-testid=screen-stop]').click();
+      await page.locator('[data-testid=screen-item][data-status=done]').filter({ hasText: '画面更新比所选帧率慢' }).waitFor();
+      const file = path.join(output, (await readdir(output))[0]);
+      const { video, audio } = await probe(file);
+      console.log('[screen e2e] key', JSON.stringify({ video, audio }), '440 Hz', await tone(file, 440), '660 Hz', await tone(file, 660));
+      expect(Math.abs(video.seconds - audio!.seconds)).toBeLessThan(0.25);
+      // Both outputs are heard, one after the other.
+      expect(await tone(file, 440)).toBeGreaterThan(-35);
+      expect(await tone(file, 660)).toBeGreaterThan(-35);
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 90_000);
+
   it.each(['en', 'ja'] as const)('fits the smallest window in %s, dark', async language => {
     const root = await createTestRun(path.resolve('test-results/screen-recorder'), `narrow-${language}-`);
     const media = await open(root);

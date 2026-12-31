@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RotateCcw, Settings2 } from "lucide-react";
+import { Gamepad2, RotateCcw, Settings2 } from "lucide-react";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { COUNTDOWNS, FRAME_RATES, QUALITIES, RESOLUTIONS, STOP_AFTER, type Countdown, type FrameRate, type InputDevice, type ScreenSnapshot, type StopAfter } from "@/screen-recorder/contract";
+import { COUNTDOWNS, FRAME_RATES, QUALITIES, RESOLUTIONS, STOP_AFTER, type Countdown, type FrameRate, isRecordingKey, type InputDevice, type ScreenSnapshot, type StopAfter } from "@/screen-recorder/contract";
 import { screenErrorCodeOf, type ScreenRecorderController } from "@/services/screen-recorder/controller";
-import { useScreenRecorderPreferences } from "@/store/tools/media/useScreenRecorderPreferences";
+import { useScreenChoice, useScreenRecorderPreferences } from "@/store/tools/media/useScreenRecorderPreferences";
 import { showToast } from "@/utils/toast";
 import { ToolConfigDivider } from "../../_shared/ui/ToolConfigDivider";
 import { ToolConfigPanel } from "../../_shared/ui/ToolConfigPanel";
@@ -15,7 +15,8 @@ import { ToolField } from "../../_shared/ui/ToolField";
 import { ToolOutputPathPicker } from "../../_shared/ui/ToolOutputPathPicker";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 import { ToolSwitchRow } from "../../_shared/ui/ToolSwitchRow";
-import { ERROR_LABELS, isMac, QUALITY_LABELS, RESOLUTION_LABELS } from "./labels";
+import { ShortcutField } from "../AudioRecorder/ShortcutField";
+import { ERROR_LABELS, isMac, isWindows, QUALITY_LABELS, RESOLUTION_LABELS } from "./labels";
 
 /** The settings of the next recording; one that runs keeps those it began with. */
 export function ScreenRecorderSettings({ snapshot, controller }: { snapshot: ScreenSnapshot | null; controller: ScreenRecorderController }) {
@@ -61,7 +62,7 @@ export function ScreenRecorderSettings({ snapshot, controller }: { snapshot: Scr
         <ToolRadioButtonGroup value={String(preferences.fps)} ariaLabel={t("settings.fps")} disabled={locked} onValueChange={value => set({ fps: Number(value) as FrameRate })}
           options={FRAME_RATES.map(value => ({ value: String(value), label: String(value), testId: "screen-fps-" + value }))} />
       </ToolField>
-      <ToolField label={t("settings.quality")}>
+      <ToolField label={t("settings.quality")} hint={t("settings.quality_hint")}>
         <ToolRadioButtonGroup value={preferences.quality} ariaLabel={t("settings.quality")} disabled={locked} onValueChange={quality => set({ quality })}
           options={QUALITIES.map(value => ({ value, label: t(QUALITY_LABELS[value]), testId: "screen-quality-" + value }))} />
       </ToolField>
@@ -89,5 +90,28 @@ export function ScreenRecorderSettings({ snapshot, controller }: { snapshot: Scr
         checked={preferences.minimize} disabled={locked} onCheckedChange={minimize => set({ minimize })} />
       {locked && <p className="text-[11px] leading-relaxed text-muted-foreground">{t("settings.locked")}</p>}
     </ToolConfigPanel>
+    <GamesPanel snapshot={snapshot} />
   </div>;
+}
+
+/** What helps with games and films: a key that starts the recording from inside them, and what to know before. */
+function GamesPanel({ snapshot }: { snapshot: ScreenSnapshot | null }) {
+  const { t } = useTranslation("screen");
+  const { startKey, set } = useScreenRecorderPreferences();
+  const known = snapshot?.shortcuts.start;
+  // Between a change and the answer of the main process nothing is known yet.
+  const status = !startKey || known?.accelerator !== startKey ? "inactive" : known.active ? "active" : "unavailable";
+  const change = (accelerator: string | null) => {
+    if (accelerator && isRecordingKey(accelerator)) showToast(t("games.key_taken"), "error");
+    else set({ startKey: accelerator });
+  };
+  const tips = [isWindows() && t("games.tip_borderless"), t("games.tip_settings"), t("games.tip_protected"), t("games.tip_hdr")].filter(Boolean);
+  return <div data-testid="screen-games" className="mt-3"><ToolConfigPanel icon={Gamepad2} title={t("games.title")}>
+    <div className="flex flex-col gap-1.5">
+      <ShortcutField testId="screen-start-key" label={t("record.start")} binding={{ accelerator: startKey, status }} hold={typingKey => useScreenChoice.setState({ typingKey })} change={change} />
+      <p className="text-[11px] leading-relaxed text-muted-foreground">{t("games.key_hint")}</p>
+    </div>
+    <ToolConfigDivider />
+    <ul className="flex list-disc flex-col gap-1.5 pl-4 text-[11px] leading-relaxed text-muted-foreground marker:text-muted-foreground/50">{tips.map(tip => <li key={String(tip)}>{tip}</li>)}</ul>
+  </ToolConfigPanel></div>;
 }

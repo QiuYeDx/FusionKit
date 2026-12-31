@@ -1,14 +1,10 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { z } from 'zod';
-import { inputIdSchema } from '@/audio-recorder/contract';
-import { COUNTDOWNS, FRAME_RATES, QUALITIES, regionSchema, RESOLUTIONS, STOP_AFTER } from '@/screen-recorder/contract';
+import { acceleratorSchema, inputIdSchema } from '@/audio-recorder/contract';
+import { CAPTURE_MODES, COUNTDOWNS, DEFAULT_START_KEY, FRAME_RATES, framedRegionSchema, isRecordingKey, QUALITIES, RESOLUTIONS, STOP_AFTER, type ScreenSource } from '@/screen-recorder/contract';
 
 export const SCREEN_RECORDER_PREFERENCES_KEY = 'fusionkit.screen-recorder.preferences.v1';
-
-/** What is recorded: a whole screen, one window, or a part of a screen. */
-export const CAPTURE_MODES = ['screen', 'window', 'region'] as const;
-export type CaptureMode = (typeof CAPTURE_MODES)[number];
 
 /** Each field falls back alone, so that one bad value does not cost the others. The source itself is not kept: its id ends with the session. */
 const preferencesSchema = z.object({
@@ -23,8 +19,10 @@ const preferencesSchema = z.object({
   minimize: z.boolean().catch(true),
   controls: z.boolean().catch(true),
   stopAfter: z.literal(STOP_AFTER).catch(0),
-  /** The last frame, with the screen it was drawn on: ids change, the name and the size say whether it is the same one. */
-  region: z.object({ screen: z.string().max(300), width: z.number().int().positive(), height: z.number().int().positive(), frame: regionSchema }).nullable().catch(null),
+  /** The last frame. */
+  region: framedRegionSchema.nullable().catch(null),
+  /** Starts a recording from any program; null: no key. */
+  startKey: acceleratorSchema.refine(key => !isRecordingKey(key)).nullable().catch(DEFAULT_START_KEY),
 });
 export type ScreenRecorderPreferences = z.infer<typeof preferencesSchema>;
 export const sanitizeScreenPreferences = (value: unknown): ScreenRecorderPreferences => preferencesSchema.parse(typeof value === 'object' && value !== null ? value : {});
@@ -46,3 +44,6 @@ export const useScreenRecorderPreferences = create<ScreenRecorderPreferencesStat
     merge: (persisted, current) => ({ ...current, ...sanitizeScreenPreferences(persisted) }),
   },
 ));
+
+/** For as long as the application runs: what was chosen last, and whether a new start key is being typed (the old one rests meanwhile). */
+export const useScreenChoice = create<{ chosen: Partial<Record<ScreenSource['kind'], string>>; typingKey: boolean }>()(() => ({ chosen: {}, typingKey: false }));

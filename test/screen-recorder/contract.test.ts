@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { controlsClock, menuEntries, placeControls, recordedArea, type ControlsState } from '../../electron/main/screen-recorder/controls';
+import { controlsClock, controlsRate, menuEntries, placeControls, recordedArea, type ControlsState } from '../../electron/main/screen-recorder/controls';
 import { captureErrorCode } from '../../electron/main/screen-recorder/host';
 import { regionOnDisplay, regionOnOverlay } from '../../electron/main/screen-recorder/region';
 import { saveArgs } from '../../electron/main/screen-recorder/save';
 import { assertLegacyScreenRecorderChannelAllowed, createScreenRecorderApi } from '../../electron/preload/screen-recorder-api';
 import { SCREEN_CONTROLS_CHANNELS, SCREEN_HOST_CHANNELS, SCREEN_METHODS, SCREEN_REGION_CHANNELS } from '../../src/screen-recorder/channels';
-import { outputSize, screenStartSchema, videoBitsPerSecond, type ScreenStart } from '../../src/screen-recorder/contract';
+import { DEFAULT_START_KEY, MAX_VIDEO_BITS, outputSize, quickStartSchema, SCREEN_SHORTCUTS, screenStartSchema, videoBitsPerSecond, type ScreenStart } from '../../src/screen-recorder/contract';
 import { sanitizeScreenPreferences } from '../../src/store/tools/media/useScreenRecorderPreferences';
 
 const start: ScreenStart = { sourceId: 'screen:1:0', region: null, systemSound: true, microphoneId: null, resolution: 'source', fps: 30, quality: 'standard', countdown: 3, minimize: true, stopAfter: 0, controls: null, namePrefix: '录屏' };
@@ -30,7 +30,9 @@ describe('screen recorder contract', () => {
     expect(videoBitsPerSecond(full, 60, 'standard')).toBeGreaterThan(videoBitsPerSecond(full, 30, 'standard'));
     expect(videoBitsPerSecond(full, 60, 'standard')).toBeLessThan(videoBitsPerSecond(full, 30, 'standard') * 2);
     expect(videoBitsPerSecond({ width: 100, height: 100 }, 15, 'small')).toBe(1e6);
-    expect(videoBitsPerSecond({ width: 3840, height: 2160 }, 60, 'high')).toBeLessThanOrEqual(50e6);
+    expect(videoBitsPerSecond({ width: 3840, height: 2160 }, 60, 'game')).toBeLessThanOrEqual(MAX_VIDEO_BITS);
+    // At least what YouTube asks of an upload, for fast motion.
+    for (const [width, height, fps, wanted] of [[1920, 1080, 60, 12e6], [2560, 1440, 60, 24e6], [3840, 2160, 30, 45e6], [3840, 2160, 60, 68e6]] as const) expect(videoBitsPerSecond({ width, height }, fps, 'game')).toBeGreaterThanOrEqual(wanted);
   });
 
   it('accepts a region only of a screen and only inside it', () => {
@@ -39,6 +41,13 @@ describe('screen recorder contract', () => {
     expect(screenStartSchema.safeParse({ ...start, region, sourceId: 'window:2:0' }).success).toBe(false);
     expect(screenStartSchema.safeParse({ ...start, region: { ...region, x: 0.6 } }).success).toBe(false);
     expect(screenStartSchema.safeParse({ ...start, sourceId: '../etc' }).success).toBe(false);
+  });
+
+  it('takes no start key that already stops or pauses', () => {
+    const { sourceId, region, ...settings } = start;
+    const plan = { key: DEFAULT_START_KEY, mode: 'screen', sourceId, region, settings };
+    expect(quickStartSchema.safeParse(plan).success).toBe(true);
+    for (const key of [...Object.values(SCREEN_SHORTCUTS), 'R']) expect(quickStartSchema.safeParse({ ...plan, key }).success).toBe(false);
   });
 
   it('maps a frame drawn on an overlay that sits lower than its display', () => {
@@ -69,6 +78,7 @@ describe('screen recorder contract', () => {
     const region = { screen: 'Display', width: 100, height: 100, frame: { x: 0, y: 0, width: 0.5, height: 0.5 } };
     expect(sanitizeScreenPreferences({ region, stopAfter: 7 })).toMatchObject({ region, stopAfter: 0, controls: true });
     expect(sanitizeScreenPreferences({ region: { ...region, frame: { ...region.frame, x: 0.9 } } }).region).toBeNull();
+    expect(['Ctrl+F9', null, SCREEN_SHORTCUTS.stop, 'R', undefined].map(startKey => sanitizeScreenPreferences({ startKey }).startKey)).toEqual(['Ctrl+F9', null, DEFAULT_START_KEY, DEFAULT_START_KEY, DEFAULT_START_KEY]);
     expect(sanitizeScreenPreferences(null)).toMatchObject({ mode: 'screen', systemSound: true, microphone: false });
   });
 });
@@ -97,12 +107,18 @@ describe('floating controls', () => {
   });
   it('offer what can be done now', () => {
     const texts = { pause: 'P', resume: 'R', stop: 'S', cancel: 'C', mute: 'M', unmute: 'U', recording: 'r', paused: 'p' };
-    const labels = (change: Partial<ControlsState>) => menuEntries({ phase: 'recording', clock: '', muted: null, texts, ...change }).map(entry => entry.label);
+    const labels = (change: Partial<ControlsState>) => menuEntries({ phase: 'recording', clock: '', muted: null, texts, rate: null, ...change }).map(entry => entry.label);
     expect(labels({})).toEqual(['P', 'S']);
     expect(labels({ phase: 'paused', muted: true })).toEqual(['R', 'U', 'S']);
     expect(labels({ phase: 'countdown', muted: false })).toEqual(['C']);
     expect(labels({ phase: 'stopping' })).toEqual([]);
     expect([controlsClock(0), controlsClock(65_400), controlsClock(3_909_000)]).toEqual(['00:00', '01:05', '1:05:09']);
+  });
+  it('say how many frames there are, but not while the picture stands still', () => {
+    expect(controlsRate({ capturedFps: 58, captureSlow: false, slowedTo: null })).toEqual({ fps: 58, slow: false });
+    expect(controlsRate({ capturedFps: 25, captureSlow: true, slowedTo: null })).toEqual({ fps: 25, slow: true });
+    expect(controlsRate({ capturedFps: 60, captureSlow: false, slowedTo: 30 })).toEqual({ fps: 30, slow: true });
+    for (const capturedFps of [null, 0, 2]) expect(controlsRate({ capturedFps, captureSlow: false, slowedTo: null })).toBeNull();
   });
   it('show last time\'s frame where it was, on an overlay that sits lower than its display', () => {
     const display = { x: 0, y: 0, width: 1000, height: 1000 }, overlay = { x: 0, y: 100, width: 1000, height: 900 };

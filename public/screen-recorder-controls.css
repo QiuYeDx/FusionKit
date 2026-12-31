@@ -6,7 +6,11 @@ body.outline { padding: 0; border: 3px solid rgb(239 68 68 / 0.9); border-radius
 #bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 6px 0 16px; border-radius: 22px; background: rgb(24 24 27 / 0.94);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14) inset, 0 1px 5px rgb(0 0 0 / 0.35); -webkit-app-region: drag; }
 #dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: #ef4444; animation: pulse 1.6s ease-in-out infinite; }
-#clock { flex: 1; padding-left: 6px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#times { display: flex; flex: 1; flex-direction: column; gap: 3px; padding-left: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#clock { font-weight: 600; }
+#rate { font-size: 10px; color: rgb(255 255 255 / 0.65); }
+#rate:empty { display: none; }
+#rate[data-slow="true"] { color: #fbbf24; }
 button { display: grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: 50%; color: #fff; background: transparent; outline: none; -webkit-app-region: no-drag; }
 button:hover { background: rgb(255 255 255 / 0.16); }
 button:active { background: rgb(255 255 255 / 0.26); }

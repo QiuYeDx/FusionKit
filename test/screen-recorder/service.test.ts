@@ -58,7 +58,7 @@ function setup(change: Partial<ServiceDependencies> = {}) {
   const deps: ServiceDependencies = {
     capture, store, window, outputDirectory: () => ({ path: output, isDefault: true }), screenAccess: () => 'granted',
     save: (file, journal, signal) => saveRecording(runtime, file, journal, async () => 1e12, signal),
-    shortcuts: { register: (key, run) => { keys.set(key, run); return true; }, unregister: key => { keys.delete(key); } },
+    startKey: () => ({ accelerator: 'Ctrl+Alt+Shift+R', active: true }), shortcuts: { register: (key, run) => { keys.set(key, run); return true; }, unregister: key => { keys.delete(key); } },
     power: { start: () => 7, stop: vi.fn() }, freeBytes: async () => 1e12, newId: () => `rec-${++count}`, now: () => Date.UTC(2026, 11, 30, 4) + count * 1000,
     sleep: async () => undefined, emit: snapshot => snapshots.push(snapshot), emitProgress: vi.fn(), log: vi.fn(), ...change,
   };
@@ -168,7 +168,7 @@ describe('screen recorder service', () => {
   it('reports a key another program holds', async () => {
     const { service } = setup({ shortcuts: { register: key => key !== SCREEN_SHORTCUTS.stop, unregister: () => undefined } });
     await service.start(request, source, null);
-    expect(service.snapshot().shortcuts).toEqual({ stop: null, pause: SCREEN_SHORTCUTS.pause });
+    expect(service.snapshot().shortcuts).toEqual({ stop: null, pause: SCREEN_SHORTCUTS.pause, start: { accelerator: 'Ctrl+Alt+Shift+R', active: true } });
   });
 
   it('saves what there is when the source ends', async () => {
@@ -203,7 +203,7 @@ describe('screen recorder service', () => {
 
   it('ends by itself at the chosen length, and pauses do not count', async () => {
     const { capture, service, saved } = setup();
-    const progress = (recordedMs: number) => capture.onProgress!({ recordedMs, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null });
+    const progress = (recordedMs: number) => capture.onProgress!({ recordedMs, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null, capturedFps: 30, captureSlow: false });
     await service.start({ ...request, stopAfter: 5 }, source, null);
     expect(service.snapshot().active).toMatchObject({ stopAfterMs: 300_000 });
     progress(299_900);
@@ -221,8 +221,8 @@ describe('screen recorder service', () => {
     runtime.run.mockImplementation(async (tool, args) => { const result = await usual(tool, args); return tool === 'ffprobe' ? { ...result, stdout: lengths(picture) } : result; });
     const record = async (slowedTo: number | null) => {
       await service.start(request, source, null);
-      capture.onProgress!({ recordedMs: 1000, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo });
-      capture.onProgress!({ recordedMs: 2000, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null });
+      capture.onProgress!({ recordedMs: 1000, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo, capturedFps: 30, captureSlow: false });
+      capture.onProgress!({ recordedMs: 2000, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null, capturedFps: 30, captureSlow: false });
       await service.stop();
       const { id, warning, durationMs } = await saved();
       await service.remove(id);
@@ -233,6 +233,24 @@ describe('screen recorder service', () => {
     picture = '4.7';
     expect(await record(null)).toMatchObject({ warning: 'picture_incomplete' });
     expect(await record(30)).toMatchObject({ warning: 'picture_incomplete' });
+  });
+
+  it('mentions a slow capture only when it lasted, and never instead of something graver', async () => {
+    const { capture, service, saved, runtime } = setup();
+    const record = async (slowSeconds: number, seconds: number, slowedTo: number | null = null) => {
+      await service.start(request, source, null);
+      for (let at = 1; at <= seconds; at++) capture.onProgress!({ recordedMs: at * 1000, system: 0, microphone: null, systemLost: false, microphoneLost: false, slowedTo, capturedFps: 20, captureSlow: at <= slowSeconds });
+      await service.stop();
+      const { id, warning } = await saved();
+      await service.remove(id);
+      return warning;
+    };
+    expect(await record(4, 8)).toBeNull();
+    expect(await record(6, 60)).toBeNull();
+    expect(await record(8, 20)).toBe('capture_slow');
+    expect(await record(8, 20, 30)).toBe('frames_reduced');
+    runtime.run.mockRejectedValue(new MediaRuntimeError('runtime_missing', 'none'));
+    expect(await record(8, 20)).toBe('runtime_unavailable');
   });
 
   it('mutes only a microphone that is recorded, and starts the next one open', async () => {

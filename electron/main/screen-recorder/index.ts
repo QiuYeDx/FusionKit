@@ -5,7 +5,7 @@ import { app, dialog, globalShortcut, ipcMain, powerSaveBlocker, screen, shell, 
 import { recorderUnsupportedReason } from '../../../src/audio-recorder/contract';
 import { mediaUrl } from '../../../src/media-editing/media-url';
 import { SCREEN_EVENTS, SCREEN_METHODS, screenChannel } from '../../../src/screen-recorder/channels';
-import { screenRequestSchemas, type InputDevice, type ScreenErrorCode, type ScreenMethod, type ScreenRequest, type ScreenResult, type ScreenSource, type ScreenValues } from '../../../src/screen-recorder/contract';
+import { screenRequestSchemas, type InputDevice, type ScreenErrorCode, type ScreenMethod, type ScreenRequest, type ScreenResult, type ScreenSource, type ScreenStart, type ScreenValues } from '../../../src/screen-recorder/contract';
 import { MAC_AUDIO_PRIVACY_URL } from '../audio-recorder/ipc';
 import { defaultRecordingDirectory, OutputDirectorySetting } from '../audio-recorder/settings';
 import { MediaRuntime } from '../media-converter/engine/runtime';
@@ -15,6 +15,7 @@ import type { LocalSubtitleResourceEnvironment } from '../subtitle-studio/transc
 import { ScreenControls } from './controls';
 import { ScreenRecorderError } from './errors';
 import { ScreenCaptureHost } from './host';
+import { QuickStart } from './quick-start';
 import { pickRegion } from './region';
 import { makePoster, saveRecording } from './save';
 import { ScreenRecorderService } from './service';
@@ -105,11 +106,11 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       minimize: () => { const current = window(); if (!current || current.isMinimized() || !current.isVisible()) return false; current.minimize(); return true; },
       restore: () => { const current = window(); if (current?.isMinimized()) current.restore(); },
     },
-    shortcuts: globalShortcut,
+    shortcuts: globalShortcut, startKey: () => quickStart.state(),
     power: { start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
     newId: randomUUID, now: () => Date.now(), sleep: milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
     emit: snapshot => { controls.follow(snapshot); send(SCREEN_EVENTS.changed, snapshot); },
-    emitProgress: progress => { controls.progress(progress.recordedMs); send(SCREEN_EVENTS.progress, progress); }, log,
+    emitProgress: progress => { controls.progress(progress); send(SCREEN_EVENTS.progress, progress); }, log,
   });
 
   const ready = settings.load().then(() => service.initialize()).catch(error => log('The screen recorder could not get ready.', error));
@@ -137,6 +138,25 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
     return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   };
   const requireAccess = () => { if (access() !== 'granted') throw new ScreenRecorderError('screen_denied', 'macOS has not allowed screen recording.'); };
+
+  const start = async (request: ScreenStart) => {
+    requireAccess();
+    if (choosing) throw new ScreenRecorderError('busy', 'A region is being chosen.');
+    const source = sources.get(request.sourceId);
+    const microphone = request.microphoneId === null ? null : microphones.find(device => device.id === request.microphoneId)?.label ?? '';
+    if (!service.busy) controls.prepare({ kind: source.kind, region: request.region, texts: request.controls, display: displayOf(source) });
+    await service.start(request, { id: source.id, name: source.name }, microphone);
+  };
+  const quickStart = new QuickStart({
+    shortcuts: globalShortcut, busy: () => service.busy || choosing, start, log,
+    list: async kind => { requireAccess(); return sources.list(kind, false); },
+    atCursor: screens => {
+      const { id } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      return screens.find(source => { try { return sources.display(source.id).id === id; } catch { return false; } });
+    },
+    focused: () => window()?.isFocused() ?? false,
+    refused: code => send(SCREEN_EVENTS.refused, code),
+  });
 
   const handlers: Handlers = {
     getSnapshot: async () => { await service.refresh(); return service.snapshot(); },
@@ -167,15 +187,8 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       await shell.openExternal(MAC_AUDIO_PRIVACY_URL);
       return {};
     },
-    start: async request => {
-      requireAccess();
-      if (choosing) throw new ScreenRecorderError('busy', 'A region is being chosen.');
-      const source = sources.get(request.sourceId);
-      const microphone = request.microphoneId === null ? null : microphones.find(device => device.id === request.microphoneId)?.label ?? '';
-      if (!service.busy) controls.prepare({ kind: source.kind, region: request.region, texts: request.controls, display: displayOf(source) });
-      await service.start(request, { id: source.id, name: source.name }, microphone);
-      return {};
-    },
+    start: async request => { await start(request); return {}; },
+    setQuickStart: async plan => { quickStart.set(plan); service.notify(); return {}; },
     pause: async () => { service.pause(); return {}; },
     resume: async () => { service.resume(); return {}; },
     stop: async () => { await service.stop(); return {}; },
@@ -219,6 +232,7 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
     shutdown: () => stopping ??= (async () => {
       registration.close();
       closing.abort();
+      quickStart.dispose();
       unserve();
       await ready;
       await service.shutdown().catch(error => log('The screen recorder did not shut down cleanly.', error));

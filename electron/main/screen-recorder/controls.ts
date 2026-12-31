@@ -1,6 +1,6 @@
 import { ipcMain, Menu, nativeImage, screen, Tray, type BrowserWindow, type Display, type IpcMainEvent, type Rectangle } from 'electron';
 import { SCREEN_CONTROLS_CHANNELS as C } from '../../../src/screen-recorder/channels';
-import type { ControlTexts, Region, ScreenPhase, ScreenSnapshot } from '../../../src/screen-recorder/contract';
+import type { ControlTexts, Region, ScreenPhase, ScreenProgress, ScreenSnapshot } from '../../../src/screen-recorder/contract';
 import { createOverlay, isFrom } from './overlay';
 
 /**
@@ -57,7 +57,16 @@ export function controlsClock(milliseconds: number): string {
   return total >= 3600 ? `${Math.floor(total / 3600)}:${rest}` : rest;
 }
 
-export interface ControlsState { phase: ScreenPhase; clock: string; /** Null: no microphone is recorded. */ muted: boolean | null; texts: ControlTexts }
+export interface ControlsRate { fps: number; slow: boolean }
+/** Below this the picture stands still, more or less, and a number would only worry. */
+const STILL_FPS = 3;
+/** What the bar says about the frames of the recording. */
+export function controlsRate({ capturedFps, captureSlow, slowedTo }: Pick<ScreenProgress, 'capturedFps' | 'captureSlow' | 'slowedTo'>): ControlsRate | null {
+  if (slowedTo !== null) return { fps: slowedTo, slow: true };
+  return capturedFps === null || capturedFps < STILL_FPS ? null : { fps: capturedFps, slow: captureSlow };
+}
+
+export interface ControlsState { phase: ScreenPhase; clock: string; /** Null: no microphone is recorded. */ muted: boolean | null; texts: ControlTexts; rate: ControlsRate | null }
 
 /** What the menu bar entry offers in a state. */
 export function menuEntries({ phase, muted, texts }: ControlsState): { label: string; action: ControlAction }[] {
@@ -118,16 +127,17 @@ export class ScreenControls {
     if (phase === 'starting' || !this.#plan) return;
     const { texts } = this.#plan;
     const muted = active?.microphone == null ? null : active.microphoneMuted;
-    if (texts) this.#state = { phase, muted, texts, clock: phase === 'countdown' ? String(countdown ?? '') : this.#state && this.#state.phase !== 'countdown' ? this.#state.clock : controlsClock(0) };
+    if (texts) this.#state = { phase, muted, texts, rate: phase === 'recording' ? this.#state?.rate ?? null : null, clock: phase === 'countdown' ? String(countdown ?? '') : this.#state && this.#state.phase !== 'countdown' ? this.#state.clock : controlsClock(0) };
     // A bar that cannot be shown must never cost the recording.
     try { if (!this.#open) { this.#open = true; this.#show(this.#plan, muted !== null); } } catch (error) { this.#options.log('The floating controls could not be shown.', error); }
     this.#send();
   }
 
-  progress(recordedMs: number) {
-    const clock = controlsClock(recordedMs);
-    if (!this.#state || this.#state.phase === 'countdown' || this.#state.clock === clock) return;
-    this.#state = { ...this.#state, clock };
+  progress(progress: ScreenProgress) {
+    if (!this.#state || this.#state.phase === 'countdown') return;
+    const clock = controlsClock(progress.recordedMs), rate = this.#state.phase === 'recording' ? controlsRate(progress) : null;
+    if (this.#state.clock === clock && this.#state.rate?.fps === rate?.fps && this.#state.rate?.slow === rate?.slow) return;
+    this.#state = { ...this.#state, clock, rate };
     this.#send();
   }
 

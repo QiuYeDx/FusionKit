@@ -55,7 +55,10 @@
     "low_disk": "磁碟空間快用完了，空間不足時會自動停止並儲存。",
     "window_hint": "錄製期間請不要最小化這個視窗，否則畫面會停住。",
     "stops_at": "錄到 {{time}} 時自動停止並儲存",
-    "slowed": "電腦暫時跟不上，已降到每秒 {{fps}} 格，畫面不會中斷。"
+    "slowed": "電腦暫時跟不上，已降到每秒 {{fps}} 格，畫面不會中斷。",
+    "capture_slow": "畫面每秒只更新約 {{fps}} 次，低於所選的 {{asked}} 格。如果正在錄遊戲，可以降低遊戲畫質或錄製解析度；播放的影片本身影格率較低時屬於正常。",
+    "captured_fps": "實際 {{fps}} fps",
+    "still": "畫面靜止"
   },
   "permission": {
     "title": "需要螢幕錄製權限",
@@ -92,6 +95,8 @@
     "quality_small": "省空間",
     "quality_standard": "標準",
     "quality_high": "高",
+    "quality_game": "遊戲",
+    "quality_hint": "畫面變化快時選「遊戲」，更清晰，檔案約為「高」的兩倍。",
     "output": "儲存位置",
     "output_select": "選擇儲存資料夾",
     "output_reset": "恢復預設位置",
@@ -148,7 +153,8 @@
     "save_failed": "寫入磁碟時出錯，錄製已提前結束。",
     "runtime_unavailable": "影片處理元件無法使用，已直接儲存原始錄製，拖曳進度可能較慢。",
     "frames_reduced": "錄製時電腦較忙，部分畫面的影格率低於設定。可以降低解析度或影格率後再錄。",
-    "picture_incomplete": "電腦太忙，部分畫面沒有錄完整，聲音不受影響。請降低解析度或影格率後再錄。"
+    "picture_incomplete": "電腦太忙，部分畫面沒有錄完整，聲音不受影響。請降低解析度或影格率後再錄。",
+    "capture_slow": "畫面更新比所選影格率慢。如果錄的是遊戲，可以降低遊戲畫質或錄製解析度；播放的影片本身影格率較低時屬於正常。"
   },
   "errors": {
     "platform_unsupported": "目前系統不支援錄屏。",
@@ -172,7 +178,8 @@
     "trash_failed": "無法移動檔案，請在資料夾中手動刪除。",
     "unknown": "操作失敗，請重試。",
     "name_taken": "這個資料夾裡已經有同名檔案，請換一個名稱。",
-    "rename_failed": "無法重新命名這個檔案，請檢查資料夾權限後重試。"
+    "rename_failed": "無法重新命名這個檔案，請檢查資料夾權限後重試。",
+    "nothing_chosen": "還沒有選好錄製內容，請先在錄影頁選擇視窗或框選區域。"
   },
   "toast": {
     "saved": "錄屏已儲存：{{name}}",
@@ -180,6 +187,16 @@
     "cleared": "已移除 {{count}} 筆記錄",
     "added_to_converter": "已加入轉換佇列",
     "already_in_converter": "轉換佇列中已有這個檔案",
-    "open_converter": "查看"
+    "open_converter": "查看",
+    "refused": "沒有開始錄影：{{reason}}"
+  },
+  "games": {
+    "title": "錄遊戲和影片",
+    "key_hint": "在遊戲或其他程式裡按下，會按目前設定立即開始，不倒數。",
+    "key_taken": "這個組合鍵已用於停止或暫停錄影，請換一個。",
+    "tip_borderless": "遊戲請使用無邊框或視窗模式，獨佔全螢幕可能錄成黑畫面。",
+    "tip_settings": "錄遊戲建議選 60 格和「遊戲」畫質；畫面跟不上時，把解析度降到 1080p。",
+    "tip_protected": "受版權保護的影片可能錄成黑畫面，這是系統限制。",
+    "tip_hdr": "HDR 畫面會錄成一般畫面，顏色可能與看到的不同。"
   }
 }

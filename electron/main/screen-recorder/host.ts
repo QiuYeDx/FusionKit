@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain, session as electronSession, type IpcMainEvent, type Session, type WebContents } from 'electron';
 import { z } from 'zod';
 import { SCREEN_HOST_CHANNELS as C } from '../../../src/screen-recorder/channels';
-import { BOXES, bitsPerPixelSecond, inputDeviceSchema, type InputDevice, type ScreenErrorCode, type ScreenProgress, type ScreenStart } from '../../../src/screen-recorder/contract';
+import { BOXES, bitsPerPixelSecond, MAX_VIDEO_BITS, inputDeviceSchema, type InputDevice, type ScreenErrorCode, type ScreenProgress, type ScreenStart } from '../../../src/screen-recorder/contract';
 import { markCaptureWindow } from '../audio-recorder/host';
 import { ScreenRecorderError } from './errors';
 
@@ -28,7 +28,7 @@ export const acquiredSchema = z.object({
 export type Acquired = z.infer<typeof acquiredSchema>;
 const peak = z.number().min(0).max(1).nullable();
 const progressSchema = z.object({ recordedMs: z.number().int().nonnegative(), system: peak, microphone: peak, systemLost: z.boolean(), microphoneLost: z.boolean(),
-  slowedTo: z.number().int().positive().nullable() }).strict();
+  slowedTo: z.number().int().positive().nullable(), capturedFps: z.number().int().nonnegative().nullable(), captureSlow: z.boolean() }).strict();
 export type HostProgress = Omit<ScreenProgress, 'bytes'>;
 
 export type CaptureRequest = Pick<ScreenStart, 'region' | 'systemSound' | 'microphoneId' | 'resolution' | 'fps' | 'quality'> & { source: { id: string; name: string } };
@@ -211,7 +211,8 @@ export class ScreenCaptureHost implements ScreenCapture {
       return await this.#wait<Acquired>(this.#options.platform === 'darwin' ? MAC_ACQUIRE_MS : ACQUIRE_MS,
         waiting => { this.#acquiring = waiting; }, () => { this.#acquiring = null; }, () => this.#send({
           type: 'acquire', region: request.region, systemSound: request.systemSound, microphoneId: request.microphoneId, fps: request.fps,
-          box, longSide: Math.max(box.width, box.height), bitsPerPixelSecond: bitsPerPixelSecond(request.fps, request.quality),
+          box, longSide: Math.max(box.width, box.height), bitsPerPixelSecond: bitsPerPixelSecond(request.fps, request.quality), maxBits: MAX_VIDEO_BITS,
+          platform: this.#options.platform,
         }));
     } catch (error) { this.close(); throw error; }
   }

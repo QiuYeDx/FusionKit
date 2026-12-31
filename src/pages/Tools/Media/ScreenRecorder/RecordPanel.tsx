@@ -8,9 +8,10 @@ import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { SmoothCorners } from "@/components/qiuye-ui/smooth-corners";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { outputSize, videoBitsPerSecond, type Region, type ScreenSnapshot, type ScreenSource } from "@/screen-recorder/contract";
+import { frameOn, outputSize, videoBitsPerSecond, type CaptureMode, type Region, type ScreenSnapshot, type ScreenSource } from "@/screen-recorder/contract";
 import { screenErrorCodeOf, useScreenProgress, type ScreenRecorderController } from "@/services/screen-recorder/controller";
-import { useScreenRecorderPreferences, type CaptureMode } from "@/store/tools/media/useScreenRecorderPreferences";
+import { screenSettings } from "@/services/screen-recorder/quick-start";
+import { useScreenChoice, useScreenRecorderPreferences } from "@/store/tools/media/useScreenRecorderPreferences";
 import { showToast } from "@/utils/toast";
 import { RowItem } from "../_shared/controls";
 import { formatAccelerator } from "../AudioRecorder/accelerator";
@@ -18,9 +19,6 @@ import { formatClock } from "../AudioRecorder/clock";
 import { formatBytes } from "../MediaConverter/format";
 import { ERROR_LABELS, isMac, PHASE_LABELS } from "./labels";
 import { SourcePicker } from "./SourcePicker";
-
-/** What was chosen last, for as long as the application runs: the page may be left and opened again. */
-let remembered: Partial<Record<ScreenSource["kind"], string>> = {};
 
 /** Choosing what to record while nothing runs, and the clock, the sound and the buttons while something does. */
 export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot | null; controller: ScreenRecorderController }) {
@@ -33,8 +31,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
   const allowed = snapshot?.screenAccess === "granted";
   const [sources, setSources] = useState<ScreenSource[] | null>(null);
   const [loading, setLoading] = useState(false);
-  const [chosenId, setChosenId] = useState(remembered);
-  useEffect(() => { remembered = chosenId; }, [chosenId]);
+  const chosenId = useScreenChoice(state => state.chosen);
   const [framing, setFraming] = useState(false);
   const [pending, setPending] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -42,8 +39,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
   const kind = mode === "window" ? "window" : "screen";
   const chosen = sources?.find(source => source.id === chosenId[kind]) ?? null;
   // The frame belongs to the screen it was drawn on.
-  const { region } = preferences;
-  const frame = mode === "region" && region && chosen?.size && region.screen === chosen.name && region.width === chosen.size.width && region.height === chosen.size.height ? region.frame : null;
+  const frame = mode === "region" ? frameOn(preferences.region, chosen) : null;
   const failed = useCallback((error: unknown) => showToast(t(ERROR_LABELS[screenErrorCodeOf(error)]), "error"), [t]);
 
   const request = useRef(0);
@@ -55,7 +51,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
       if (mine !== request.current) return;
       setSources(found);
       // A screen is chosen for the user, a window only when it was chosen before and is still there.
-      setChosenId(previous => found.some(source => source.id === previous[kind]) ? previous : { ...previous, [kind]: kind === "screen" ? found[0]?.id : undefined });
+      useScreenChoice.setState(({ chosen }) => found.some(source => source.id === chosen[kind]) ? {} : { chosen: { ...chosen, [kind]: kind === "screen" ? found[0]?.id : undefined } });
     } catch (error) { if (mine === request.current) { setSources([]); failed(error); } }
     finally { if (mine === request.current) setLoading(false); }
   }, [controller, kind, failed]);
@@ -78,12 +74,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
     if (!chosen) return;
     setSoundRefused(false);
     try {
-      await controller.call("start", {
-        sourceId: chosen.id, region: part, systemSound: preferences.systemSound, microphoneId: preferences.microphone ? preferences.microphoneId : null,
-        resolution: preferences.resolution, fps: preferences.fps, quality: preferences.quality, countdown: preferences.countdown, minimize: preferences.minimize, namePrefix: t("file_prefix"),
-        stopAfter: preferences.stopAfter, controls: preferences.controls ? { pause: t("record.pause"), resume: t("record.resume"), stop: t("record.stop"), cancel: t("common:action.cancel"),
-          mute: t("sound.mute"), unmute: t("sound.unmute"), recording: t("status.recording"), paused: t("status.paused") } : null,
-      });
+      await controller.call("start", { ...screenSettings(preferences, t), sourceId: chosen.id, region: part });
     } catch (error) {
       if (screenErrorCodeOf(error) === "sound_denied" && isMac()) setSoundRefused(true);
       else failed(error);
@@ -133,7 +124,7 @@ export function RecordPanel({ snapshot, controller }: { snapshot: ScreenSnapshot
         <Button type="button" size="sm" variant="outline" data-testid="screen-permission-open" onClick={() => { controller.call("requestAccess", {}).catch(failed); }}>{t("permission.open")}</Button>
       </div>}
       {idle && allowed && <SourcePicker mode={mode} setMode={(next: CaptureMode) => preferences.set({ mode: next })} sources={sources} loading={loading} chosen={chosen}
-        choose={source => setChosenId(previous => ({ ...previous, [kind]: source.id }))} region={frame} framing={framing} frame={() => void pickFrame()} refresh={() => void refresh()} disabled={framing} />}
+        choose={source => useScreenChoice.setState({ chosen: { ...chosenId, [kind]: source.id } })} region={frame} framing={framing} frame={() => void pickFrame()} refresh={() => void refresh()} disabled={framing} />}
       {!idle && <Running snapshot={snapshot!} controller={controller} />}
 
       <div className="text-center text-xs leading-5 text-muted-foreground">
@@ -187,9 +178,11 @@ function Running({ snapshot, controller }: { snapshot: ScreenSnapshot; controlle
     </div>
     {limit ? <p data-testid="screen-limit" className="-mt-2 text-[11px] tabular-nums text-muted-foreground">{t("record.stops_at", { time: formatClock(limit) })}</p> : null}
     {live && progress.slowedTo !== null && <p role="status" data-testid="screen-slowed" className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400"><TriangleAlert aria-hidden className="size-3.5 shrink-0" />{t("record.slowed", { fps: progress.slowedTo })}</p>}
+    {live && progress.slowedTo === null && progress.captureSlow && <p role="status" data-testid="screen-capture-slow" className="flex max-w-sm items-start gap-1.5 text-xs leading-5 text-amber-700 dark:text-amber-400"><TriangleAlert aria-hidden className="mt-[3px] size-3.5 shrink-0" />{t("record.capture_slow", { fps: progress.capturedFps, asked: snapshot.active?.fps })}</p>}
     <p className="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground">
       <span className="truncate">{snapshot.active?.sourceName}</span>
       {progress.bytes > 0 && <span data-testid="screen-bytes" className="shrink-0 tabular-nums">· {formatBytes(progress.bytes, i18n.language)}</span>}
+      {live && progress.capturedFps !== null && <span data-testid="screen-captured-fps" className="shrink-0 tabular-nums">· {progress.capturedFps < 3 ? t("record.still") : t("record.captured_fps", { fps: progress.slowedTo ?? progress.capturedFps })}</span>}
     </p>
     {(snapshot.active?.systemSound || snapshot.active?.microphone != null) && <div className="flex w-full max-w-sm flex-col gap-2">
       {snapshot.active.systemSound && <Meter icon={<Volume2 aria-hidden className="size-3.5" />} label={t("sound.system")} peak={live ? progress.system : 0} lost={progress.systemLost} />}
