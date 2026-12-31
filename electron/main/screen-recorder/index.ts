@@ -16,7 +16,7 @@ import { ScreenControls } from './controls';
 import { ScreenRecorderError } from './errors';
 import { ScreenCaptureHost } from './host';
 import { QuickStart } from './quick-start';
-import { pickRegion } from './region';
+import { pickRegion, type RegionOptions } from './region';
 import { makePoster, saveRecording } from './save';
 import { ScreenRecorderService } from './service';
 import { ScreenSources } from './sources';
@@ -106,7 +106,7 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       minimize: () => { const current = window(); if (!current || current.isMinimized() || !current.isVisible()) return false; current.minimize(); return true; },
       restore: () => { const current = window(); if (current?.isMinimized()) current.restore(); },
     },
-    shortcuts: globalShortcut, startKey: () => quickStart.state(),
+    shortcuts: globalShortcut, startKeys: () => quickStart.state(),
     power: { start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
     newId: randomUUID, now: () => Date.now(), sleep: milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
     emit: snapshot => { controls.follow(snapshot); send(SCREEN_EVENTS.changed, snapshot); },
@@ -139,13 +139,30 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
   };
   const requireAccess = () => { if (access() !== 'granted') throw new ScreenRecorderError('screen_denied', 'macOS has not allowed screen recording.'); };
 
-  const start = async (request: ScreenStart) => {
+  const chooseRegion = async (sourceId: string, initial: RegionOptions['initial'], texts: RegionOptions['texts']) => {
+    requireAccess();
+    if (choosing || service.busy) throw new ScreenRecorderError('busy', 'Not now.');
+    const display = sources.display(sourceId);
+    choosing = true;
+    try {
+      const picked = await pickRegion({ display, initial, texts, onScreen: !synthetic, preloadPath: path.join(options.preloadDirectory, 'screen-recorder-region.mjs'), loadPage: overlay => options.loadPage(overlay, 'screen-recorder-region.html') });
+      if (!picked || closing.signal.aborted) return null;
+      const current = sources.display(sourceId);
+      if (current.id !== display.id || current.scaleFactor !== display.scaleFactor ||
+          current.bounds.x !== display.bounds.x || current.bounds.y !== display.bounds.y ||
+          current.bounds.width !== display.bounds.width || current.bounds.height !== display.bounds.height) {
+        throw new ScreenRecorderError('source_missing', 'The display changed during selection.');
+      }
+      return picked;
+    } finally { choosing = false; }
+  };
+  const start = async (request: ScreenStart, minimizedForSelection = false) => {
     requireAccess();
     if (choosing) throw new ScreenRecorderError('busy', 'A region is being chosen.');
     const source = sources.get(request.sourceId);
     const microphone = request.microphoneId === null ? null : microphones.find(device => device.id === request.microphoneId)?.label ?? '';
     if (!service.busy) controls.prepare({ kind: source.kind, region: request.region, texts: request.controls, display: displayOf(source) });
-    await service.start(request, { id: source.id, name: source.name }, microphone);
+    await service.start(request, { id: source.id, name: source.name }, microphone, minimizedForSelection);
   };
   const quickStart = new QuickStart({
     shortcuts: globalShortcut, busy: () => service.busy || choosing, start, log,
@@ -155,6 +172,21 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
       return screens.find(source => { try { return sources.display(source.id).id === id; } catch { return false; } });
     },
     focused: () => window()?.isFocused() ?? false,
+    selectAndStart: async (source, settings, texts) => {
+      // Keep the exact same desktop visible from drawing through capture. Never surface a background window.
+      const own = window();
+      const minimize = settings.minimize && own !== null && own.isFocused();
+      // Showing any window after Cmd+H can show the whole application on macOS.
+      if (mac && app.isHidden()) own?.hide();
+      else if (minimize) own.minimize();
+      try {
+        const picked = await chooseRegion(source.id, null, { ...texts, confirm: null });
+        if (picked?.start) await start({ ...settings, minimize, sourceId: source.id, region: picked.region }, minimize);
+      } finally {
+        // Once recording, the service takes care of restoration on stop.
+        if (minimize && !service.busy && !closing.signal.aborted && !own.isDestroyed() && own.isMinimized()) own.restore();
+      }
+    },
     refused: code => send(SCREEN_EVENTS.refused, code),
   });
 
@@ -168,15 +200,13 @@ export function registerScreenRecorder(options: RegisterScreenRecorderOptions) {
     pickRegion: async ({ sourceId, initial, ...texts }) => {
       requireAccess();
       if (choosing || service.busy) throw new ScreenRecorderError('busy', 'Not now.');
-      const display = sources.display(sourceId), own = window();
-      choosing = true;
+      const own = window();
       // The user must see what is behind FusionKit to frame it.
       const visible = !!own?.isVisible();
       if (visible) own!.hide();
       try {
-        return await pickRegion({ display, initial, texts, onScreen: !synthetic, preloadPath: path.join(options.preloadDirectory, 'screen-recorder-region.mjs'), loadPage: overlay => options.loadPage(overlay, 'screen-recorder-region.html') });
+        return await chooseRegion(sourceId, initial, texts);
       } finally {
-        choosing = false;
         if (visible && own && !own.isDestroyed()) { own.show(); own.focus(); }
       }
     },

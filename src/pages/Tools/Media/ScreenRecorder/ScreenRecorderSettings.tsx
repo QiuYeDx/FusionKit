@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Gamepad2, RotateCcw, Settings2 } from "lucide-react";
+import { Gamepad2, Keyboard, RotateCcw, Settings2 } from "lucide-react";
 import { DialogTransition } from "@/components/qiuye-ui/dialog-motion";
 import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { Button } from "@/components/ui/button";
@@ -90,28 +90,37 @@ export function ScreenRecorderSettings({ snapshot, controller }: { snapshot: Scr
         checked={preferences.minimize} disabled={locked} onCheckedChange={minimize => set({ minimize })} />
       {locked && <p className="text-[11px] leading-relaxed text-muted-foreground">{t("settings.locked")}</p>}
     </ToolConfigPanel>
-    <GamesPanel snapshot={snapshot} />
+    <StartShortcuts snapshot={snapshot} />
+    <GamesPanel />
   </div>;
 }
 
-/** What helps with games and films: a key that starts the recording from inside them, and what to know before. */
-function GamesPanel({ snapshot }: { snapshot: ScreenSnapshot | null }) {
+function StartShortcuts({ snapshot }: { snapshot: ScreenSnapshot | null }) {
   const { t } = useTranslation("screen");
-  const { startKey, set } = useScreenRecorderPreferences();
-  const known = snapshot?.shortcuts.start;
-  // Between a change and the answer of the main process nothing is known yet.
-  const status = !startKey || known?.accelerator !== startKey ? "inactive" : known.active ? "active" : "unavailable";
-  const change = (accelerator: string | null) => {
-    if (accelerator && isRecordingKey(accelerator)) showToast(t("games.key_taken"), "error");
-    else set({ startKey: accelerator });
+  const { startKey, regionKey, set } = useScreenRecorderPreferences();
+  const change = (action: "start" | "region", accelerator: string | null) => {
+    if (accelerator && isRecordingKey(accelerator)) showToast(t("shortcuts.key_taken"), "error");
+    else if (accelerator && accelerator === (action === "start" ? regionKey : startKey)) showToast(t("shortcuts.duplicate"), "error");
+    else set(action === "start" ? { startKey: accelerator } : { regionKey: accelerator });
   };
+  return <div data-testid="screen-shortcuts" className="mt-3"><ToolConfigPanel icon={Keyboard} title={t("shortcuts.title")}>
+    {(["start", "region"] as const).map(action => {
+      const accelerator = action === "start" ? startKey : regionKey;
+      const known = snapshot?.shortcuts[action];
+      const status = !accelerator || known?.accelerator !== accelerator ? "inactive" : known.active ? "active" : "unavailable";
+      return <div key={action} className="flex flex-col gap-1.5">
+        <ShortcutField testId={`screen-${action}-key`} label={t(action === "start" ? "shortcuts.direct" : "shortcuts.region")}
+          binding={{ accelerator, status }} hold={typingKey => useScreenChoice.setState({ typingKey })} change={key => change(action, key)} />
+        <p className="text-[11px] leading-relaxed text-muted-foreground">{t(action === "start" ? "shortcuts.direct_hint" : "shortcuts.region_hint")}</p>
+      </div>;
+    })}
+  </ToolConfigPanel></div>;
+}
+
+function GamesPanel() {
+  const { t } = useTranslation("screen");
   const tips = [isWindows() && t("games.tip_borderless"), t("games.tip_settings"), t("games.tip_protected"), t("games.tip_hdr")].filter(Boolean);
   return <div data-testid="screen-games" className="mt-3"><ToolConfigPanel icon={Gamepad2} title={t("games.title")}>
-    <div className="flex flex-col gap-1.5">
-      <ShortcutField testId="screen-start-key" label={t("record.start")} binding={{ accelerator: startKey, status }} hold={typingKey => useScreenChoice.setState({ typingKey })} change={change} />
-      <p className="text-[11px] leading-relaxed text-muted-foreground">{t("games.key_hint")}</p>
-    </div>
-    <ToolConfigDivider />
     <ul className="flex list-disc flex-col gap-1.5 pl-4 text-[11px] leading-relaxed text-muted-foreground marker:text-muted-foreground/50">{tips.map(tip => <li key={String(tip)}>{tip}</li>)}</ul>
   </ToolConfigPanel></div>;
 }

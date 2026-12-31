@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { z } from 'zod';
-import { acceleratorSchema, inputIdSchema } from '@/audio-recorder/contract';
-import { CAPTURE_MODES, COUNTDOWNS, DEFAULT_START_KEY, FRAME_RATES, framedRegionSchema, isRecordingKey, QUALITIES, RESOLUTIONS, STOP_AFTER, type ScreenSource } from '@/screen-recorder/contract';
+import { inputIdSchema } from '@/audio-recorder/contract';
+import { CAPTURE_MODES, COUNTDOWNS, DEFAULT_REGION_KEY, DEFAULT_START_KEY, FRAME_RATES, framedRegionSchema, startKeySchema, QUALITIES, RESOLUTIONS, STOP_AFTER, type ScreenSource } from '@/screen-recorder/contract';
 
 export const SCREEN_RECORDER_PREFERENCES_KEY = 'fusionkit.screen-recorder.preferences.v1';
 
@@ -22,8 +22,13 @@ const preferencesSchema = z.object({
   /** The last frame. */
   region: framedRegionSchema.nullable().catch(null),
   /** Starts a recording from any program; null: no key. */
-  startKey: acceleratorSchema.refine(key => !isRecordingKey(key)).nullable().catch(DEFAULT_START_KEY),
-});
+  startKey: startKeySchema.catch(DEFAULT_START_KEY),
+  regionKey: startKeySchema.catch(DEFAULT_REGION_KEY),
+}).transform(prefs => ({
+  ...prefs,
+  // An existing custom start key takes precedence over the new default.
+  regionKey: prefs.regionKey === prefs.startKey ? null : prefs.regionKey,
+}));
 export type ScreenRecorderPreferences = z.infer<typeof preferencesSchema>;
 export const sanitizeScreenPreferences = (value: unknown): ScreenRecorderPreferences => preferencesSchema.parse(typeof value === 'object' && value !== null ? value : {});
 

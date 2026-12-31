@@ -30,7 +30,8 @@ export interface RegionOptions {
   onScreen: boolean;
   /** The frame to begin with. */
   initial: Region | null;
-  texts: { hint: string; confirm: string; start: string; cancel: string };
+  /** No separate "use this area" action when launched by the global shortcut. */
+  texts: { hint: string; confirm: string | null; start: string; cancel: string };
 }
 
 /** Covers the display with the overlay and resolves with the chosen part, or null when the user left it. */

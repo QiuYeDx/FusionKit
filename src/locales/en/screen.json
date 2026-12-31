@@ -29,7 +29,8 @@
   },
   "region": {
     "hint": "Drag to select the area to record. Press Esc to cancel. Arrow keys fine-tune a selected area.",
-    "confirm": "Use this area"
+    "confirm": "Use this area",
+    "quick_hint": "Drag to select an area. Drag the handles to resize or use the arrow keys to move it. Press Enter to record or Esc to cancel."
   },
   "record": {
     "start": "Start recording",
@@ -190,10 +191,17 @@
     "open_converter": "View",
     "refused": "Recording did not start: {{reason}}"
   },
+  "shortcuts": {
+    "title": "Global shortcuts",
+    "direct": "Record now",
+    "direct_hint": "Record the current selection immediately, without a countdown.",
+    "region": "Select area first",
+    "region_hint": "Drag on the screen under the pointer, then move or resize the frame. Press Enter to record immediately or Esc to cancel.",
+    "duplicate": "Choose a different shortcut for each recording action.",
+    "key_taken": "These keys already stop or pause the recording. Pick another combination."
+  },
   "games": {
     "title": "Games and videos",
-    "key_hint": "Press it in a game or any other program to start at once with these settings, without a countdown.",
-    "key_taken": "These keys already stop or pause the recording. Pick another combination.",
     "tip_borderless": "Run games borderless or in a window. Exclusive full screen may be recorded as black.",
     "tip_settings": "For games, choose 60 fps and “Game” quality. If the picture cannot keep up, lower the resolution to 1080p.",
     "tip_protected": "Protected videos may be recorded as black. This is a system restriction.",

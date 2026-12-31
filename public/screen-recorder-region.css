@@ -24,6 +24,7 @@ button:disabled { opacity: 0.4; }
 #start { background: #fff; color: #18181b; font-weight: 600; }
 #start:hover { background: #e4e4e7; }
 #start:disabled { opacity: 0.4; }
+#start kbd { margin-left: 8px; padding: 1px 4px; border: 1px solid rgb(24 24 27 / 0.2); border-radius: 4px; font: 11px system-ui; }
 #presets { display: flex; gap: 2px; padding-right: 6px; border-right: 1px solid rgb(255 255 255 / 0.18); }
 #presets:empty { display: none; }
 #presets button { padding: 0 9px; background: transparent; color: rgb(255 255 255 / 0.78); font-variant-numeric: tabular-nums; }

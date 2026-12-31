@@ -1,10 +1,12 @@
 import { frameOn, type QuickStartPlan, type ScreenErrorCode, type ScreenSnapshot, type ScreenSource, type ScreenStart } from '../../../src/screen-recorder/contract';
 import { ScreenRecorderError } from './errors';
 
-/**
- * The key that starts a recording while another program is in front, a game for example (design.md §5). The page
- * says what it records and with which settings; what cannot be recorded is told, never replaced by something else.
- */
+const actions = ['start', 'region'] as const;
+type Action = typeof actions[number];
+type Bindings = Pick<ScreenSnapshot['shortcuts'], Action>;
+const keyFor = (plan: QuickStartPlan, action: Action) => action === 'start' ? plan.key : plan.regionKey;
+
+/** Both global shortcuts work while another program is in front (design.md §5). */
 export interface QuickStartDependencies {
   shortcuts: { register(accelerator: string, run: () => void): boolean; unregister(accelerator: string): void };
   busy: () => boolean;
@@ -15,6 +17,7 @@ export interface QuickStartDependencies {
   /** FusionKit itself is in front. */
   focused: () => boolean;
   start: (request: ScreenStart) => Promise<unknown>;
+  selectAndStart: (source: ScreenSource, settings: QuickStartPlan['settings'], texts: QuickStartPlan['regionTexts']) => Promise<void>;
   refused: (code: ScreenErrorCode) => void;
   log: (message: string, error?: unknown) => void;
 }
@@ -22,31 +25,50 @@ export interface QuickStartDependencies {
 export class QuickStart {
   readonly #deps: QuickStartDependencies;
   #plan: QuickStartPlan | null = null;
-  #held: string | null = null;
+  #held = new Map<Action, string>();
   #pressed = false;
 
   constructor(deps: QuickStartDependencies) { this.#deps = deps; }
 
-  state(): ScreenSnapshot['shortcuts']['start'] { return this.#plan?.key ? { accelerator: this.#plan.key, active: this.#held === this.#plan.key } : null; }
+  state(): Bindings {
+    const binding = (action: Action) => {
+      const accelerator = this.#plan && keyFor(this.#plan, action);
+      return accelerator ? { accelerator, active: this.#held.get(action) === accelerator } : null;
+    };
+    return { start: binding('start'), region: binding('region') };
+  }
 
   set(plan: QuickStartPlan) {
     this.#plan = plan;
-    if (this.#held && this.#held === plan.key) return;
-    this.#release();
-    if (!plan.key) return;
-    try { if (this.#deps.shortcuts.register(plan.key, () => { void this.press(); })) this.#held = plan.key; }
-    catch (error) { this.#deps.log('The start shortcut could not be registered.', error); }
+    // Release changed keys first, including when the bindings swap places.
+    for (const action of actions) if (this.#held.get(action) !== keyFor(plan, action)) this.#release(action);
+    for (const action of actions) {
+      const key = keyFor(plan, action);
+      if (!key || this.#held.has(action)) continue;
+      try {
+        if (this.#deps.shortcuts.register(key, () => { void this.press(action); })) this.#held.set(action, key);
+      } catch (error) { this.#deps.log('The start shortcut could not be registered.', error); }
+    }
   }
 
-  async press(): Promise<void> {
+  async press(action: Action = 'start'): Promise<void> {
     const plan = this.#plan;
-    if (!plan || this.#pressed || this.#deps.busy()) return;
+    if (!plan || !keyFor(plan, action) || this.#pressed || this.#deps.busy()) return;
     this.#pressed = true;
     try {
-      const { source, region } = await this.#find(plan);
       // At once: whoever presses the key is already where they want to be. A window that is not in front stays, because
       // bringing it back afterwards would take the focus from the game.
-      await this.#deps.start({ ...plan.settings, sourceId: source.id, region, countdown: 0, minimize: plan.settings.minimize && this.#deps.focused() });
+      const settings = { ...plan.settings, countdown: 0 as const, minimize: plan.settings.minimize && this.#deps.focused() };
+      if (action === 'region') {
+        const source = this.#deps.atCursor(await this.#deps.list('screen'));
+        if (!this.#plan || this.#deps.busy()) return;
+        if (!source) throw new ScreenRecorderError('source_missing', 'Cannot identify the screen at the pointer.');
+        await this.#deps.selectAndStart(source, settings, plan.regionTexts);
+      } else {
+        const { source, region } = await this.#find(plan);
+        if (!this.#plan || this.#deps.busy()) return;
+        await this.#deps.start({ ...settings, sourceId: source.id, region });
+      }
     } catch (error) {
       const code = error instanceof ScreenRecorderError ? error.code : 'unknown';
       if (code === 'busy') return;
@@ -69,9 +91,10 @@ export class QuickStart {
     throw new ScreenRecorderError('source_missing', 'What was chosen is not there any more.');
   }
 
-  #release() {
-    if (this.#held) { try { this.#deps.shortcuts.unregister(this.#held); } catch (error) { this.#deps.log('The start shortcut could not be released.', error); } }
-    this.#held = null;
+  #release(action: Action) {
+    const key = this.#held.get(action);
+    if (key) { try { this.#deps.shortcuts.unregister(key); } catch (error) { this.#deps.log('The start shortcut could not be released.', error); } }
+    this.#held.delete(action);
   }
-  dispose() { this.#plan = null; this.#release(); }
+  dispose() { this.#plan = null; for (const action of actions) this.#release(action); }
 }

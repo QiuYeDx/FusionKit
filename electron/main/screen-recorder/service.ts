@@ -24,7 +24,7 @@ export interface ServiceDependencies {
   /** Takes the application off the screen; false when it was not on it. */
   window: { minimize(): boolean; restore(): void };
   /** The key that starts a recording; it lives outside the recording. */
-  startKey: () => ScreenSnapshot['shortcuts']['start'];
+  startKeys: () => Pick<ScreenSnapshot['shortcuts'], 'start' | 'region'>;
   /** Registers one key for as long as a recording runs; null when another program holds it. */
   shortcuts: { register(accelerator: string, run: () => void): boolean; unregister(accelerator: string): void };
   power: { start(): number; stop(id: number): void };
@@ -140,7 +140,7 @@ export class ScreenRecorderService {
     const running = this.#active?.journal.id;
     return {
       revision: ++this.#revision, phase: this.#phase, activeId: running ?? null, countdown: this.#countdown, active: this.#info, lowDisk: this.#lowDisk,
-      screenAccess: this.#deps.screenAccess(), shortcuts: { ...this.#keys, start: this.#deps.startKey() },
+      screenAccess: this.#deps.screenAccess(), shortcuts: { ...this.#keys, ...this.#deps.startKeys() },
       outputDirectory: { displayName: path.basename(output.path) || output.path, isDefault: output.isDefault },
       recordings: [...this.#journals.values()].filter(journal => journal.id !== running).sort((a, b) => b.createdAt - a.createdAt).map(journal => this.#item(journal)),
     };
@@ -160,8 +160,9 @@ export class ScreenRecorderService {
 
   // ── Recording ──────────────────────────────────────────────────────────────────────────────────
 
-  async start(request: ScreenStart, source: { id: string; name: string }, microphone: string | null): Promise<void> {
+  async start(request: ScreenStart, source: { id: string; name: string }, microphone: string | null, minimizedForSelection = false): Promise<void> {
     if (this.#phase !== 'idle' || this.#disposed) throw new ScreenRecorderError('busy', 'A recording is running.');
+    this.#minimized = minimizedForSelection;
     const attempt = this.#starting = { cancelled: false, lost: false };
     const check = () => { if (attempt.cancelled) throw new ScreenRecorderError('busy', 'The start was cancelled.'); };
     this.#enter('starting');
@@ -185,7 +186,7 @@ export class ScreenRecorderService {
       this.#info = { sourceName: journal.sourceName, width: acquired.width, height: acquired.height, fps: request.fps, systemSound: request.systemSound, microphone, microphoneMuted: false,
         stopAfterMs: request.stopAfter ? request.stopAfter * 60_000 : null };
       const leave = async () => {
-        if (!request.minimize) return;
+        if (!request.minimize || this.#minimized) return;
         this.#minimized = this.#deps.window.minimize();
         if (this.#minimized) await this.#deps.sleep(LEAVE_MS);
       };

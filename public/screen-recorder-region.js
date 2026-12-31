@@ -38,7 +38,7 @@
   addEventListener('keydown', function () { last = null; }, true);
   function finish(result) { bridge.done(result); }
   function accept(now) {
-    if (confirm.disabled || !box) return;
+    if (confirm.disabled || !box || drag) return;
     finish({ region: { x: box.x / innerWidth, y: box.y / innerHeight, width: box.w / innerWidth, height: box.h / innerHeight }, start: now });
   }
   /** Around the middle of the frame there is, or of the screen. */
@@ -65,7 +65,9 @@
     if (edge) drag = { kind: 'edge', edge: edge, from: Object.assign({}, box), x: event.clientX, y: event.clientY };
     else if (box && frame.contains(event.target)) drag = { kind: 'move', from: Object.assign({}, box), x: event.clientX, y: event.clientY };
     else drag = { kind: 'draw', x: event.clientX, y: event.clientY };
-    document.body.setPointerCapture(event.pointerId);
+    // Capturing on the body also retargets clicks there, so a double-click inside the frame would be lost.
+    var owner = drag.kind === 'move' ? frame : document.body;
+    owner.setPointerCapture(event.pointerId);
   });
   addEventListener('pointermove', function (event) {
     if (!drag) return;
@@ -89,13 +91,13 @@
   function drop() { if (drag && drag.kind === 'draw' && box && (box.w < SMALLEST || box.h < SMALLEST)) { box = null; show(); } drag = null; }
   addEventListener('pointerup', drop);
   addEventListener('pointercancel', drop);
-  addEventListener('dblclick', function (event) { if (box && frame.contains(event.target)) accept(false); });
+  frame.addEventListener('dblclick', function (event) { if (event.target === frame) accept(confirm.hidden); });
   addEventListener('contextmenu', function (event) { event.preventDefault(); });
   var MOVES = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   addEventListener('keydown', function (event) {
     if (event.key === 'Escape') { event.preventDefault(); finish(null); }
     // On a focused button Enter presses that button.
-    else if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); accept(false); }
+    else if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); accept(confirm.hidden); }
     else if (box && !drag && MOVES[event.key]) {
       event.preventDefault();
       var step = (event.shiftKey ? 10 : 1) / density, move = MOVES[event.key];
@@ -108,9 +110,15 @@
   cancel.addEventListener('click', function () { finish(null); });
   bridge.onShow(function (options) {
     document.getElementById('hint').textContent = options.hint;
+    confirm.hidden = options.confirm === null;
     confirm.textContent = options.confirm;
     cancel.textContent = options.cancel;
     start.textContent = options.start;
+    if (confirm.hidden) {
+      var key = document.createElement('kbd');
+      key.textContent = 'Enter';
+      start.appendChild(key);
+    }
     density = options.density;
     offer();
     last = options.initial;

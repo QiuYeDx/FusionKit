@@ -58,7 +58,7 @@ function setup(change: Partial<ServiceDependencies> = {}) {
   const deps: ServiceDependencies = {
     capture, store, window, outputDirectory: () => ({ path: output, isDefault: true }), screenAccess: () => 'granted',
     save: (file, journal, signal) => saveRecording(runtime, file, journal, async () => 1e12, signal),
-    startKey: () => ({ accelerator: 'Ctrl+Alt+Shift+R', active: true }), shortcuts: { register: (key, run) => { keys.set(key, run); return true; }, unregister: key => { keys.delete(key); } },
+    startKeys: () => ({ start: { accelerator: 'Ctrl+Alt+Shift+R', active: true }, region: null }), shortcuts: { register: (key, run) => { keys.set(key, run); return true; }, unregister: key => { keys.delete(key); } },
     power: { start: () => 7, stop: vi.fn() }, freeBytes: async () => 1e12, newId: () => `rec-${++count}`, now: () => Date.UTC(2026, 11, 30, 4) + count * 1000,
     sleep: async () => undefined, emit: snapshot => snapshots.push(snapshot), emitProgress: vi.fn(), log: vi.fn(), ...change,
   };
@@ -68,6 +68,15 @@ function setup(change: Partial<ServiceDependencies> = {}) {
 }
 
 describe('screen recorder service', () => {
+  it('restores a window minimized before drawing without minimizing it again', async () => {
+    const { service, window } = setup();
+    await service.start({ ...request, minimize: true }, source, null, true);
+    expect(window.minimize).not.toHaveBeenCalled();
+    expect(window.restore).not.toHaveBeenCalled();
+    await service.discard();
+    expect(window.restore).toHaveBeenCalledOnce();
+  });
+
   it('writes the pieces in order, saves the file and drops the capture', async () => {
     const { capture, service, saved, store, output, deps, keys } = setup();
     await service.start(request, source, null);
@@ -168,7 +177,7 @@ describe('screen recorder service', () => {
   it('reports a key another program holds', async () => {
     const { service } = setup({ shortcuts: { register: key => key !== SCREEN_SHORTCUTS.stop, unregister: () => undefined } });
     await service.start(request, source, null);
-    expect(service.snapshot().shortcuts).toEqual({ stop: null, pause: SCREEN_SHORTCUTS.pause, start: { accelerator: 'Ctrl+Alt+Shift+R', active: true } });
+    expect(service.snapshot().shortcuts).toEqual({ stop: null, pause: SCREEN_SHORTCUTS.pause, start: { accelerator: 'Ctrl+Alt+Shift+R', active: true }, region: null });
   });
 
   it('saves what there is when the source ends', async () => {

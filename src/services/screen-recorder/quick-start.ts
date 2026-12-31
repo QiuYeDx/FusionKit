@@ -19,9 +19,11 @@ export function useQuickStart(controller: ScreenRecorderController) {
   const { t } = useTranslation('screen');
   const preferences = useScreenRecorderPreferences();
   const { chosen, typingKey } = useScreenChoice();
-  const { mode, region, startKey } = preferences;
+  const { mode, region, startKey, regionKey } = preferences;
   const plan = JSON.stringify({
-    key: typingKey ? null : startKey, mode, region, sourceId: chosen[mode === 'window' ? 'window' : 'screen'] ?? null, settings: screenSettings(preferences, t),
+    key: typingKey ? null : startKey, regionKey: typingKey ? null : regionKey,
+    regionTexts: { hint: t('region.quick_hint'), start: t('record.start'), cancel: t('common:action.cancel') },
+    mode, region, sourceId: chosen[mode === 'window' ? 'window' : 'screen'] ?? null, settings: screenSettings(preferences, t),
   });
   useEffect(() => { controller.call('setQuickStart', JSON.parse(plan)).catch(error => console.warn('The start shortcut could not be set.', error)); }, [controller, plan]);
 }

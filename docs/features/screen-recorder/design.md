@@ -36,7 +36,7 @@
 | `src/screen-recorder/contract.ts`、`channels.ts` | 契约、zod 校验、尺寸与码率计算、通道名 |
 | `electron/main/screen-recorder/service.ts` | 状态机、写盘、保存队列、恢复、列表 |
 | `electron/main/screen-recorder/host.ts` | 隐藏窗口、授权、采集命令 |
-| `electron/main/screen-recorder/quick-start.ts` | 全局开始快捷键：找到要录的内容并立即开始 |
+| `electron/main/screen-recorder/quick-start.ts` | 管理直接录制和框选后录制两个全局快捷键 |
 | `electron/main/screen-recorder/sources.ts`、`region.ts` | 屏幕与窗口列表、框选遮罩 |
 | `electron/main/screen-recorder/controls.ts`、`overlay.ts` | 悬浮控制条、区域边框、macOS 菜单栏项及其位置计算 |
 | `electron/main/screen-recorder/save.ts`、`store.ts` | 重封装与发布、会话目录 |
@@ -72,6 +72,8 @@ Windows 的 `setContentProtection` 会把窗口从采集中排除。macOS 的 Sc
 - 先打开画面和声音再倒计时，权限问题在倒计时前就会暴露。开启“录制时最小化”时，窗口在最后一秒离开，停止后恢复；原本就不可见的窗口不处理。
 - 停止（Ctrl+Alt+Shift+S）和暂停（Ctrl+Alt+Shift+P）快捷键只在录制期间占用，被其他软件占用时界面会说明。
 - 开始快捷键（默认 Ctrl+Alt+Shift+R，可改可清除）从应用启动起一直占用。标题栏组件在任何页面都把当前设置和所选内容同步给主进程。按下后立即开始，不倒计时；FusionKit 不在前台时不最小化它，因为停止后恢复窗口会抢走游戏的焦点。没选过屏幕时录光标所在的屏幕；窗口或区域没选好、已不在时不会改录别的，而是提示原因（不在前台时发系统通知）。
+- 框选后录制（默认 Ctrl+Alt+Shift+A）在鼠标所在的屏幕上打开一次性选区。拖动框选或选择预设尺寸，松开后可移动选框、拖动边角缩放、按方向键微调（Shift 加速）。按 Enter、双击框内或点「开始录制」立即开录，Esc 取消。沿用音画、自动停止和悬浮控制条设置，跳过倒计时，不覆盖录屏页的模式、目标和上次选区。无法确定目标屏幕时取消本次操作。FusionKit 在前台且开启最小化时，框选前先最小化，取消、失败或停止后恢复。
+- 两个入口可在「全局快捷键」中分别改键或清除。编辑组合键时暂时释放两键，框选或录制中重复按键无效。升级时已有的自定义直接录制键优先，若与新增默认键相同，框选快捷键留空。
 - 分片按序号写盘，缺一片就停止并保存已有内容。每 5 秒检查磁盘，剩余空间不足以再写一份时自动停止。
 - 设定了自动停止时，按不含暂停的时长结束并保存。
 - 麦克风静音只把音量降为 0，设备保持打开。

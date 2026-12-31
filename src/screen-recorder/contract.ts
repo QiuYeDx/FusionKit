@@ -111,7 +111,10 @@ export const SCREEN_SHORTCUTS = Object.freeze({ stop: 'Ctrl+Alt+Shift+S', pause:
 export type ScreenShortcut = keyof typeof SCREEN_SHORTCUTS;
 /** Starts a recording from any program; the user may choose another key or none. */
 export const DEFAULT_START_KEY = 'Ctrl+Alt+Shift+R';
+export const DEFAULT_REGION_KEY = 'Ctrl+Alt+Shift+A';
 export const isRecordingKey = (accelerator: string) => (Object.values(SCREEN_SHORTCUTS) as string[]).includes(accelerator);
+export const startKeySchema = acceleratorSchema.refine(key => !isRecordingKey(key)).nullable();
+const startBinding = z.object({ accelerator: z.string(), active: z.boolean() }).strict().nullable();
 
 export const screenSnapshotSchema = z.object({
   /** Strictly increasing; an older snapshot is dropped. */
@@ -129,8 +132,8 @@ export const screenSnapshotSchema = z.object({
   lowDisk: z.boolean(),
   /** macOS asks for a permission before a screen can be captured; `granted` elsewhere. */
   screenAccess: z.enum(['granted', 'needed']),
-  /** `stop` and `pause` work while a recording runs; null: another program holds it. `start` is the key the user chose; null: none. */
-  shortcuts: z.object({ stop: z.string().nullable(), pause: z.string().nullable(), start: z.object({ accelerator: z.string(), active: z.boolean() }).strict().nullable() }).strict(),
+  /** Stop and pause work during recording. The two start bindings are independently configurable. */
+  shortcuts: z.object({ stop: z.string().nullable(), pause: z.string().nullable(), start: startBinding, region: startBinding }).strict(),
   outputDirectory: outputDirectorySummarySchema,
   recordings: z.array(screenItemSchema),
 }).strict();
@@ -178,13 +181,15 @@ export type ScreenStart = z.infer<typeof screenStartSchema>;
 /** What the start key records. The page keeps it current, because the key is pressed while another program is in front. */
 export const quickStartSchema = z.object({
   /** Null: no key. */
-  key: acceleratorSchema.refine(key => !isRecordingKey(key)).nullable(),
+  key: startKeySchema,
+  regionKey: startKeySchema,
+  regionTexts: z.object({ hint: z.string().min(1).max(200), start: word, cancel: word }).strict(),
   mode: z.enum(CAPTURE_MODES),
   /** The screen or window chosen on the page since the application started. */
   sourceId: sourceIdSchema.nullable(),
   region: framedRegionSchema.nullable(),
   settings: screenSettingsSchema,
-}).strict();
+}).strict().refine(plan => !plan.key || plan.key !== plan.regionKey);
 export type QuickStartPlan = z.infer<typeof quickStartSchema>;
 
 const empty = z.object({}).strict();

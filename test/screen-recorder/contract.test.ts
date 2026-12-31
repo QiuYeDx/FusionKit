@@ -7,7 +7,7 @@ import { regionOnDisplay, regionOnOverlay } from '../../electron/main/screen-rec
 import { saveArgs } from '../../electron/main/screen-recorder/save';
 import { assertLegacyScreenRecorderChannelAllowed, createScreenRecorderApi } from '../../electron/preload/screen-recorder-api';
 import { SCREEN_CONTROLS_CHANNELS, SCREEN_HOST_CHANNELS, SCREEN_METHODS, SCREEN_REGION_CHANNELS } from '../../src/screen-recorder/channels';
-import { DEFAULT_START_KEY, MAX_VIDEO_BITS, outputSize, quickStartSchema, SCREEN_SHORTCUTS, screenStartSchema, videoBitsPerSecond, type ScreenStart } from '../../src/screen-recorder/contract';
+import { DEFAULT_REGION_KEY, DEFAULT_START_KEY, MAX_VIDEO_BITS, outputSize, quickStartSchema, SCREEN_SHORTCUTS, screenStartSchema, videoBitsPerSecond, type ScreenStart } from '../../src/screen-recorder/contract';
 import { sanitizeScreenPreferences } from '../../src/store/tools/media/useScreenRecorderPreferences';
 
 const start: ScreenStart = { sourceId: 'screen:1:0', region: null, systemSound: true, microphoneId: null, resolution: 'source', fps: 30, quality: 'standard', countdown: 3, minimize: true, stopAfter: 0, controls: null, namePrefix: '录屏' };
@@ -45,9 +45,11 @@ describe('screen recorder contract', () => {
 
   it('takes no start key that already stops or pauses', () => {
     const { sourceId, region, ...settings } = start;
-    const plan = { key: DEFAULT_START_KEY, mode: 'screen', sourceId, region, settings };
+    const plan = { key: DEFAULT_START_KEY, regionKey: DEFAULT_REGION_KEY, regionTexts: { hint: 'Draw', start: 'Start', cancel: 'Cancel' }, mode: 'screen', sourceId, region, settings };
     expect(quickStartSchema.safeParse(plan).success).toBe(true);
     for (const key of [...Object.values(SCREEN_SHORTCUTS), 'R']) expect(quickStartSchema.safeParse({ ...plan, key }).success).toBe(false);
+    for (const regionKey of [...Object.values(SCREEN_SHORTCUTS), DEFAULT_START_KEY, 'A']) expect(quickStartSchema.safeParse({ ...plan, regionKey }).success).toBe(false);
+    expect(quickStartSchema.safeParse({ ...plan, key: null, regionKey: null }).success).toBe(true);
   });
 
   it('maps a frame drawn on an overlay that sits lower than its display', () => {
@@ -80,6 +82,9 @@ describe('screen recorder contract', () => {
     expect(sanitizeScreenPreferences({ region: { ...region, frame: { ...region.frame, x: 0.9 } } }).region).toBeNull();
     expect(['Ctrl+F9', null, SCREEN_SHORTCUTS.stop, 'R', undefined].map(startKey => sanitizeScreenPreferences({ startKey }).startKey)).toEqual(['Ctrl+F9', null, DEFAULT_START_KEY, DEFAULT_START_KEY, DEFAULT_START_KEY]);
     expect(sanitizeScreenPreferences(null)).toMatchObject({ mode: 'screen', systemSound: true, microphone: false });
+    expect(sanitizeScreenPreferences({ startKey: 'Ctrl+F9' })).toMatchObject({ startKey: 'Ctrl+F9', regionKey: DEFAULT_REGION_KEY });
+    expect(sanitizeScreenPreferences({ startKey: DEFAULT_REGION_KEY })).toMatchObject({ startKey: DEFAULT_REGION_KEY, regionKey: null });
+    expect(sanitizeScreenPreferences({ regionKey: null }).regionKey).toBeNull();
   });
 });
 

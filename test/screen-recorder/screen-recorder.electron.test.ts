@@ -51,6 +51,20 @@ async function chooseOutput(page: Page) {
   await page.waitForFunction(() => (document.querySelector('[data-testid=screen-settings] input') as HTMLInputElement | null)?.value === 'out');
 }
 
+/** Invoke registered callbacks without sending keys to other desktop applications. */
+async function interceptShortcuts(app: MediaApp['app']) {
+  await app.evaluate(({ globalShortcut, screen }) => {
+    // The synthetic source belongs to the primary display even if the real pointer is elsewhere.
+    screen.getCursorScreenPoint = () => {
+      const { x, y } = screen.getPrimaryDisplay().bounds;
+      return { x, y };
+    };
+    const keys = (globalThis as any).__screenKeys = new Map<string, () => void>();
+    globalShortcut.register = ((accelerator: string, run: () => void) => { keys.set(accelerator, run); return true; }) as typeof globalShortcut.register;
+    globalShortcut.unregister = ((accelerator: string) => { keys.delete(accelerator); }) as typeof globalShortcut.unregister;
+  });
+}
+
 /** The floating bar of the running recording. */
 async function controlsOf(media: MediaApp): Promise<Page> {
   const find = () => media.app.windows().find(window => window.url().includes('screen-recorder-controls'));
@@ -220,6 +234,77 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
     } finally { await media.close(); }
   }, 90_000);
 
+  it('selects and adjusts an area from another page, cancels or records without changing the direct target', async () => {
+    const root = await createTestRun(path.resolve('test-results/screen-recorder'), 'region-key-');
+    const media = await open(root);
+    try {
+      const { page, app, output } = media;
+      await chooseOutput(page);
+      await page.locator('[data-testid=screen-mode-window]').click();
+      await page.locator('[data-testid=screen-source]').filter({ hasText: 'Test window' }).click();
+      const key = page.locator('[data-testid=screen-region-key-key]');
+      await key.click();
+      await page.keyboard.press('Control+Alt+Shift+R');
+      await page.locator('[data-sonner-toast]').filter({ hasText: '两个录制快捷键不能相同' }).waitFor();
+      await page.locator('[data-testid=screen-region-key-clear]').click();
+      await page.locator('[data-testid=screen-region-key][data-status=inactive]').waitFor();
+      await interceptShortcuts(app);
+      await key.click();
+      await page.keyboard.press('Control+Alt+Shift+F8');
+      await page.locator('[data-testid=screen-region-key][data-status=active]').waitFor();
+      await openRoute(page, '/tools');
+      const pick = async () => {
+        const opened = app.waitForEvent('window');
+        await app.evaluate(() => { (globalThis as any).__screenKeys.get('Ctrl+Alt+Shift+F8')(); });
+        const overlay = await opened;
+        await overlay.locator('#start').filter({ hasText: 'Enter' }).waitFor();
+        expect(await overlay.locator('#confirm').isHidden()).toBe(true);
+        expect(await overlay.locator('#start').isDisabled()).toBe(true);
+        await overlay.keyboard.press('Enter');
+        const [w, h] = await overlay.evaluate(() => [innerWidth, innerHeight]);
+        await overlay.mouse.move(w * 0.1, h * 0.1);
+        await overlay.mouse.down();
+        await overlay.mouse.move(w * 0.4, h * 0.4, { steps: 4 });
+        await overlay.mouse.up();
+        await overlay.locator('[data-edge=se]').hover();
+        await overlay.mouse.down();
+        await overlay.mouse.move(w * 0.6, h * 0.6, { steps: 4 });
+        await overlay.mouse.up();
+        await overlay.keyboard.press('ArrowRight');
+        expect(await overlay.locator('#start').isEnabled()).toBe(true);
+        return overlay;
+      };
+      const cancelled = await pick();
+      const closed = cancelled.waitForEvent('close');
+      await cancelled.keyboard.press('Escape').catch(() => undefined);
+      await closed;
+      expect(await readdir(output)).toEqual([]);
+      const overlay = await pick();
+      await overlay.screenshot({ path: path.join(root, 'quick-region.png') });
+      await overlay.keyboard.press('Enter').catch(() => undefined);
+      await page.locator('[data-testid=titlebar-screen]').waitFor();
+      expect(overlay.isClosed()).toBe(true);
+      await page.waitForTimeout(1200);
+      await page.locator('[data-testid=titlebar-screen-stop]').click();
+      await openRoute(page, ROUTE);
+      await page.locator('[data-testid=screen-item][data-status=done]').waitFor();
+      await page.locator('[data-testid=screen-source][aria-checked=true]').filter({ hasText: 'Test window' }).waitFor();
+      const { video } = await probe(path.join(output, (await readdir(output))[0]));
+      expect(Math.abs(video.width! - 640)).toBeLessThanOrEqual(4);
+      expect(Math.abs(video.height! - 360)).toBeLessThanOrEqual(4);
+      for (const method of ['button', 'double-click']) {
+        const next = await pick();
+        if (method === 'button') await next.locator('#start').click().catch(() => undefined);
+        else await next.locator('#frame').dblclick().catch(() => undefined);
+        await phase(page, 'recording');
+        await page.locator('[data-testid=screen-discard]').click();
+        await page.locator('[role=alertdialog] button, [role=dialog] button').filter({ hasText: '放弃录制' }).click();
+        await phase(page, 'idle');
+      }
+      expect(media.errors).toEqual([]);
+    } finally { await media.close(); }
+  }, 90_000);
+
   it('starts by its key, follows the sound to another output and says how often the picture changes', async () => {
     const root = await createTestRun(path.resolve('test-results/screen-recorder'), 'key-');
     const media = await open(root);
@@ -229,12 +314,7 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       for (const id of ['screen-minimize', 'screen-fps-60', 'screen-quality-game']) await page.locator(`[data-testid=${id}]`).click();
       const key = page.locator('[data-testid=screen-start-key-key]');
       const shown = process.platform === 'darwin' ? '⌃⌥⇧F9' : 'Ctrl + Alt + Shift + F9';
-      // The system's keyboard is not touched: what is registered is kept here and called.
-      await app.evaluate(({ globalShortcut }) => {
-        const keys = (globalThis as any).__screenKeys = new Map<string, () => void>();
-        globalShortcut.register = ((accelerator: string, run: () => void) => { keys.set(accelerator, run); return true; }) as typeof globalShortcut.register;
-        globalShortcut.unregister = ((accelerator: string) => { keys.delete(accelerator); }) as typeof globalShortcut.unregister;
-      });
+      await interceptShortcuts(app);
       const held = () => app.evaluate(() => [...(globalThis as any).__screenKeys.keys()] as string[]);
       const press = () => app.evaluate(() => { (globalThis as any).__screenKeys.get('Ctrl+Alt+Shift+F9')(); });
       // The keys that stop a recording cannot start one.
@@ -246,10 +326,10 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       await page.keyboard.press('Control+Alt+Shift+F9');
       await page.locator('[data-testid=screen-start-key][data-status=active]').waitFor();
       expect(await key.innerText()).toBe(shown);
-      expect(await held()).toEqual(['Ctrl+Alt+Shift+F9']);
-      await page.locator('[data-testid=screen-games]').scrollIntoViewIfNeeded();
+      expect(await held()).toEqual(['Ctrl+Alt+Shift+F9', 'Ctrl+Alt+Shift+A']);
+      await page.locator('[data-testid=screen-shortcuts]').scrollIntoViewIfNeeded();
       await settle(page);
-      await shoot(page, root, 'games');
+      await shoot(page, root, 'shortcuts');
 
       // A window that was never chosen is not replaced by something else.
       await page.locator('[data-testid=screen-mode-window]').click();
@@ -319,6 +399,16 @@ describe.runIf(process.env.FUSIONKIT_SCREEN_E2E === '1')('screen recorder (Elect
       expect(await hasHorizontalOverflow(page)).toBe(false);
       await page.locator('[data-testid=screen-settings]').scrollIntoViewIfNeeded();
       await shoot(page, root, 'settings');
+      const shortcuts = page.locator('[data-testid=screen-shortcuts]');
+      await shortcuts.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await settle(page);
+      const bounds = await shortcuts.evaluate(element => {
+        const { top, bottom } = element.getBoundingClientRect();
+        return { top, below: innerHeight - bottom };
+      });
+      expect(bounds.top).toBeGreaterThan(40);
+      expect(bounds.below).toBeGreaterThan(64);
+      await shoot(page, root, 'shortcuts');
       expect(media.errors).toEqual([]);
     } finally { await media.close(); }
   }, 60_000);
