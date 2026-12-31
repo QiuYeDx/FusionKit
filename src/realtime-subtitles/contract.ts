@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Cue } from './cues';
+import { EXPORT_FORMATS } from './export';
 import { GLOSSARY_MAX_CHARACTERS } from './glossary';
 import { SPEECH_LANGUAGES, TARGET_LANGUAGES } from './languages';
 import { MT_MODELS, REGIONS, type Region } from './pricing';
@@ -180,6 +181,10 @@ export const realtimeRequestSchemas = {
   forgetKey: z.object({ region: z.enum(REGIONS) }).strict(),
   testConnection: z.object({ region: z.enum(REGIONS), model: z.enum(MT_MODELS).nullable() }).strict(),
   openPrivacySettings: none,
+  /** Asks where to save; the content is what the page shows. */
+  exportSubtitles: z.object({ format: z.enum(EXPORT_FORMATS), content: z.enum(DISPLAY_MODES), name: z.string().min(1).max(60) }).strict(),
+  /** Writes the session for Subtitle Studio to read; the file goes when FusionKit quits. */
+  prepareStudio: z.object({ content: z.enum(DISPLAY_MODES), name: z.string().min(1).max(60) }).strict(),
 } as const;
 export type RealtimeMethod = keyof typeof realtimeRequestSchemas;
 export type RealtimeRequest<K extends RealtimeMethod> = z.input<(typeof realtimeRequestSchemas)[K]>;
@@ -189,6 +194,9 @@ export interface RealtimeValues {
   /** What each part answered; null: it works, or it was not asked. */
   testConnection: { speech: RealtimeErrorCode | null; translation: RealtimeErrorCode | null };
   openPrivacySettings: object;
+  /** Null: the user cancelled. */
+  exportSubtitles: { fileName: string; path: string; missing: number } | null;
+  prepareStudio: { path: string; missing: number };
 }
 export type RealtimeResult<T> = { ok: true; value: T } | { ok: false; error: { code: RealtimeErrorCode } };
 export type RealtimeApi = { readonly supported: boolean; readonly platform: 'win32' | 'darwin' | 'other' } & {

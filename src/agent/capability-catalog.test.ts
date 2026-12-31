@@ -13,6 +13,9 @@ describe("official Agent capability catalog", () => {
     expect(media.sort()).toEqual(["audioEditor", "audioRecorder", "mediaConverter", "screenRecorder", "videoTrimmer"]);
     expect(AGENT_CAPABILITIES.map(item => item.toolKey).sort()).toEqual([...official, "mediaConverter"].sort());
     expect(AGENT_CAPABILITIES).toHaveLength(8);
+    // It listens to the computer and costs money: only the user starts it.
+    expect(source).toContain('id: "realtimeSubtitles"');
+    expect(AGENT_CAPABILITIES.map(item => item.toolKey)).not.toContain("realtimeSubtitles");
     for (const item of AGENT_CAPABILITIES) {
       expect(item.route).toMatch(/^\/tools\//);
       expect(item.operations.length).toBeGreaterThan(0);

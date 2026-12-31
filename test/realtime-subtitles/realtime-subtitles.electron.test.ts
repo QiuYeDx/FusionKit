@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { hasHorizontalOverflow, launchMediaApp, openRoute, setAppearance, settle, shoot, type Language, type MediaApp, type Theme } from '../media-converter/helpers/media-ui';
+import { hasHorizontalOverflow, launchMediaApp, openRoute, setAppearance, settle, shoot, type Language, type MediaApp, waitForApp, type Theme } from '../media-converter/helpers/media-ui';
 import { createTestRun } from '../support/testRun';
 import { SENTENCES, startFakeService, type FakeService, type Script } from './fake-service';
 
@@ -111,18 +111,38 @@ describe.runIf(process.env.FUSIONKIT_REALTIME_E2E === '1')('realtime subtitles (
 
     // The subtitles are still there, also after the page is loaded again.
     await page.reload();
+    await waitForApp(page);
     await openRoute(page, ROUTE);
     await cue(page, SENTENCES[0]).waitFor();
     await settle(page);
     await shoot(page, root, 'ended');
     expect(media.errors).toEqual([]);
 
+    // Saved where the user says, and opened in Subtitle Studio.
+    const file = path.join(root, 'saved.srt');
+    await media.app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as unknown as typeof dialog.showSaveDialog; }, file);
+    await page.locator(id('realtime-export')).click();
+    await page.locator(id('realtime-export-srt')).waitFor();
+    await settle(page);
+    await shoot(page, root, 'export');
+    await page.locator(id('realtime-export-srt')).click();
+    await page.locator('[data-sonner-toast]').filter({ hasText: 'saved.srt' }).waitFor();
+    expect(await readFile(file, 'utf8')).toContain('みなさん、こんばんは。\n大家晚上好。');
+    await page.locator('[role=menu]').waitFor({ state: 'detached' });
+    await settle(page);
+    await page.locator(id('realtime-export')).click();
+    await page.locator(id('realtime-export-studio')).click();
+    await page.waitForFunction(() => location.hash.includes('/tools/subtitle/studio'));
+    await page.getByText(SENTENCES[0]).first().waitFor();
+    await settle(page);
+    await shoot(page, root, 'studio');
+
     // The key is nowhere a page, a log or a readable file could show it.
     const seen = await page.evaluate(async () => JSON.stringify({ ...localStorage }) + JSON.stringify(await window.realtimeSubtitles!.getSnapshot({})));
     expect(seen).not.toContain(KEY);
     expect(media.mainLog.join('\n')).not.toContain(KEY);
     const folder = path.join(root, 'profile', 'realtime-subtitles');
-    for (const file of await readdir(folder)) expect(await readFile(path.join(folder, file), 'utf8')).not.toContain(KEY);
+    for (const file of (await readdir(folder, { withFileTypes: true })).filter(entry => entry.isFile()).map(entry => entry.name)) expect(await readFile(path.join(folder, file), 'utf8')).not.toContain(KEY);
   }, 90_000);
 
   it('pauses, reconnects, switches what it shows, and locks the window', async () => {
@@ -172,6 +192,18 @@ describe.runIf(process.env.FUSIONKIT_REALTIME_E2E === '1')('realtime subtitles (
     await subs.screenshot({ path: path.join(root, 'overlay-locked.png') });
     await subs.locator('#unlock').dispatchEvent('click');
     await subs.waitForFunction(() => document.body.dataset.locked === 'false');
+
+    // An earlier sentence is shown whole or not at all.
+    const cut = await subs.evaluate(async () => {
+      let found = 0;
+      for (let i = 0; i < 15; i++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const units = [...document.querySelectorAll<HTMLElement>('.unit:not(.leaving)')];
+        found += units.slice(0, -1).filter(unit => unit.offsetTop < 0 && !unit.classList.contains('hidden')).length;
+      }
+      return found;
+    });
+    expect(cut).toBe(0);
 
     // Dragged and resized by hand.
     const bounds = () => media.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(one => one.webContents.getURL().includes('realtime-subtitles-overlay'))!.getBounds());

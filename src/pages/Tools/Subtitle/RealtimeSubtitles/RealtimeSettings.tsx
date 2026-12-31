@@ -20,6 +20,7 @@ import { ToolField } from "../../_shared/ui/ToolField";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 import { ToolSwitchRow } from "../../_shared/ui/ToolSwitchRow";
 import { ConnectionDialog } from "./ConnectionDialog";
+import { LibraryTerms } from "./LibraryTerms";
 import { DISPLAY_LABELS, isMac, LANGUAGE_LABELS, MODEL_HINTS, REGION_LABELS, SCENE_LABELS, SILENCE_LABELS } from "./labels";
 import { useSession } from "./useSession";
 
@@ -94,7 +95,7 @@ export function RealtimeSettings({ status, controller }: { status: RealtimeStatu
       </ToolConfigDisclosure>
       <ToolConfigDisclosure icon={SlidersHorizontal} title={t("advanced.title")} testId="realtime-advanced" className="border-b-0" summary={glossary.terms.length ? t("advanced.summary", { count: glossary.terms.length }) : undefined}>
         <div className="space-y-4">
-          <ToolField label={t("advanced.glossary")} hint={t("advanced.glossary_hint")} htmlFor="realtime-glossary">
+          <ToolField label={t("advanced.glossary")} hint={t("advanced.glossary_hint")} htmlFor="realtime-glossary" action={<LibraryTerms disabled={locked} />}>
             <Textarea id="realtime-glossary" data-testid="realtime-glossary" value={preferences.glossary} disabled={locked} maxLength={GLOSSARY_MAX_CHARACTERS} spellCheck={false} aria-invalid={conflicts.length > 0 || undefined}
               className="max-h-48 min-h-20 text-xs leading-5 md:text-xs" placeholder={t("advanced.glossary_placeholder")} onChange={event => set({ glossary: event.target.value })} />
             {conflicts.length > 0 && <p role="alert" className="text-[11px] leading-relaxed text-destructive">{t("advanced.glossary_conflict", { words: names(conflicts) })}</p>}

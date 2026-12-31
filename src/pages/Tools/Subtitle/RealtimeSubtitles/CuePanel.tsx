@@ -1,18 +1,21 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, Copy, Languages, ListVideo, RotateCw, Trash2 } from "lucide-react";
+import { ArrowDown, Captions, Copy, Download, Languages, ListVideo, RotateCw, Trash2 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { MorphTooltip } from "@/components/qiuye-ui/morph-tooltip";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import type { DisplayMode, RealtimeStatus } from "@/realtime-subtitles/contract";
 import type { CueUnit } from "@/realtime-subtitles/cues";
+import { EXPORT_FORMATS, type ExportFormat } from "@/realtime-subtitles/export";
 import { useRealtimeUnits, type RealtimeController } from "@/services/realtime-subtitles/controller";
 import { useRealtimeSubtitlesPreferences } from "@/store/tools/realtime-subtitles/useRealtimeSubtitlesPreferences";
 import { showToast } from "@/utils/toast";
 import { formatClock } from "../../Media/AudioRecorder/clock";
 import { ToolPanel } from "../../_shared/ui/ToolPanel";
-import { ERROR_LABELS } from "./labels";
+import { DISPLAY_LABELS, ERROR_LABELS } from "./labels";
 import { useSession } from "./useSession";
 
 /** Rows on the page; earlier ones come on request, so that hours of talk stay light. */
@@ -41,12 +44,38 @@ export function CuePanel({ status, controller }: { status: RealtimeStatus | null
   const onScroll = () => { const element = list.current; if (element) setFollowing(element.scrollHeight - element.scrollTop - element.clientHeight < 32); };
   const copy = useCallback((text: string) => { navigator.clipboard.writeText(text).then(() => showToast(t("cues.copied"), "success"), () => showToast(t("cues.copy_failed"), "error")); }, [t]);
   const retry = useCallback((unit: string | null) => { controller.call("translate", { unit }).catch(failed); }, [controller, failed]);
+  const navigate = useNavigate();
+  const save = async (format: ExportFormat) => {
+    try {
+      const saved = await controller.call("exportSubtitles", { format, content: display, name: t("title") });
+      if (saved) showToast(t("cues.exported", { name: saved.fileName }), "success", { description: saved.missing ? t("cues.export_missing", { count: saved.missing }) : undefined, action: { label: t("common:action.open_file_location"), onClick: () => { void window.ipcRenderer.invoke("show-item-in-folder", saved.path); } } });
+    } catch (error) { failed(error); }
+  };
+  const toStudio = async () => {
+    try {
+      const { path, missing } = await controller.call("prepareStudio", { content: display, name: t("title") });
+      const result = await window.subtitleStudio.importSubtitlePaths({ encoding: "utf-8", paths: [path] });
+      const item = result.ok ? result.value.items[0] : undefined;
+      if (!item?.ok) { showToast(t("errors.studio_unavailable"), "error"); return; }
+      if (missing) showToast(t("cues.export_missing", { count: missing }), "warning");
+      navigate(`/tools/subtitle/studio?view=documents&document=${encodeURIComponent(item.document.id)}`);
+    } catch (error) { failed(error); }
+  };
+  const settled = units.some(unit => unit.status !== "partial");
   const visible = units.slice(-shown), missing = status?.untranslated ?? 0;
 
   return <ToolPanel icon={ListVideo} title={t("cues.title")} badge={units.length ? <span data-testid="realtime-count" className="text-[11px] tabular-nums text-muted-foreground">{t("cues.count", { count: units.length })}</span> : undefined} headerClassName="min-h-[49px] py-2"
     actions={units.length ? <>
       {display !== "source" && missing > 0 && !status?.translationError && status?.phase !== "stopping" && <Button type="button" size="sm" variant="outline" className="h-8" data-testid="realtime-translate-missing" onClick={() => retry(null)}><Languages className="size-3.5" />{t("cues.translate_missing", { count: missing })}</Button>}
       <MorphTooltip content={t("cues.copy_all")}><Button type="button" size="icon-sm" variant="ghost" data-testid="realtime-copy-all" aria-label={t("cues.copy_all")} onClick={() => copy(units.map(unit => unitText(unit, display)).join(display === "bilingual" ? "\n\n" : "\n"))}><Copy /></Button></MorphTooltip>
+      <DropdownMenu>
+        <MorphTooltip content={t("cues.export")}><DropdownMenuTrigger asChild><Button type="button" size="icon-sm" variant="ghost" data-testid="realtime-export" aria-label={t("cues.export")} disabled={!settled}><Download /></Button></DropdownMenuTrigger></MorphTooltip>
+        <DropdownMenuContent align="end">
+          {EXPORT_FORMATS.map(format => <DropdownMenuItem key={format} data-testid={"realtime-export-" + format} onSelect={() => void save(format)}><Download />{t("cues.export_as", { format: format.toUpperCase(), content: t(DISPLAY_LABELS[display]) })}</DropdownMenuItem>)}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem data-testid="realtime-export-studio" onSelect={() => void toStudio()}><Captions />{t("cues.open_studio")}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <MorphTooltip content={t("cues.clear")}><Button type="button" size="icon-sm" variant="ghost" data-testid="realtime-clear" aria-label={t("cues.clear")} onClick={() => setClearing(true)}><Trash2 /></Button></MorphTooltip>
     </> : undefined}>
     {units.length === 0 ? <p data-testid="realtime-empty" className="px-6 py-10 text-center text-xs leading-5 text-muted-foreground">{t("cues.empty")}</p>

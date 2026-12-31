@@ -7,7 +7,7 @@
   var shown = new Map(); // id → { node, main, second, until }
   var over = new Map(); // ids that had their time, with the text they had
   var view = null, runningSince = 0, dragging = false;
-  var SHOWN = 2, FADE = 350, HINT = 8000;
+  var SHOWN = 2, FADE = 160, HINT = 8000;
 
   /** The two lines of a sentence: what the user reads first, and the other language under it. */
   function textOf(unit) {

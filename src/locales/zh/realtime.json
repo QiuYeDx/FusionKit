@@ -200,7 +200,22 @@
     "clear_body": "清除后无法恢复。正在运行的识别不受影响。",
     "latest": "回到最新",
     "earlier": "显示更早的 {{count}} 句",
-    "trimmed": "内容太多，最早的 {{count}} 句已移除"
+    "trimmed": "内容太多，最早的 {{count}} 句已移除",
+    "export": "导出",
+    "export_as": "导出 {{format}}（{{content}}）",
+    "open_studio": "在字幕工作台打开",
+    "exported": "已导出“{{name}}”",
+    "export_missing": "有 {{count}} 句没有译文"
+  },
+  "library": {
+    "add": "从翻译资料添加",
+    "title": "选择翻译资料",
+    "hint": "只复制语言一致的术语，之后修改资料不影响这里。",
+    "empty": "没有语言一致且含术语的资料。",
+    "unreadable": "翻译资料读取失败，请重试。",
+    "terms": "{{count}} 个术语",
+    "added": "已添加 {{count}} 个词",
+    "nothing": "这些术语都已经在列表里"
   },
   "overlay": {
     "pause": "暂停",

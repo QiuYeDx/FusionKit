@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { app, dialog, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { recorderUnsupportedReason } from '../../../src/audio-recorder/contract';
 import { REALTIME_EVENTS, REALTIME_METHODS, realtimeChannel } from '../../../src/realtime-subtitles/channels';
 import { realtimeRequestSchemas, type OverlayTexts, type RealtimeErrorCode, type RealtimeMethod, type RealtimeResult, type RealtimeStatus, type RealtimeValues, type SentenceSilence } from '../../../src/realtime-subtitles/contract';
+import { unitsOf } from '../../../src/realtime-subtitles/cues';
+import { exportName, exportSubtitles, type ExportFormat } from '../../../src/realtime-subtitles/export';
 import type { z } from 'zod';
 import { HostFrameSource } from '../audio-recorder/host';
 import { MAC_AUDIO_PRIVACY_URL } from '../audio-recorder/ipc';
@@ -128,6 +131,21 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
     watched.add(window);
     window.once('closed', () => { if (service.busy) overlay.setStyle({ visible: true }); });
   };
+  const handoff = path.join(root, 'studio');
+  // Left behind when the application did not end the usual way.
+  const dropHandoff = () => rm(handoff, { recursive: true, force: true }).catch(error => log('The files for Subtitle Studio could not be removed.', error));
+  void dropHandoff();
+  const written = (content: Parsed<'exportSubtitles'>['content'], format: ExportFormat) => {
+    const result = exportSubtitles(unitsOf(service.cues()), content, format);
+    if (!result.cues) throw new RealtimeError('nothing_to_export');
+    return result;
+  };
+  /** Whole or not at all. */
+  const write = async (file: string, text: string) => {
+    const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID().slice(0, 8)}.partial`);
+    try { await writeFile(temporary, text, { encoding: 'utf8', flag: 'wx' }); await rename(temporary, file); }
+    catch (error) { await rm(temporary, { force: true }).catch(() => undefined); log('The subtitles could not be saved.', (error as NodeJS.ErrnoException).code); throw new RealtimeError('save_failed'); }
+  };
   let testing = false;
   const handlers: RealtimeHandlers = {
     getSnapshot: async () => service.snapshot(),
@@ -166,6 +184,25 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
         return { speech: heard, translation: translated };
       } finally { testing = false; }
     },
+    exportSubtitles: async ({ format, content, name }) => {
+      written(content, format);
+      const window = getWindow();
+      const request = { defaultPath: path.join(app.getPath('documents'), `${exportName(name, service.status().session?.startedAt ?? Date.now())}.${format}`), filters: [{ name: format.toUpperCase(), extensions: [format] }] };
+      const { canceled, filePath } = window && !window.isDestroyed() ? await dialog.showSaveDialog(window, request) : await dialog.showSaveDialog(request);
+      if (canceled || !filePath) return null;
+      // A running session went on while the dialog was open.
+      const { text, missing } = written(content, format);
+      await write(filePath, text);
+      return { fileName: path.basename(filePath), path: filePath, missing };
+    },
+    prepareStudio: async ({ content, name }) => {
+      const { text, missing } = written(content, 'srt');
+      const folder = path.join(handoff, randomUUID());
+      await mkdir(folder, { recursive: true });
+      const file = path.join(folder, `${exportName(name, service.status().session?.startedAt ?? Date.now())}.srt`);
+      await write(file, text);
+      return { path: file, missing };
+    },
     openPrivacySettings: async () => {
       if (platform !== 'darwin') throw new RealtimeError('platform_unsupported');
       await shell.openExternal(MAC_AUDIO_PRIVACY_URL);
@@ -184,6 +221,7 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
       if (shortcut) globalShortcut.unregister(LOCK_SHORTCUT);
       try { await service.shutdown(); } catch (error) { log('The session did not shut down cleanly.', error); }
       overlay.dispose();
+      await dropHandoff();
     })(),
   };
 }

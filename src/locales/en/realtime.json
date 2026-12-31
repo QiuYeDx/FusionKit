@@ -200,7 +200,22 @@
     "clear_body": "This cannot be undone. A running session goes on.",
     "latest": "Latest",
     "earlier": "Show {{count}} earlier",
-    "trimmed": "The first {{count}} sentences were dropped to save memory"
+    "trimmed": "The first {{count}} sentences were dropped to save memory",
+    "export": "Export",
+    "export_as": "Export {{format}} ({{content}})",
+    "open_studio": "Open in Subtitle Studio",
+    "exported": "Exported “{{name}}”",
+    "export_missing": "{{count}} sentences have no translation"
+  },
+  "library": {
+    "add": "Add from materials",
+    "title": "Choose materials",
+    "hint": "Copies the terms of matching languages. Later changes to the materials do not reach this list.",
+    "empty": "No materials with terms in these languages.",
+    "unreadable": "The materials could not be read. Try again.",
+    "terms": "{{count}} terms",
+    "added": "Added {{count}} words",
+    "nothing": "These terms are in the list already"
   },
   "overlay": {
     "pause": "Pause",

@@ -44,3 +44,23 @@ export function matchTerms(terms: readonly GlossaryTerm[], sentence: string, lim
   return terms.filter((term): term is { source: string; target: string } => term.target !== null && text.includes(fold(term.source)))
     .sort((a, b) => b.source.length - a.source.length).slice(0, limit);
 }
+
+/** What a term of the translation materials needs to become lines here; a structural part of `TermEntry`. */
+export interface LibraryTerm { source: string; target: string; aliases: readonly string[]; strength: string }
+/** Adds terms of the translation materials that are not in the list yet. The lines are a copy: later changes to the materials do not reach a session. */
+export function addLibraryTerms(text: string, terms: readonly LibraryTerm[]): { text: string; added: number } {
+  const known = new Set(parseGlossary(text).terms.map(term => term.source));
+  const lines: string[] = [];
+  let size = text.length;
+  const room = GLOSSARY_MAX_LINES - text.split(/\r?\n/).length;
+  for (const term of terms) for (const word of [term.source, ...term.aliases]) {
+    const source = word.trim().replace(/\s+/g, ' '), target = (term.strength === 'keep_source' ? source : term.target).trim().replace(/\s+/g, ' ');
+    if (!source || !target || /^#|[=＝]/.test(source) || known.has(source)) continue;
+    const line = `${source}=${target}`;
+    if (lines.length >= room || (size += line.length + 1) > GLOSSARY_MAX_CHARACTERS) return { text: join(text, lines), added: lines.length };
+    known.add(source);
+    lines.push(line);
+  }
+  return { text: join(text, lines), added: lines.length };
+}
+const join = (text: string, lines: string[]) => [text.trimEnd(), ...lines].filter(Boolean).join('\n');

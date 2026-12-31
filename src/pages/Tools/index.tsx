@@ -13,7 +13,7 @@ import "./tools.css";
 /**
  * The two AI tools come first, as wide tiles; the three single-purpose tools follow. On a wide window the
  * five fill two rows exactly (2 + 3), on a medium one the first spans the row and the rest pair up. Where realtime
- * subtitles run there are six, in pairs.
+ * subtitles run there are six, in two rows of three.
  */
 const CLASSIC_TOOLS: (ToolTileItem & { span: string })[] = [
   { id: "translator", titleKey: "tools:fields.subtitle_translator", descKey: "tools:field_desc.subtitle_translator",
@@ -28,6 +28,12 @@ const CLASSIC_TOOLS: (ToolTileItem & { span: string })[] = [
     chips: ["tools:chips.name_translator_files", "tools:chips.name_translator_safe"], translateChips: true, templateId: "bilingual_names", span: "lg:col-span-2" },
 ];
 
+const EXPERIMENTAL_TOOLS: ToolTileItem[] = [
+  { id: "textTranslator", titleKey: "tools:fields.text_translator", descKey: "tools:field_desc.text_translator",
+    chips: ["tools:chips.text_translator_txt", "tools:chips.text_translator_markdown"], translateChips: true },
+];
+
+/** Among the classic tools where the system sound can be captured. Agents never start it: it listens to the computer and costs money. */
 const REALTIME_TOOL: ToolTileItem = {
   id: "realtimeSubtitles", titleKey: "tools:fields.realtime_subtitles", descKey: "tools:field_desc.realtime_subtitles",
   chips: ["tools:chips.realtime_subtitles_window", "tools:chips.realtime_subtitles_cloud"], translateChips: true,
@@ -35,13 +41,8 @@ const REALTIME_TOOL: ToolTileItem = {
 function classicTools(): (ToolTileItem & { span: string })[] {
   if (!isRealtimeSupported()) return CLASSIC_TOOLS;
   const [translator, transcriber, ...others] = CLASSIC_TOOLS;
-  return [translator, transcriber, REALTIME_TOOL, ...others].map(item => ({ ...item, span: "lg:col-span-3" }));
+  return [translator, transcriber, REALTIME_TOOL, ...others].map(item => ({ ...item, span: "lg:col-span-2" }));
 }
-
-const EXPERIMENTAL_TOOLS: ToolTileItem[] = [
-  { id: "textTranslator", titleKey: "tools:fields.text_translator", descKey: "tools:field_desc.text_translator",
-    chips: ["tools:chips.text_translator_txt", "tools:chips.text_translator_markdown"], translateChips: true },
-];
 
 /**
  * Tools that work on audio and video files, shown only where their engine runs. Agents run the media converter

@@ -15,7 +15,7 @@ export const OVERLAY_ACTIONS = ['pause', 'stop', 'hide', 'lock', 'larger', 'smal
 export type OverlayAction = (typeof OVERLAY_ACTIONS)[number];
 export interface OverlayView { phase: RealtimePhase; standby: boolean; display: DisplayMode; texts: OverlayTexts; style: OverlayStyle; units: CueUnit[] }
 
-export const OVERLAY_SIZE = Object.freeze({ minWidth: 320, minHeight: 84, width: 960, height: 168, gap: 48 });
+export const OVERLAY_SIZE = Object.freeze({ minWidth: 320, minHeight: 84, width: 960, height: 168, gap: 48, lost: 150 });
 const rectangle = z.object({ x: z.number().int(), y: z.number().int(), width: z.number().int().positive(), height: z.number().int().positive() });
 const fileSchema = z.object({ version: z.literal(1), style: overlayStyleSchema.partial().catch({}), bounds: rectangle.nullable().catch(null) });
 
@@ -28,9 +28,10 @@ export function defaultBounds(area: Rectangle): Rectangle {
 export function fitBounds(bounds: Rectangle | null, areas: readonly Rectangle[]): Rectangle {
   if (!bounds) return defaultBounds(areas[0]);
   const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
-  const area = areas.find(one => x >= one.x && x < one.x + one.width && y >= one.y && y < one.y + one.height);
-  // The screen it was on is gone.
-  if (!area) return defaultBounds(areas[0]);
+  const away = (one: Rectangle) => Math.hypot(Math.max(one.x - x, 0, x - one.x - one.width), Math.max(one.y - y, 0, y - one.y - one.height));
+  const area = areas.reduce((nearest, one) => away(one) < away(nearest) ? one : nearest);
+  // Dragged over an edge it comes back to it; far from every screen, the one it was on is gone.
+  if (away(area) > OVERLAY_SIZE.lost) return defaultBounds(areas[0]);
   const width = Math.min(area.width, Math.max(OVERLAY_SIZE.minWidth, bounds.width)), height = Math.min(area.height, Math.max(OVERLAY_SIZE.minHeight, bounds.height));
   const limit = (value: number, low: number, high: number) => Math.round(Math.min(high, Math.max(low, value)));
   return { x: limit(bounds.x, area.x, area.x + area.width - width), y: limit(bounds.y, area.y, area.y + area.height - height), width: Math.round(width), height: Math.round(height) };

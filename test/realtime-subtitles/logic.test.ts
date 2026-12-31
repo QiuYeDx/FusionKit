@@ -1,6 +1,9 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { CueBook, joinSentences, unitsOf, type SentenceResult } from '../../src/realtime-subtitles/cues';
-import { hotwordsOf, isHotword, matchTerms, parseGlossary } from '../../src/realtime-subtitles/glossary';
+import { importSubtitleText } from '../../src/subtitle-studio/formats/import';
+import { CueBook, joinSentences, unitsOf, type CueUnit, type SentenceResult } from '../../src/realtime-subtitles/cues';
+import { exportName, exportSubtitles } from '../../src/realtime-subtitles/export';
+import { addLibraryTerms, hotwordsOf, isHotword, matchTerms, parseGlossary } from '../../src/realtime-subtitles/glossary';
 import { sameLanguage } from '../../src/realtime-subtitles/languages';
 import { hourlyCost } from '../../src/realtime-subtitles/pricing';
 import { Ledger } from '../../electron/main/realtime-subtitles/ledger';
@@ -80,6 +83,36 @@ describe('glossary', () => {
     expect(isHotword('Клофелин Белмедпрепараты')).toBe(false);
     expect(isHotword('Human immunodeficiency virus type 1')).toBe(true);
     expect(isHotword('a b c d e f g h')).toBe(false);
+  });
+});
+
+describe('export', () => {
+  const unit = (id: string, beginMs: number, endMs: number | null, source: string, text?: string, status: CueUnit['status'] = 'final'): CueUnit =>
+    ({ id, members: [id], beginMs, endMs, source, status, translation: text ? { state: 'done', text, language: 'zh-Hans', error: null } : null });
+  const units = [unit('1', 0, 1500, 'はい。', '是。'), unit('2', 3_661_002, null, 'a < b & c', undefined), unit('3', 3_661_902, 3_661_800, '途中', undefined, 'interrupted'), unit('4', 3_700_000, null, 'まだ', undefined, 'partial')];
+  it('writes what is there and makes up neither translations nor order', () => {
+    const both = exportSubtitles(units, 'bilingual', 'srt');
+    expect(both).toMatchObject({ cues: 3, missing: 2 });
+    expect(both.text).toBe('1\n00:00:00,000 --> 00:00:01,500\nはい。\n是。\n\n2\n01:01:01,002 --> 01:01:01,902\na < b & c\n\n3\n01:01:01,902 --> 01:01:01,903\n途中\n');
+    expect(exportSubtitles(units, 'target', 'srt')).toMatchObject({ cues: 1, missing: 2 });
+    expect(exportSubtitles(units, 'source', 'srt')).toMatchObject({ cues: 3, missing: 0 });
+    expect(exportSubtitles([], 'source', 'vtt').cues).toBe(0);
+  });
+  it('is read back by Subtitle Studio with the same sentences', () => {
+    for (const format of ['srt', 'vtt'] as const) {
+      const { text } = exportSubtitles(units, 'source', format);
+      const { cues } = importSubtitleText(text, { format, displayName: `a.${format}`, encoding: 'utf-8', digest: createHash('sha256').update(text).digest('hex') }, randomUUID);
+      expect(cues.map(cue => [cue.timing.startMs, cue.source.plain])).toEqual([[0, 'はい。'], [3_661_002, 'a < b & c'], [3_661_902, '途中']]);
+    }
+  });
+  it('names the file for every system', () => {
+    expect(exportName('实时字幕: a/b', new Date(2026, 11, 30, 9, 5).getTime())).toBe('实时字幕 a b 2026-12-30 09.05');
+  });
+  it('copies terms of the materials once', () => {
+    const terms = [{ source: 'ぺこら', target: '佩克拉', aliases: ['ぺこーら', 'ぺこら'], strength: 'required' }, { source: 'HP', target: 'x', aliases: [], strength: 'keep_source' }, { source: 'a=b', target: 'c', aliases: [], strength: 'preferred' }];
+    const first = addLibraryTerms('すいせい=彗星\n', terms);
+    expect(first).toEqual({ text: 'すいせい=彗星\nぺこら=佩克拉\nぺこーら=佩克拉\nHP=HP', added: 3 });
+    expect(addLibraryTerms(first.text, terms).added).toBe(0);
   });
 });
 

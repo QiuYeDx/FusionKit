@@ -200,7 +200,22 @@
     "clear_body": "清除後無法復原。正在執行的辨識不受影響。",
     "latest": "回到最新",
     "earlier": "顯示更早的 {{count}} 句",
-    "trimmed": "內容太多，最早的 {{count}} 句已移除"
+    "trimmed": "內容太多，最早的 {{count}} 句已移除",
+    "export": "匯出",
+    "export_as": "匯出 {{format}}（{{content}}）",
+    "open_studio": "在字幕工作台開啟",
+    "exported": "已匯出「{{name}}」",
+    "export_missing": "有 {{count}} 句沒有譯文"
+  },
+  "library": {
+    "add": "從翻譯資料新增",
+    "title": "選擇翻譯資料",
+    "hint": "只複製語言一致的術語，之後修改資料不影響這裡。",
+    "empty": "沒有語言一致且含術語的資料。",
+    "unreadable": "翻譯資料讀取失敗，請重試。",
+    "terms": "{{count}} 個術語",
+    "added": "已新增 {{count}} 個詞",
+    "nothing": "這些術語都已經在清單裡"
   },
   "overlay": {
     "pause": "暫停",
