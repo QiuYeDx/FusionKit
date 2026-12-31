@@ -9,7 +9,8 @@ import { cn } from "@/lib/utils";
 import { formatClock } from "@/pages/Tools/Media/AudioRecorder/clock";
 import { ERROR_LABELS, isScreenRecorderSupported, warningLabel } from "@/pages/Tools/Media/ScreenRecorder/labels";
 import type { ScreenItem, ScreenSnapshot } from "@/screen-recorder/contract";
-import { getScreenRecorder, screenErrorCodeOf, useScreenProgress, useScreenState } from "@/services/screen-recorder/controller";
+import { getScreenRecorder, screenErrorCodeOf, useScreenProgress, useScreenState, type ScreenRecorderController } from "@/services/screen-recorder/controller";
+import { useQuickStart } from "@/services/screen-recorder/quick-start";
 import { showSystemNotification } from "@/utils/notification";
 import { showToast } from "@/utils/toast";
 
@@ -29,7 +30,7 @@ function useOutcomes(snapshot: ScreenSnapshot | null, reveal: (id: string) => vo
       if (item.status === "done") {
         const warning = warningLabel(item.warning);
         const title = t("toast.saved", { name: item.fileName });
-        showToast(title, warning ? "warning" : "success", { description: warning ? t(warning) : undefined, duration: 8000, action: { label: t("item.reveal"), onClick: () => show.current(item.id) } });
+        showToast(title, warning && item.warning !== "capture_slow" ? "warning" : "success", { description: warning ? t(warning) : undefined, duration: 8000, action: { label: t("item.reveal"), onClick: () => show.current(item.id) } });
         // Stopped from another window: the notice inside FusionKit would go unseen.
         if (!document.hasFocus()) showSystemNotification(t("title"), title);
       } else if (item.status === "failed") {
@@ -39,6 +40,16 @@ function useOutcomes(snapshot: ScreenSnapshot | null, reveal: (id: string) => vo
       }
     }
   }, [snapshot, t]);
+}
+
+/** The start key works while FusionKit is not in front, so a refusal has to reach the user there. */
+function useRefusals(controller: ScreenRecorderController) {
+  const { t } = useTranslation("screen");
+  useEffect(() => controller.onRefused(code => {
+    const title = t("toast.refused", { reason: t(ERROR_LABELS[code]) });
+    showToast(title, "error");
+    if (!document.hasFocus()) showSystemNotification(t("title"), title);
+  }), [controller, t]);
 }
 
 /** The screen recorder in the title bar: on every page but its own a running recording shows its clock and can be stopped. */
@@ -54,6 +65,8 @@ function Capsule() {
   const controller = getScreenRecorder();
   const { snapshot } = useScreenState(controller);
   useOutcomes(snapshot, id => { controller.call("reveal", { id }).catch(error => showToast(t(ERROR_LABELS[screenErrorCodeOf(error)]), "error")); });
+  useQuickStart(controller);
+  useRefusals(controller);
   const phase = snapshot?.phase;
   return <AnimatePresence initial={false}>
     {elsewhere && (phase === "recording" || phase === "paused" || phase === "stopping") && <motion.div key="screen" data-testid="titlebar-screen" data-phase={phase}

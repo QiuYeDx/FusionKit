@@ -23,6 +23,8 @@ export interface ServiceDependencies {
   screenAccess: () => ScreenSnapshot['screenAccess'];
   /** Takes the application off the screen; false when it was not on it. */
   window: { minimize(): boolean; restore(): void };
+  /** The key that starts a recording; it lives outside the recording. */
+  startKey: () => ScreenSnapshot['shortcuts']['start'];
   /** Registers one key for as long as a recording runs; null when another program holds it. */
   shortcuts: { register(accelerator: string, run: () => void): boolean; unregister(accelerator: string): void };
   power: { start(): number; stop(id: number): void };
@@ -38,6 +40,12 @@ export interface ServiceDependencies {
 const HEARTBEAT_MS = 5000;
 /** How long a window takes to leave the screen. */
 const LEAVE_MS = 700;
+/** A shorter stretch of slow capture is not worth a word. */
+const SLOW_CAPTURE_MS = 5000;
+
+/** Of what the recording and the saving have to say, the graver. */
+const graver = (recorded: ScreenErrorCode | null, saved: ScreenErrorCode | null) =>
+  recorded === 'capture_slow' || recorded === 'frames_reduced' && saved === 'picture_incomplete' ? saved ?? recorded : recorded ?? saved;
 
 interface Active {
   journal: ScreenJournal;
@@ -48,6 +56,8 @@ interface Active {
   recordedMs: number;
   /** The encoder could not keep up at some point. */
   slowed: boolean;
+  /** How long the system delivered clearly fewer pictures than asked for. */
+  slowCaptureMs: number;
   broken: ScreenErrorCode | null;
   powerId: number | null;
   heartbeat: ReturnType<typeof setInterval> | null;
@@ -65,7 +75,7 @@ export class ScreenRecorderService {
   /** Files that are being renamed or moved to the trash. */
   readonly #held = new Set<string>();
   #lowDisk = false;
-  #keys: ScreenSnapshot['shortcuts'] = { stop: null, pause: null };
+  #keys: Record<ScreenShortcut, string | null> = { stop: null, pause: null };
   /** Set while a start is under way; ending it makes the start give up at its next step. */
   #starting: { cancelled: boolean; lost: boolean } | null = null;
   #ending: Promise<void> | null = null;
@@ -80,6 +90,7 @@ export class ScreenRecorderService {
     deps.capture.onProgress = progress => {
       const active = this.#active;
       if (!active || (this.#phase !== 'recording' && this.#phase !== 'paused')) return;
+      if (progress.captureSlow) active.slowCaptureMs += Math.max(0, progress.recordedMs - active.recordedMs);
       active.recordedMs = progress.recordedMs;
       active.slowed ||= progress.slowedTo !== null;
       deps.emitProgress({ ...progress, bytes: active.bytes });
@@ -129,7 +140,7 @@ export class ScreenRecorderService {
     const running = this.#active?.journal.id;
     return {
       revision: ++this.#revision, phase: this.#phase, activeId: running ?? null, countdown: this.#countdown, active: this.#info, lowDisk: this.#lowDisk,
-      screenAccess: this.#deps.screenAccess(), shortcuts: this.#keys,
+      screenAccess: this.#deps.screenAccess(), shortcuts: { ...this.#keys, start: this.#deps.startKey() },
       outputDirectory: { displayName: path.basename(output.path) || output.path, isDefault: output.isDefault },
       recordings: [...this.#journals.values()].filter(journal => journal.id !== running).sort((a, b) => b.createdAt - a.createdAt).map(journal => this.#item(journal)),
     };
@@ -192,7 +203,7 @@ export class ScreenRecorderService {
       const file = await open(this.#deps.store.capture(journal), 'wx');
       // Cancelled while the file was being opened: nothing owns it yet.
       if (attempt.cancelled) { await file.close(); check(); }
-      const active: Active = this.#active = { journal, file, writes: Promise.resolve(), bytes: 0, recordedMs: 0, slowed: false, broken: null, powerId: null, heartbeat: null };
+      const active: Active = this.#active = { journal, file, writes: Promise.resolve(), bytes: 0, recordedMs: 0, slowed: false, slowCaptureMs: 0, broken: null, powerId: null, heartbeat: null };
       try { active.powerId = this.#deps.power.start(); } catch (error) { this.#deps.log('The sleep blocker could not start.', error); }
       active.heartbeat = setInterval(() => { void this.#beat(active); }, HEARTBEAT_MS);
       this.#takeKeys();
@@ -294,7 +305,7 @@ export class ScreenRecorderService {
       const { journal } = active;
       if (!keep) await this.#deps.store.remove(journal.id).catch(error => this.#deps.log('The discarded recording could not be removed.', error));
       else {
-        const next: ScreenJournal = { ...journal, durationMs: duration || active.recordedMs, warning: active.broken ?? warning ?? (active.slowed ? 'frames_reduced' : null),
+        const next: ScreenJournal = { ...journal, durationMs: duration || active.recordedMs, warning: active.broken ?? warning ?? (active.slowed ? 'frames_reduced' : active.slowCaptureMs >= Math.max(SLOW_CAPTURE_MS, active.recordedMs / 4) ? 'capture_slow' : null),
           state: active.bytes ? 'saving' : 'failed', failure: active.bytes ? null : 'empty_recording' };
         this.#journals.set(journal.id, next);
         await this.#deps.store.write(next).catch(error => this.#deps.log('The journal could not be written.', error));
@@ -347,7 +358,7 @@ export class ScreenRecorderService {
     try {
       const saved = await this.#deps.save(this.#deps.store.capture(journal), journal, this.#saveAbort.signal);
       next = { ...journal, state: 'published', publishedPath: saved.filePath, identity: saved.identity, sizeBytes: saved.sizeBytes, savedAt: this.#deps.now(),
-        durationMs: saved.durationMs ?? journal.durationMs, failure: null, warning: saved.warning === 'picture_incomplete' && journal.warning === 'frames_reduced' ? saved.warning : journal.warning ?? saved.warning };
+        durationMs: saved.durationMs ?? journal.durationMs, failure: null, warning: graver(journal.warning, saved.warning) };
       this.#available.set(journal.id, true);
     } catch (error) {
       // The application is closing: the next run finds the capture and offers it again.

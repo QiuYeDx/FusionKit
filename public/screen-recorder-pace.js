@@ -127,6 +127,54 @@
     };
   }
 
-  var api = { createFragmentReader: createFragmentReader, createPace: createPace };
+  /** Fewer new pictures a second than this: little happens on the screen, and that says nothing about the capture. */
+  var MOVING_FPS = 10;
+  var SLOW_SHARE = 0.75;
+  var SLOW_SECONDS = 5;
+
+  /**
+   * How many new pictures a second the system delivers. Most captures send one only when something changed, so a low
+   * number alone is no trouble: `slow` needs a picture that moves all the time and still comes too seldom. A film
+   * with fewer frames than the recording looks the same, which is why this is a hint and never changes anything.
+   */
+  function createArrival(fps) {
+    var count = 0, since = null, seconds = [];
+    return {
+      frame: function () { count += 1; },
+      /** Begins anew, also after a pause. */
+      reset: function (now) { count = 0; since = now; seconds = []; },
+      tick: function (now) {
+        if (since === null || now - since < 1000) return;
+        seconds.push(count * 1000 / (now - since));
+        if (seconds.length > SLOW_SECONDS) seconds.shift();
+        count = 0; since = now;
+      },
+      rate: function () {
+        var last = seconds.slice(-2);
+        return last.length ? Math.min(fps, Math.round(last.reduce(function (sum, value) { return sum + value; }, 0) / last.length)) : null;
+      },
+      slow: function () { return seconds.length === SLOW_SECONDS && seconds.every(function (value) { return value >= MOVING_FPS && value < fps * SLOW_SHARE; }); },
+    };
+  }
+
+  var SILENT_MS = 10000;
+  var MAX_SILENT_MS = 60000;
+  /**
+   * When to open the system sound again because nothing at all is heard. On Windows it belongs to the output that was
+   * the default when it was opened, and after a change that one is perfectly silent. Real silence looks the same, so
+   * it is tried less and less often.
+   */
+  function createSilence() {
+    var from = null, wait = SILENT_MS;
+    return { update: function (peak, now) {
+      if (peak > 0) { from = null; wait = SILENT_MS; return false; }
+      if (from === null) { from = now; return false; }
+      if (now - from < wait) return false;
+      from = now; wait = Math.min(MAX_SILENT_MS, wait * 2);
+      return true;
+    } };
+  }
+
+  var api = { createFragmentReader: createFragmentReader, createPace: createPace, createArrival: createArrival, createSilence: createSilence };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.screenPace = api;
 })(this);

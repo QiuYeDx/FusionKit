@@ -4,7 +4,7 @@ import { screenRequestSchemas, type ScreenMethod } from './contract';
 export const SCREEN_CHANNEL_PREFIX = 'screen-recorder:';
 export const SCREEN_METHODS = Object.freeze(Object.keys(screenRequestSchemas) as ScreenMethod[]);
 export const screenChannel = (method: ScreenMethod) => SCREEN_CHANNEL_PREFIX + method;
-export const SCREEN_EVENTS = { changed: 'screen-recorder:changed', progress: 'screen-recorder:progress' } as const;
+export const SCREEN_EVENTS = { changed: 'screen-recorder:changed', progress: 'screen-recorder:progress', refused: 'screen-recorder:refused' } as const;
 
 /** Between the main process and its own hidden pages; the public bridges never reach them (FK-PIT-0007). */
 export const SCREEN_HOST_CHANNELS = {

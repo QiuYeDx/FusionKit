@@ -14,7 +14,7 @@ export class ScreenClientError extends Error {
 export const screenErrorCodeOf = (error: unknown): ScreenErrorCode => error instanceof ScreenClientError ? error.code : 'unknown';
 
 export interface ScreenState { readonly snapshot: ScreenSnapshot | null; readonly error: ScreenErrorCode | null }
-const NO_PROGRESS: ScreenProgress = Object.freeze({ recordedMs: 0, bytes: 0, system: null, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null });
+const NO_PROGRESS: ScreenProgress = Object.freeze({ recordedMs: 0, bytes: 0, system: null, microphone: null, systemLost: false, microphoneLost: false, slowedTo: null, capturedFps: null, captureSlow: false });
 
 export class ScreenRecorderController {
   #state: ScreenState = { snapshot: null, error: null };
@@ -47,6 +47,9 @@ export class ScreenRecorderController {
     this.#progress = progress;
     for (const listener of [...this.#progressListeners]) listener();
   }
+
+  /** The start key was pressed and nothing could be recorded. */
+  onRefused = (listener: (code: ScreenErrorCode) => void): (() => void) => this.getApi()?.onRefused(listener) ?? (() => undefined);
 
   /** Reads the snapshot; also the way to look again after the user changed a system setting. */
   load = (): Promise<void> => this.#loading ??= (async () => {

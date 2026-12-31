@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { inputDeviceSchema, inputIdSchema, outputDirectorySummarySchema, RECORDING_NAME_MAX, type InputDevice } from '../audio-recorder/contract';
+import { acceleratorSchema, inputDeviceSchema, inputIdSchema, outputDirectorySummarySchema, RECORDING_NAME_MAX, type InputDevice } from '../audio-recorder/contract';
 
 /**
  * The shared contract of the screen recorder (docs/features/screen-recorder/design.md). It depends on
@@ -11,7 +11,7 @@ import { inputDeviceSchema, inputIdSchema, outputDirectorySummarySchema, RECORDI
 export const SCREEN_ERROR_CODES = [
   'platform_unsupported', 'screen_denied', 'sound_denied', 'mic_denied', 'mic_missing', 'invalid_request', 'busy', 'not_recording',
   'source_missing', 'capture_failed', 'source_ended', 'output_dir_unwritable', 'disk_space_low', 'runtime_unavailable', 'save_failed',
-  'frames_reduced', 'picture_incomplete', 'empty_recording', 'not_found', 'file_changed', 'name_taken', 'rename_failed', 'trash_failed', 'unknown',
+  'nothing_chosen', 'frames_reduced', 'capture_slow', 'picture_incomplete', 'empty_recording', 'not_found', 'file_changed', 'name_taken', 'rename_failed', 'trash_failed', 'unknown',
 ] as const;
 export const screenErrorCodeSchema = z.enum(SCREEN_ERROR_CODES);
 export type ScreenErrorCode = z.infer<typeof screenErrorCodeSchema>;
@@ -25,7 +25,8 @@ export type FrameRate = (typeof FRAME_RATES)[number];
 /** `source` keeps the picture's own size, up to {@link MAX_PICTURE}. */
 export const RESOLUTIONS = ['source', '1080', '720'] as const;
 export type Resolution = (typeof RESOLUTIONS)[number];
-export const QUALITIES = ['small', 'standard', 'high'] as const;
+/** `game`: for a picture that moves everywhere at once, which the others smear. */
+export const QUALITIES = ['small', 'standard', 'high', 'game'] as const;
 export type Quality = (typeof QUALITIES)[number];
 export const COUNTDOWNS = [0, 3, 5] as const;
 export type Countdown = (typeof COUNTDOWNS)[number];
@@ -47,13 +48,14 @@ export function outputSize(picture: Size, resolution: Resolution): Size {
   return { width: even(picture.width), height: even(picture.height) };
 }
 
-const BITS_PER_PIXEL: Record<Quality, number> = { small: 0.04, standard: 0.07, high: 0.12 };
+const BITS_PER_PIXEL: Record<Quality, number> = { small: 0.04, standard: 0.07, high: 0.12, game: 0.25 };
 /** Twice the frames do not need twice the bits: neighbouring frames are more alike. */
 const RATE_FACTOR: Record<FrameRate, number> = { 15: 0.65, 30: 1, 60: 1.5 };
 export const bitsPerPixelSecond = (fps: FrameRate, quality: Quality): number => 30 * BITS_PER_PIXEL[quality] * RATE_FACTOR[fps];
+export const MAX_VIDEO_BITS = 70e6;
 /** The most a second of picture takes; a screen on which little happens takes far less. */
 export function videoBitsPerSecond({ width, height }: Size, fps: FrameRate, quality: Quality): number {
-  return Math.round(Math.min(50e6, Math.max(1e6, width * height * bitsPerPixelSecond(fps, quality))));
+  return Math.round(Math.min(MAX_VIDEO_BITS, Math.max(1e6, width * height * bitsPerPixelSecond(fps, quality))));
 }
 
 /** A part of a screen, as fractions of its width and height. */
@@ -95,8 +97,21 @@ export const screenItemSchema = z.object({
 }).strict();
 export type ScreenItem = z.infer<typeof screenItemSchema>;
 
+/** What is recorded: a whole screen, one window, or a part of a screen. */
+export const CAPTURE_MODES = ['screen', 'window', 'region'] as const;
+export type CaptureMode = (typeof CAPTURE_MODES)[number];
+/** A frame with the screen it was drawn on: ids change, the name and the size say whether it is the same one. */
+export const framedRegionSchema = z.object({ screen: z.string().max(300), width: z.number().int().positive(), height: z.number().int().positive(), frame: regionSchema });
+export type FramedRegion = z.infer<typeof framedRegionSchema>;
+export const frameOn = (region: FramedRegion | null, source: Pick<ScreenSource, 'name' | 'size'> | null | undefined): Region | null =>
+  region && source?.size && region.screen === source.name && region.width === source.size.width && region.height === source.size.height ? region.frame : null;
+
+/** Work only while a recording runs. */
 export const SCREEN_SHORTCUTS = Object.freeze({ stop: 'Ctrl+Alt+Shift+S', pause: 'Ctrl+Alt+Shift+P' });
 export type ScreenShortcut = keyof typeof SCREEN_SHORTCUTS;
+/** Starts a recording from any program; the user may choose another key or none. */
+export const DEFAULT_START_KEY = 'Ctrl+Alt+Shift+R';
+export const isRecordingKey = (accelerator: string) => (Object.values(SCREEN_SHORTCUTS) as string[]).includes(accelerator);
 
 export const screenSnapshotSchema = z.object({
   /** Strictly increasing; an older snapshot is dropped. */
@@ -114,8 +129,8 @@ export const screenSnapshotSchema = z.object({
   lowDisk: z.boolean(),
   /** macOS asks for a permission before a screen can be captured; `granted` elsewhere. */
   screenAccess: z.enum(['granted', 'needed']),
-  /** Keys that work now, while a recording runs; null: another program holds it. */
-  shortcuts: z.object({ stop: z.string().nullable(), pause: z.string().nullable() }).strict(),
+  /** `stop` and `pause` work while a recording runs; null: another program holds it. `start` is the key the user chose; null: none. */
+  shortcuts: z.object({ stop: z.string().nullable(), pause: z.string().nullable(), start: z.object({ accelerator: z.string(), active: z.boolean() }).strict().nullable() }).strict(),
   outputDirectory: outputDirectorySummarySchema,
   recordings: z.array(screenItemSchema),
 }).strict();
@@ -128,6 +143,10 @@ export const screenProgressSchema = z.object({
   system: peak, microphone: peak, systemLost: z.boolean(), microphoneLost: z.boolean(),
   /** Frames a second while the encoder cannot keep up with those asked for; else null. */
   slowedTo: z.number().int().positive().nullable(),
+  /** New pictures a second as the system delivers them; a still screen has none. Null until it was measured. */
+  capturedFps: z.number().int().nonnegative().nullable(),
+  /** The picture moves all the time, but clearly less often than asked for. */
+  captureSlow: z.boolean(),
 }).strict();
 export type ScreenProgress = z.infer<typeof screenProgressSchema>;
 
@@ -136,9 +155,8 @@ const word = z.string().min(1).max(60);
 export const controlTextsSchema = z.object({ pause: word, resume: word, stop: word, cancel: word, mute: word, unmute: word, recording: word, paused: word }).strict();
 export type ControlTexts = z.infer<typeof controlTextsSchema>;
 
-export const screenStartSchema = z.object({
-  sourceId: sourceIdSchema,
-  region: regionSchema.nullable(),
+/** All of a start but what is recorded. */
+export const screenSettingsSchema = z.object({
   systemSound: z.boolean(),
   microphoneId: inputIdSchema.nullable(),
   resolution: z.enum(RESOLUTIONS),
@@ -152,8 +170,22 @@ export const screenStartSchema = z.object({
   controls: controlTextsSchema.nullable(),
   /** The localized start of the file name; the main process adds the time and removes unsafe characters. */
   namePrefix: z.string().min(1).max(40),
-}).strict().refine(request => !request.region || request.sourceId.startsWith('screen:'));
+}).strict();
+export type ScreenSettings = z.infer<typeof screenSettingsSchema>;
+export const screenStartSchema = screenSettingsSchema.extend({ sourceId: sourceIdSchema, region: regionSchema.nullable() }).strict().refine(request => !request.region || request.sourceId.startsWith('screen:'));
 export type ScreenStart = z.infer<typeof screenStartSchema>;
+
+/** What the start key records. The page keeps it current, because the key is pressed while another program is in front. */
+export const quickStartSchema = z.object({
+  /** Null: no key. */
+  key: acceleratorSchema.refine(key => !isRecordingKey(key)).nullable(),
+  mode: z.enum(CAPTURE_MODES),
+  /** The screen or window chosen on the page since the application started. */
+  sourceId: sourceIdSchema.nullable(),
+  region: framedRegionSchema.nullable(),
+  settings: screenSettingsSchema,
+}).strict();
+export type QuickStartPlan = z.infer<typeof quickStartSchema>;
 
 const empty = z.object({}).strict();
 const byId = z.object({ id: z.string().min(1).max(80) }).strict();
@@ -165,6 +197,7 @@ export const screenRequestSchemas = {
   pickRegion: z.object({ sourceId: sourceIdSchema, initial: regionSchema.nullable(), hint: z.string().max(200), confirm: word, start: word, cancel: word }).strict(),
   requestAccess: empty,
   start: screenStartSchema,
+  setQuickStart: quickStartSchema,
   pause: empty, resume: empty, stop: empty, discard: empty,
   mute: z.object({ muted: z.boolean() }).strict(),
   pickOutputDirectory: empty, resetOutputDirectory: empty,
@@ -183,7 +216,7 @@ export interface ScreenValues {
   /** Null when the user cancelled; `start`: they want to record it right away. */
   pickRegion: { region: Region; start: boolean } | null;
   requestAccess: Nothing;
-  start: Nothing; pause: Nothing; resume: Nothing; stop: Nothing; discard: Nothing; mute: Nothing;
+  start: Nothing; setQuickStart: Nothing; pause: Nothing; resume: Nothing; stop: Nothing; discard: Nothing; mute: Nothing;
   pickOutputDirectory: { changed: boolean }; resetOutputDirectory: Nothing;
   recover: Nothing; remove: Nothing; trash: Nothing; reveal: Nothing; open: Nothing;
   listen: { url: string };
@@ -203,6 +236,8 @@ export type ScreenApi = {
   readonly platform: 'win32' | 'darwin' | 'other';
   onChanged(listener: (snapshot: ScreenSnapshot) => void): () => void;
   onProgress(listener: (progress: ScreenProgress) => void): () => void;
+  /** The start key was pressed and nothing could be recorded. */
+  onRefused(listener: (code: ScreenErrorCode) => void): () => void;
 } & { [K in ScreenMethod]: (request: ScreenRequest<K>) => Promise<ScreenResult<ScreenValues[K]>> };
 
 export { inputDeviceSchema, RECORDING_NAME_MAX, type InputDevice };

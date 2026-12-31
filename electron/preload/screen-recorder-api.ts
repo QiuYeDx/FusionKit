@@ -1,6 +1,6 @@
 import { recorderPlatformOf, recorderUnsupportedReason } from '../../src/audio-recorder/contract';
 import { SCREEN_EVENTS, SCREEN_METHODS, screenChannel } from '../../src/screen-recorder/channels';
-import { screenProgressSchema, screenSnapshotSchema, type ScreenApi } from '../../src/screen-recorder/contract';
+import { screenErrorCodeSchema, screenProgressSchema, screenSnapshotSchema, type ScreenApi } from '../../src/screen-recorder/contract';
 
 type Listener = (event: unknown, payload: unknown) => void;
 export interface ScreenIpcRenderer {
@@ -22,6 +22,7 @@ export function createScreenRecorderApi(ipc: ScreenIpcRenderer, platform: string
     ...Object.fromEntries(SCREEN_METHODS.map(method => [method, (request: unknown) => ipc.invoke(screenChannel(method), request ?? {})])),
     onChanged: subscribe(SCREEN_EVENTS.changed, screenSnapshotSchema),
     onProgress: subscribe(SCREEN_EVENTS.progress, screenProgressSchema),
+    onRefused: subscribe(SCREEN_EVENTS.refused, screenErrorCodeSchema),
   }) as unknown as ScreenApi;
 }
 

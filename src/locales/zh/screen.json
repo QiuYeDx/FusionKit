@@ -55,7 +55,10 @@
     "low_disk": "磁盘空间快用完了，空间不足时会自动停止并保存。",
     "window_hint": "录制期间请不要最小化这个窗口，否则画面会停住。",
     "stops_at": "录到 {{time}} 时自动停止并保存",
-    "slowed": "电脑暂时跟不上，已降到每秒 {{fps}} 帧，画面不会中断。"
+    "slowed": "电脑暂时跟不上，已降到每秒 {{fps}} 帧，画面不会中断。",
+    "capture_slow": "画面每秒只更新约 {{fps}} 次，低于所选的 {{asked}} 帧。如果正在录游戏，可以降低游戏画质或录制分辨率；播放的视频本身帧率较低时属于正常。",
+    "captured_fps": "实际 {{fps}} fps",
+    "still": "画面静止"
   },
   "permission": {
     "title": "需要屏幕录制权限",
@@ -92,6 +95,8 @@
     "quality_small": "省空间",
     "quality_standard": "标准",
     "quality_high": "高",
+    "quality_game": "游戏",
+    "quality_hint": "画面变化快时选“游戏”，更清晰，文件约为“高”的两倍。",
     "output": "保存位置",
     "output_select": "选择保存文件夹",
     "output_reset": "恢复默认位置",
@@ -148,7 +153,8 @@
     "save_failed": "写入磁盘时出错，录制已提前结束。",
     "runtime_unavailable": "视频处理组件不可用，已直接保存原始录制，拖动进度可能较慢。",
     "frames_reduced": "录制时电脑较忙，部分画面的帧率低于设定。可以降低分辨率或帧率后再录。",
-    "picture_incomplete": "电脑太忙，部分画面没有录完整，声音不受影响。请降低分辨率或帧率后再录。"
+    "picture_incomplete": "电脑太忙，部分画面没有录完整，声音不受影响。请降低分辨率或帧率后再录。",
+    "capture_slow": "画面更新比所选帧率慢。如果录的是游戏，可以降低游戏画质或录制分辨率；播放的视频本身帧率较低时属于正常。"
   },
   "errors": {
     "platform_unsupported": "当前系统不支持录屏。",
@@ -172,7 +178,8 @@
     "trash_failed": "无法移动文件，请在文件夹中手动删除。",
     "unknown": "操作失败，请重试。",
     "name_taken": "这个文件夹里已经有同名文件，请换一个名字。",
-    "rename_failed": "无法重命名这个文件，请检查文件夹权限后重试。"
+    "rename_failed": "无法重命名这个文件，请检查文件夹权限后重试。",
+    "nothing_chosen": "还没有选好录制内容，请先在录屏页选择窗口或框选区域。"
   },
   "toast": {
     "saved": "录屏已保存：{{name}}",
@@ -180,6 +187,16 @@
     "cleared": "已移除 {{count}} 条记录",
     "added_to_converter": "已加入转换队列",
     "already_in_converter": "转换队列中已有这个文件",
-    "open_converter": "查看"
+    "open_converter": "查看",
+    "refused": "没有开始录屏：{{reason}}"
+  },
+  "games": {
+    "title": "录游戏和视频",
+    "key_hint": "在游戏或其他程序里按下，会按当前设置立即开始，不倒计时。",
+    "key_taken": "这个组合键已用于停止或暂停录屏，请换一个。",
+    "tip_borderless": "游戏请使用无边框或窗口模式，独占全屏可能录成黑屏。",
+    "tip_settings": "录游戏建议选 60 帧和“游戏”画质；画面跟不上时，把分辨率降到 1080p。",
+    "tip_protected": "受版权保护的视频可能录成黑屏，这是系统限制。",
+    "tip_hdr": "HDR 画面会录成普通画面，颜色可能与看到的不同。"
   }
 }

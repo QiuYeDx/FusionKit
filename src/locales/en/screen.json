@@ -55,7 +55,10 @@
     "low_disk": "The disk is nearly full. The recording stops and is saved when space runs out.",
     "window_hint": "Do not minimize this window while recording, or its picture freezes.",
     "stops_at": "Stops and saves at {{time}}",
-    "slowed": "This computer cannot keep up. Recording continues at {{fps}} fps."
+    "slowed": "This computer cannot keep up. Recording continues at {{fps}} fps.",
+    "capture_slow": "The picture updates only about {{fps}} times a second, below the {{asked}} fps you chose. For a game, lower its graphics settings or the recording resolution. For a video with a lower frame rate, this is normal.",
+    "captured_fps": "{{fps}} fps now",
+    "still": "Still picture"
   },
   "permission": {
     "title": "Screen recording is not allowed yet",
@@ -92,6 +95,8 @@
     "quality_small": "Small file",
     "quality_standard": "Standard",
     "quality_high": "High",
+    "quality_game": "Game",
+    "quality_hint": "“Game” keeps fast motion sharp. Files are about twice the size of “High”.",
     "output": "Save to",
     "output_select": "Choose a folder",
     "output_reset": "Use the default folder",
@@ -148,7 +153,8 @@
     "save_failed": "The recording ended early because writing to the disk failed.",
     "runtime_unavailable": "The media tools are unavailable, so the raw capture was saved. Seeking may be slow.",
     "frames_reduced": "The computer was busy, so part of the video has fewer frames than chosen. Try a lower resolution or frame rate.",
-    "picture_incomplete": "The computer was too busy and part of the picture is missing. The sound is complete. Try a lower resolution or frame rate."
+    "picture_incomplete": "The computer was too busy and part of the picture is missing. The sound is complete. Try a lower resolution or frame rate.",
+    "capture_slow": "The picture updated less often than the frame rate you chose. For a game, lower its graphics settings or the recording resolution. For a video with a lower frame rate, this is normal."
   },
   "errors": {
     "platform_unsupported": "This system cannot record the screen.",
@@ -172,7 +178,8 @@
     "trash_failed": "The file could not be moved. Delete it in its folder.",
     "unknown": "Something went wrong. Try again.",
     "name_taken": "The folder already has a file with this name. Choose another.",
-    "rename_failed": "The file could not be renamed. Check the folder permissions and try again."
+    "rename_failed": "The file could not be renamed. Check the folder permissions and try again.",
+    "nothing_chosen": "Nothing is selected to record. Choose a window or an area on the screen recorder page first."
   },
   "toast": {
     "saved": "Recording saved: {{name}}",
@@ -180,6 +187,16 @@
     "cleared": "Entries removed: {{count}}",
     "added_to_converter": "Added to the converter",
     "already_in_converter": "Already in the converter",
-    "open_converter": "View"
+    "open_converter": "View",
+    "refused": "Recording did not start: {{reason}}"
+  },
+  "games": {
+    "title": "Games and videos",
+    "key_hint": "Press it in a game or any other program to start at once with these settings, without a countdown.",
+    "key_taken": "These keys already stop or pause the recording. Pick another combination.",
+    "tip_borderless": "Run games borderless or in a window. Exclusive full screen may be recorded as black.",
+    "tip_settings": "For games, choose 60 fps and “Game” quality. If the picture cannot keep up, lower the resolution to 1080p.",
+    "tip_protected": "Protected videos may be recorded as black. This is a system restriction.",
+    "tip_hdr": "HDR is recorded as a standard picture, so colors may look different."
   }
 }

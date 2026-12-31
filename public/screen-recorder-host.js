@@ -77,7 +77,8 @@
   }
 
   async function openSystemSound(command, context) {
-    if (command.synthetic) return syntheticTone(context, 440);
+    // Every time it is opened it sounds higher, so that a test can hear that it was.
+    if (command.synthetic) return syntheticTone(context, 440 + 220 * (command.opened = (command.opened || 0) + 1) - 220);
     // The main process hands this very page over as the picture of this request: no second screen capture.
     var stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     stream.getVideoTracks().forEach(function (t) { t.stop(); });
@@ -92,6 +93,14 @@
     if (id !== 'default') audio.deviceId = { exact: id };
     var stream = await navigator.mediaDevices.getUserMedia({ video: false, audio: audio });
     return stream.getAudioTracks()[0];
+  }
+
+  /** Which output the system plays to now; null when the browser does not say. */
+  async function defaultOutput(command) {
+    if (command.synthetic) return null;
+    var devices = await navigator.mediaDevices.enumerateDevices().catch(function () { return []; });
+    var output = devices.find(function (d) { return d.kind === 'audiooutput' && d.deviceId === 'default'; });
+    return output && (output.label || output.groupId) ? output.label + '|' + output.groupId : null;
   }
 
   /** The sounds on one clock. One that ends is opened again; the recording goes on without it meanwhile. */
@@ -109,10 +118,14 @@
       meter.fftSize = 2048;
       gain.connect(meter); gain.connect(out);
       function attach(track) {
+        var before = { track: state.track, node: state.node };
         state.track = track;
         state.node = context.createMediaStreamSource(new MediaStream([track]));
         state.node.connect(gain);
         state.lost = false;
+        // The new one is heard already: nothing is missing in between.
+        if (before.node) before.node.disconnect();
+        if (before.track) before.track.stop();
         track.addEventListener('ended', function () { if (!session.released && state.track === track) void again(); });
       }
       async function again() {
@@ -133,6 +146,17 @@
         }
         state.trying = false;
       }
+      /** Opens the sound anew while the old one still runs. */
+      state.renew = async function () {
+        if (state.trying || state.lost || session.released) return;
+        state.trying = true;
+        try {
+          var next = await open();
+          if (session.released) next.stop(); else attach(next);
+        } catch (error) { /* the old one stays */ }
+        state.trying = false;
+        if (!session.released && state.track.readyState === 'ended') void again();
+      };
       try {
         var first = await open();
         if (session.released) { first.stop(); throw problem('AbortError', 'Closed.'); }
@@ -153,9 +177,28 @@
       return state;
     }
     session.system = command.systemSound ? await line('sound', function () { return openSystemSound(command, context); }) : null;
+    if (session.system) await followOutput(session, command);
     session.microphone = command.microphoneId ? await line('microphone', function () { return openMicrophone(command, context, command.microphoneId); }) : null;
     await context.resume();
     return out.stream.getAudioTracks()[0];
+  }
+
+  /** The system sound is taken from one output. When the user changes to another, a headset for example, it goes along. */
+  async function followOutput(session, command) {
+    var known = await defaultOutput(command), timer = null;
+    function changed() {
+      // A headset that is plugged in is announced several times.
+      clearTimeout(timer);
+      timer = setTimeout(async function () {
+        var now = await defaultOutput(command);
+        if (session.released || now !== null && now === known) return;
+        known = now;
+        void session.system.renew();
+      }, 500);
+    }
+    navigator.mediaDevices.addEventListener('devicechange', changed);
+    session.cleanups.push(function () { clearTimeout(timer); navigator.mediaDevices.removeEventListener('devicechange', changed); });
+    if (command.platform === 'win32') session.silence = window.screenPace.createSilence();
   }
 
   function evenSize(width, height, command) {
@@ -218,6 +261,7 @@
         for (;;) {
           var next = await reader.read();
           if (next.done || session.released) { if (next.value) next.value.close(); break; }
+          if (session.arrival) session.arrival.frame();
           var ready;
           try { ready = shape(next.value); } finally { next.value.close(); }
           if (last) last.close();
@@ -232,7 +276,7 @@
 
   async function acquire(command) {
     release(current);
-    var session = current = { released: false, cleanups: [], system: null, microphone: null, lost: null, repeat: null, recorder: null, pace: null, fps: command.fps };
+    var session = current = { released: false, cleanups: [], system: null, microphone: null, lost: null, repeat: null, recorder: null, pace: null, arrival: null, silence: null, fps: command.fps };
     var stage = 'picture';
     try {
       var picture = await openPicture(session, command);
@@ -246,7 +290,7 @@
       stage = 'encoder';
       var type = TYPES.find(function (t) { return MediaRecorder.isTypeSupported(sound ? t.mime : t.silent); });
       if (!type) throw problem('NotSupportedError', 'No encoder.');
-      var bits = Math.round(Math.min(50e6, Math.max(1e6, frames.size.width * frames.size.height * command.bitsPerPixelSecond)));
+      var bits = Math.round(Math.min(command.maxBits, Math.max(1e6, frames.size.width * frames.size.height * command.bitsPerPixelSecond)));
       session.recorder = new MediaRecorder(new MediaStream(sound ? [frames.track, sound] : [frames.track]), {
         mimeType: sound ? type.mime : type.silent, videoBitsPerSecond: bits, audioBitsPerSecond: 192000, videoKeyFrameIntervalDuration: KEYFRAME_MS,
       });
@@ -265,9 +309,11 @@
     var recorded = 0, since = performance.now();
     var file = window.screenPace.createFragmentReader();
     session.pace = window.screenPace.createPace(session.fps);
+    session.arrival = window.screenPace.createArrival(session.fps);
+    session.arrival.reset(since);
     session.elapsed = function () { return Math.round(recorded + (since === null ? 0 : performance.now() - since)); };
     session.pause = function () { if (recorder.state === 'recording') { recorder.pause(); recorded = session.elapsed(); since = null; } };
-    session.resume = function () { if (recorder.state === 'paused') { recorder.resume(); session.repeat(); since = performance.now(); } };
+    session.resume = function () { if (recorder.state === 'paused') { recorder.resume(); session.repeat(); since = performance.now(); session.arrival.reset(since); } };
     recorder.ondataavailable = function (event) {
       if (!event.data.size) return;
       var blob = event.data;
@@ -303,9 +349,12 @@
     since = performance.now();
     session.meter = setInterval(function () {
       if (since !== null && file.milliseconds() !== null) session.pace.update(session.elapsed(), file.milliseconds());
+      if (since !== null) session.arrival.tick(performance.now());
+      var system = session.system && session.system.peak();
+      if (session.silence && session.silence.update(system, performance.now())) void session.system.renew();
       bridge.progress({
-        recordedMs: session.elapsed(), slowedTo: session.pace.slowedTo(),
-        system: session.system && session.system.peak(), microphone: session.microphone && session.microphone.peak(),
+        recordedMs: session.elapsed(), slowedTo: session.pace.slowedTo(), capturedFps: session.arrival.rate(), captureSlow: since !== null && session.arrival.slow(),
+        system: system, microphone: session.microphone && session.microphone.peak(),
         systemLost: !!(session.system && session.system.lost), microphoneLost: !!(session.microphone && session.microphone.lost),
       });
     }, 100);
