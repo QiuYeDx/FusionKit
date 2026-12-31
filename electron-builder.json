@@ -22,7 +22,7 @@
   "beforePack": "scripts/local-subtitle/runtime/electron-builder-local-subtitle-before-pack.cjs",
   "mac": {
     "extendInfo": {
-      "NSAudioCaptureUsageDescription": "FusionKit records the sound your Mac plays only while you use Audio Recorder or Screen Recorder. Recordings stay on this Mac."
+      "NSAudioCaptureUsageDescription": "FusionKit captures the sound your Mac plays only while you use Audio Recorder, Screen Recorder or Realtime Subtitles. Recordings stay on this Mac; Realtime Subtitles sends the sound to the speech service you set up."
     },
     "artifactName": "${productName}_${version}_${arch}.${ext}",
     "target": [

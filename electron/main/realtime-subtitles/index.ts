@@ -1,0 +1,188 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { app, globalShortcut, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { recorderUnsupportedReason } from '../../../src/audio-recorder/contract';
+import { REALTIME_EVENTS, REALTIME_METHODS, realtimeChannel } from '../../../src/realtime-subtitles/channels';
+import { realtimeRequestSchemas, type OverlayTexts, type RealtimeErrorCode, type RealtimeMethod, type RealtimeResult, type RealtimeStatus, type RealtimeValues, type SentenceSilence } from '../../../src/realtime-subtitles/contract';
+import type { z } from 'zod';
+import { HostFrameSource } from '../audio-recorder/host';
+import { MAC_AUDIO_PRIVACY_URL } from '../audio-recorder/ipc';
+import { mainWindowTrust } from '../media-converter/ipc';
+import { DashScopeSpeechTask, serviceUrls, SpeechError } from './asr';
+import { ConnectionStore, type KeyBox } from './credentials';
+import { RealtimeError } from './errors';
+import { SubtitleOverlay } from './overlay';
+import { RealtimeService } from './service';
+import { QwenMtTranslator, TranslationError } from './translate';
+
+/**
+ * Assembles realtime subtitles in the main process (docs/features/realtime-subtitles/design.md): a capture page of
+ * its own, the session, the subtitle window, the saved key, and the `realtime-subtitles:` IPC, which answers only
+ * the application's own window. Where the system sound cannot be captured every channel answers `platform_unsupported`.
+ */
+export interface RegisterRealtimeSubtitlesOptions {
+  getWindow: () => BrowserWindow | null;
+  userDataPath: string;
+  /** Folder of the preload bundles. */
+  preloadDirectory: string;
+  /** Loads one of the pages in `public/` into a window. */
+  loadPage: (window: BrowserWindow, page: string) => Promise<void>;
+}
+
+/** Locks and unlocks the subtitle window from anywhere, while a session runs. */
+export const LOCK_SHORTCUT = 'Ctrl+Alt+Shift+L';
+const log = (message: string, error?: unknown) => console.warn(`[realtime-subtitles] ${message}`, error instanceof Error ? error.message : error ?? '');
+
+type Parsed<K extends RealtimeMethod> = z.output<(typeof realtimeRequestSchemas)[K]>;
+export type RealtimeHandlers = { [K in RealtimeMethod]: (request: Parsed<K>) => Promise<RealtimeValues[K]> };
+
+export function registerRealtimeIpc(ipc: Pick<Electron.IpcMain, 'handle'>, handlers: RealtimeHandlers | null, ready: Promise<unknown>, trust: (event: IpcMainInvokeEvent) => boolean) {
+  let open = true;
+  const failure = (code: RealtimeErrorCode): RealtimeResult<never> => ({ ok: false, error: { code } });
+  for (const method of REALTIME_METHODS) ipc.handle(realtimeChannel(method), async (event, input: unknown) => {
+    if (!handlers) return failure('platform_unsupported');
+    let trusted = false;
+    try { trusted = trust(event); } catch { /* not ours */ }
+    const parsed = realtimeRequestSchemas[method].safeParse(input);
+    if (!trusted || !parsed.success) return failure('invalid_request');
+    await ready;
+    if (!open) return failure('busy');
+    try { return { ok: true, value: await (handlers[method] as (request: unknown) => Promise<unknown>)(parsed.data) }; }
+    catch (error) {
+      if (error instanceof RealtimeError) return failure(error.code);
+      log(`The request ${method} failed.`, error);
+      return failure('unknown');
+    }
+  });
+  return { close: () => { open = false; } };
+}
+
+/** Test builds only: a local server in place of the services, and a tone in place of the system sound. */
+export function testServer(env: Readonly<Record<string, string | undefined>>, packaged: boolean): string | null {
+  const value = env.FUSIONKIT_TEST_REALTIME;
+  return !packaged && value && /^127\.0\.0\.1:\d+$/.test(value) ? value : null;
+}
+
+export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOptions) {
+  const { getWindow } = options, { platform } = process;
+  const trust = mainWindowTrust(getWindow);
+  if (recorderUnsupportedReason(platform, process.getSystemVersion()) !== null) {
+    registerRealtimeIpc(ipcMain, null, Promise.resolve(), trust);
+    return { shutdown: () => Promise.resolve() };
+  }
+  const test = testServer(process.env, app.isPackaged);
+  const root = path.join(options.userDataPath, 'realtime-subtitles');
+  // The tests' keys are made up, and asking for the keychain would stop them.
+  const box: KeyBox = test ? { available: () => true, encrypt: text => Buffer.from(text).reverse(), decrypt: data => Buffer.from(data).reverse().toString() }
+    : { available: () => safeStorage.isEncryptionAvailable(), encrypt: text => safeStorage.encryptString(text), decrypt: data => safeStorage.decryptString(data) };
+  const connections = new ConnectionStore(path.join(root, 'connection.json'), box, log);
+  const urls: typeof serviceUrls = test ? () => ({ speech: `ws://${test}/speech`, translation: `http://${test}/translation` }) : serviceUrls;
+
+  const send = (channel: string, payload: unknown) => { const contents = getWindow()?.webContents; if (contents && !contents.isDestroyed()) contents.send(channel, payload); };
+  let texts: OverlayTexts | null = null;
+  let shortcut = false;
+  const overlay = new SubtitleOverlay({
+    file: path.join(root, 'overlay.json'), preloadPath: path.join(options.preloadDirectory, 'realtime-subtitles-overlay.mjs'),
+    loadPage: window => options.loadPage(window, 'realtime-subtitles-overlay.html'), platform, onScreen: !test, log,
+    onStyle: () => service.notify(),
+    press: action => {
+      const { phase } = service.status();
+      const work = action === 'stop' ? service.stop() : phase === 'paused' ? service.resume(service.status().session!.limits) : service.pause();
+      work.catch(error => log(`The button ${action} came too late.`, error));
+    },
+  });
+
+  /** The window and its shortcut follow the session. */
+  const follow = (status: RealtimeStatus) => {
+    const shown = status.phase !== 'idle' && !!texts;
+    overlay.show(shown ? { phase: status.phase, standby: status.standby, display: status.display, texts: texts!, units: service.recent(2) } : null);
+    if (shown === shortcut) return;
+    shortcut = shown;
+    try {
+      if (shown) shortcut = globalShortcut.register(LOCK_SHORTCUT, () => overlay.setStyle({ locked: !overlay.style.locked, visible: true }));
+      else globalShortcut.unregister(LOCK_SHORTCUT);
+    } catch (error) { shortcut = false; log('The shortcut is not available.', error); }
+  };
+  const service: RealtimeService = new RealtimeService({
+    source: new HostFrameSource({
+      preloadPath: path.join(options.preloadDirectory, 'audio-recorder-host.mjs'), loadPage: window => options.loadPage(window, 'audio-recorder-host.html'),
+      platform, log, synthetic: test !== null, partition: 'realtime-subtitles-host',
+    }),
+    createTask: (task, handlers) => new DashScopeSpeechTask({ ...task, log }, handlers),
+    resolveKey: region => connections.resolve(region), urls,
+    power: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: id => { if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id); } },
+    now: () => performance.now(), epoch: () => Date.now(), newId: () => randomUUID(),
+    surroundings: () => ({ connections: connections.list(), canSaveKey: connections.canSave, overlay: overlay.style, lockShortcut: shortcut ? LOCK_SHORTCUT : null }),
+    emitStatus: status => { follow(status); send(REALTIME_EVENTS.status, status); },
+    emitCues: event => { follow(service.status()); send(REALTIME_EVENTS.cues, event); },
+    log,
+  });
+
+  const ready = Promise.all([connections.load(), overlay.load()]).catch(error => log('The settings could not be read.', error));
+  /** Once per window: with it gone, the subtitles are all that shows a session runs. */
+  const watched = new WeakSet<BrowserWindow>();
+  const watch = () => {
+    const window = getWindow();
+    if (!window || watched.has(window)) return;
+    watched.add(window);
+    window.once('closed', () => { if (service.busy) overlay.setStyle({ visible: true }); });
+  };
+  let testing = false;
+  const handlers: RealtimeHandlers = {
+    getSnapshot: async () => service.snapshot(),
+    start: async request => {
+      if (testing) throw new RealtimeError('busy');
+      if (!service.busy) { texts = request.texts; overlay.setStyle({ visible: true, locked: false }); }
+      watch();
+      await service.start(request);
+      return {};
+    },
+    pause: async () => { await service.pause(); return {}; },
+    resume: async ({ limits }) => { await service.resume(limits); return {}; },
+    stop: async () => { await service.stop(); return {}; },
+    setDisplay: async ({ display }) => { service.setDisplay(display); return {}; },
+    setOverlay: async change => { overlay.setStyle(change); return {}; },
+    resetOverlay: async () => { overlay.reset(); return {}; },
+    translate: async ({ unit }) => ({ units: service.translate(unit) }),
+    clear: async () => { service.clear(); return {}; },
+    saveConnection: async ({ region, workspaceId, apiKey }) => { const stored = await connections.save(region, workspaceId, apiKey); service.notify(); return { stored }; },
+    forgetKey: async ({ region }) => { await connections.forget(region); service.notify(); return {}; },
+    testConnection: async ({ region, model }) => {
+      if (testing || service.busy) throw new RealtimeError('busy');
+      const key = connections.resolve(region);
+      if (typeof key === 'string') throw new RealtimeError(key === 'missing' ? 'key_missing' : 'key_unreadable');
+      testing = true;
+      const { speech, translation } = urls(region, key.workspaceId);
+      try {
+        const settings = { language: 'ja' as const, sentenceSilence: 800 as SentenceSilence, hotwords: {} };
+        const task = new DashScopeSpeechTask({ url: speech, apiKey: key.apiKey, settings, log }, { onResults: () => undefined, onBilled: () => undefined, onEnd: () => undefined });
+        const [heard, translated] = await Promise.all([
+          // Opened and closed without any sound: nothing is billed.
+          task.start().then(() => { void task.finish(); return null; }, (error: unknown) => error instanceof SpeechError ? error.failure.code : 'unknown' as const),
+          model === null ? null : new QwenMtTranslator({ url: translation, apiKey: key.apiKey, model, source: 'ja', target: 'zh-Hans', scene: 'general' })
+            .translate({ text: 'こんにちは', terms: [], before: [] }, AbortSignal.timeout(20_000)).then(() => null, (error: unknown) => error instanceof TranslationError ? error.code : 'unknown' as const),
+        ]);
+        return { speech: heard, translation: translated };
+      } finally { testing = false; }
+    },
+    openPrivacySettings: async () => {
+      if (platform !== 'darwin') throw new RealtimeError('platform_unsupported');
+      await shell.openExternal(MAC_AUDIO_PRIVACY_URL);
+      return {};
+    },
+  };
+  const registration = registerRealtimeIpc(ipcMain, handlers, ready, trust);
+  const onSleep = () => { service.pause('sleep').catch(error => log('The session could not pause for sleep.', error)); };
+  powerMonitor.on('suspend', onSleep);
+
+  let stopping: Promise<void> | undefined;
+  return {
+    shutdown: () => stopping ??= (async () => {
+      registration.close();
+      powerMonitor.removeListener('suspend', onSleep);
+      if (shortcut) globalShortcut.unregister(LOCK_SHORTCUT);
+      try { await service.shutdown(); } catch (error) { log('The session did not shut down cleanly.', error); }
+      overlay.dispose();
+    })(),
+  };
+}

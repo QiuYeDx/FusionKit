@@ -39,6 +39,8 @@ export interface HostOptions {
   /** A tone instead of the system sound. Test builds only; the caller decides, never user input. */
   synthetic?: boolean;
   platform?: NodeJS.Platform | string;
+  /** The session of the capture page. Two captures at a time need one each: a session has a single display-media handler. */
+  partition?: string;
   log?: (message: string, error?: unknown) => void;
 }
 
@@ -218,7 +220,7 @@ export class HostFrameSource implements PcmFrameSource {
   }
 
   #secureSession(): Session {
-    const hostSession = electronSession.fromPartition(HOST_PARTITION);
+    const hostSession = electronSession.fromPartition(this.#options.partition ?? HOST_PARTITION);
     if (this.#session === hostSession) return hostSession;
     this.#session = hostSession;
     const isHost = (contents: WebContents | null) => !!contents && !!this.#window && !this.#window.isDestroyed() && contents === this.#window.webContents;

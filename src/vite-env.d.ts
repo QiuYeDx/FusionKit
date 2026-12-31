@@ -22,6 +22,7 @@ interface Window {
   audioEditor?: import('./audio-editor/contract').EditorApi;
   audioRecorder?: import('./audio-recorder/contract').RecorderApi;
   screenRecorder?: import('./screen-recorder/contract').ScreenApi;
+  realtimeSubtitles?: import('./realtime-subtitles/contract').RealtimeApi;
   webLookup: import('./web-lookup/contract').WebLookupApi;
   agentSessions?: import('./agent/session-store-contract').AgentSessionsApi;
   externalAgent?: import('./agent/external/contract').ExternalAgentApi;

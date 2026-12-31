@@ -23,6 +23,7 @@ import { createTrimmerApi } from './video-trimmer-api'
 import { assertLegacyEditorChannelAllowed, createAudioEditorApi } from './audio-editor-api'
 import { createAudioRecorderApi } from './audio-recorder-api'
 import { assertLegacyScreenRecorderChannelAllowed, createScreenRecorderApi } from './screen-recorder-api'
+import { assertLegacyRealtimeSubtitlesChannelAllowed, createRealtimeSubtitlesApi } from './realtime-subtitles-api'
 import { assertLegacyWebLookupChannelAllowed, createWebLookupApi } from './web-lookup-api'
 import { assertLegacyAgentSessionsChannelAllowed, createAgentSessionsApi } from './agent-sessions-api'
 import { assertLegacyExternalAgentChannelAllowed, createExternalAgentApi } from './external-agent-api'
@@ -50,6 +51,7 @@ const assertLegacyIpcChannelAllowed = (channel: string) => {
   assertLegacyMediaConverterChannelAllowed(channel)
   assertLegacyAudioRecorderChannelAllowed(channel)
   assertLegacyScreenRecorderChannelAllowed(channel)
+  assertLegacyRealtimeSubtitlesChannelAllowed(channel)
   assertLegacyEditorChannelAllowed(channel)
   assertLegacyWebLookupChannelAllowed(channel)
   assertLegacyAgentSessionsChannelAllowed(channel)
@@ -72,6 +74,7 @@ const assertLegacyListenChannelAllowed = (channel: string) => {
   assertLegacyMediaConverterChannelAllowed(channel)
   assertLegacyAudioRecorderChannelAllowed(channel)
   assertLegacyScreenRecorderChannelAllowed(channel)
+  assertLegacyRealtimeSubtitlesChannelAllowed(channel)
   assertLegacyEditorChannelAllowed(channel)
   assertLegacyWebLookupChannelAllowed(channel)
   assertLegacyAgentSessionsChannelAllowed(channel)
@@ -94,6 +97,7 @@ contextBridge.exposeInMainWorld('videoTrimmer', createTrimmerApi(ipcRenderer, we
 contextBridge.exposeInMainWorld('audioEditor', createAudioEditorApi(ipcRenderer, webUtils))
 contextBridge.exposeInMainWorld('audioRecorder', createAudioRecorderApi(ipcRenderer))
 contextBridge.exposeInMainWorld('screenRecorder', createScreenRecorderApi(ipcRenderer))
+contextBridge.exposeInMainWorld('realtimeSubtitles', createRealtimeSubtitlesApi(ipcRenderer))
 contextBridge.exposeInMainWorld('webLookup', createWebLookupApi(ipcRenderer))
 contextBridge.exposeInMainWorld('agentSessions', createAgentSessionsApi(ipcRenderer))
 contextBridge.exposeInMainWorld('externalAgent', createExternalAgentApi(ipcRenderer))

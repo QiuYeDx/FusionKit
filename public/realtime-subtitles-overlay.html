@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>FusionKit subtitles</title>
+    <link rel="stylesheet" href="./realtime-subtitles-overlay.css" />
+  </head>
+  <body>
+    <div id="frame">
+      <div id="panel"></div>
+      <div id="lines" aria-live="off"></div>
+      <p id="note" role="status"></p>
+      <div id="bar" role="toolbar">
+        <button type="button" tabindex="-1" data-action="pause">
+          <svg class="running" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></svg>
+          <svg class="resting" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z" /></svg>
+        </button>
+        <button type="button" tabindex="-1" data-action="smaller"><svg viewBox="0 0 24 24"><path d="M3 18 8.5 5 14 18M5 14h7M16.5 12h5" /></svg></button>
+        <button type="button" tabindex="-1" data-action="larger"><svg viewBox="0 0 24 24"><path d="M3 18 8.5 5 14 18M5 14h7M16.5 12h5M19 9.5v5" /></svg></button>
+        <button type="button" tabindex="-1" data-action="lock"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></svg></button>
+        <button type="button" tabindex="-1" data-action="hide"><svg viewBox="0 0 24 24"><path d="M6 12h12" /></svg></button>
+        <button type="button" tabindex="-1" data-action="stop"><svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" /></svg></button>
+      </div>
+      <button id="unlock" type="button" tabindex="-1" data-action="lock"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg></button>
+      <div id="grip"><svg viewBox="0 0 12 12"><path d="M11 4 4 11M11 8l-3 3" /></svg></div>
+    </div>
+    <script src="./realtime-subtitles-overlay.js"></script>
+  </body>
+</html>
