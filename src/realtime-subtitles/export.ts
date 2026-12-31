@@ -1,3 +1,4 @@
+import { withSpeaker } from './speakers';
 import type { DisplayMode } from './contract';
 import type { CueUnit } from './cues';
 
@@ -23,6 +24,7 @@ export function exportSubtitles(units: readonly CueUnit[], content: DisplayMode,
     const lines = content === 'source' ? [source] : content === 'target' ? [translated] : [source, translated];
     const kept = lines.filter(Boolean);
     if (!kept.length) return;
+    kept[0] = withSpeaker(unit, kept[0]);
     const next = settled[index + 1]?.beginMs ?? Infinity;
     const end = unit.endMs ?? Math.max(unit.beginMs + 1, Math.min(unit.beginMs + readingMs(source), next));
     rows.push({ begin: unit.beginMs, end: Math.max(unit.beginMs + 1, end), lines: kept });

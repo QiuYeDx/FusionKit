@@ -21,9 +21,9 @@ export const tokenCost = (price: TokenPrice, input: number, output: number): num
 /** An hour of continuous talk is about this much to translate: 900 sentences of some 25 characters, each with its instructions. */
 export const TYPICAL_HOUR = Object.freeze({ input: 75_000, output: 20_000 });
 /** The estimate shown before a session. */
-export function hourlyCost(region: Region, model: MtModel | null): number {
+export function hourlyCost(region: Region, model: MtModel | null, streams: 1 | 2 = 1): number {
   const { asrPerSecond, mt } = PRICES[region];
-  return asrPerSecond * 3600 + (model ? tokenCost(mt[model], TYPICAL_HOUR.input, TYPICAL_HOUR.output) : 0);
+  return streams * (asrPerSecond * 3600 + (model ? tokenCost(mt[model], TYPICAL_HOUR.input, TYPICAL_HOUR.output) : 0));
 }
 
 /** Generous on purpose: money is reserved with it before a request is sent. */

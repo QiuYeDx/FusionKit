@@ -1,5 +1,7 @@
 # 实时字幕：系统音频转写与翻译需求
 
+> 2026-12-31 新增 [R7–R11 通用能力与验收](general-transcripts.md)。不增加专用会议模式。[实施进度](tasks.md)与[使用说明](usage.md)单独维护。
+
 > 日期：2026-12-31
 > 目标分支：`v0.6.0`（调研基线 `1b19ba3d`）
 > Feature Slug：`realtime-subtitles`

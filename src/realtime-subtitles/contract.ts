@@ -1,5 +1,10 @@
 import { z } from 'zod';
+import { captionKeyState, changeCaptionKey } from './shortcuts';
+import { inputIdSchema, type InputDevice } from '../audio-recorder/contract';
 import type { Cue } from './cues';
+import { noteLabelsSchema, type NotesResult } from './notes';
+import { DOCUMENT_FORMATS, recordId, speakerId, speakerNameSchema, speakerSchema, type RecordInfo, type Transcript } from './transcript';
+export { speakerNameSchema } from './transcript';
 import { EXPORT_FORMATS } from './export';
 import { GLOSSARY_MAX_CHARACTERS } from './glossary';
 import { SPEECH_LANGUAGES, TARGET_LANGUAGES } from './languages';
@@ -12,12 +17,19 @@ import { MT_MODELS, REGIONS, type Region } from './pricing';
  */
 
 export const REALTIME_ERROR_CODES = [
-  'platform_unsupported', 'invalid_request', 'busy', 'not_running', 'permission_denied', 'capture_failed', 'capture_ended',
+  'platform_unsupported', 'invalid_request', 'busy', 'not_running', 'permission_denied', 'microphone_denied', 'capture_failed', 'capture_ended',
   'key_missing', 'key_unreadable', 'auth', 'balance', 'access_denied', 'model_unavailable', 'rate_limited', 'network', 'proxy', 'server', 'rejected',
-  'budget_reached', 'duration_reached', 'token_limit_reached', 'glossary_conflict', 'task_model_missing', 'timeout', 'incomplete', 'nothing_to_translate', 'nothing_to_export', 'save_failed', 'studio_unavailable', 'unknown',
+  'budget_reached', 'duration_reached', 'token_limit_reached', 'glossary_conflict', 'task_model_missing', 'timeout', 'incomplete', 'nothing_to_translate', 'nothing_to_export', 'save_failed', 'shortcut_duplicate', 'record_changed', 'studio_unavailable', 'unknown',
 ] as const;
 export const realtimeErrorCodeSchema = z.enum(REALTIME_ERROR_CODES);
 export type RealtimeErrorCode = z.infer<typeof realtimeErrorCodeSchema>;
+export const shortcutEventSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('start') }).strict(),
+  z.object({ kind: z.literal('export'), sessionId: z.string().min(1).max(80) }).strict(),
+  z.object({ kind: z.literal('saved') }).strict(),
+  z.object({ kind: z.literal('error'), code: realtimeErrorCodeSchema }).strict(),
+]);
+export type CaptionShortcutEvent = z.infer<typeof shortcutEventSchema>;
 
 export const REALTIME_PHASES = ['idle', 'starting', 'running', 'reconnecting', 'paused', 'stopping'] as const;
 export type RealtimePhase = (typeof REALTIME_PHASES)[number];
@@ -51,9 +63,9 @@ export type SessionLimits = z.infer<typeof limitsSchema>;
 const label = z.string().min(1).max(200);
 /** What the subtitle window says, in the user's language. */
 export const OVERLAY_TEXTS = [
-  'pause', 'resume', 'stop', 'hide', 'lock', 'unlock', 'larger', 'smaller', 'waiting', 'connecting', 'paused', 'standby', 'adjust', 'open', 'closePreview', 'sampleSource1', 'sampleTarget1', 'sampleSource2', 'sampleTarget2',
+  'pause', 'resume', 'stop', 'hide', 'lock', 'unlock', 'larger', 'smaller', 'waiting', 'connecting', 'paused', 'standby', 'microphone', 'adjust', 'open', 'closePreview', 'sampleSource1', 'sampleTarget1', 'sampleSource2', 'sampleTarget2',
   'panelTitle', 'close', 'look', 'lookClassic', 'lookOutline', 'lookYellow', 'lookLight', 'show', 'bilingual', 'target', 'source', 'first', 'targetFirst', 'sourceFirst', 'size', 'sourceSize', 'color', 'sourceColor',
-  'font', 'sans', 'serif', 'bold', 'edge', 'edgeNone', 'edgeShadow', 'edgeOutline', 'background', 'opacity', 'align', 'left', 'center', 'right', 'sentences', 'keep', 'place', 'top', 'middle', 'bottom', 'wide', 'reset',
+  'font', 'sans', 'serif', 'bold', 'edge', 'edgeNone', 'edgeShadow', 'edgeOutline', 'background', 'opacity', 'align', 'left', 'center', 'right', 'sentences', 'speakerMark', 'speakerName', 'speakerColor', 'speakerOff', 'keep', 'place', 'top', 'middle', 'bottom', 'wide', 'reset',
 ] as const;
 export const overlayTextsSchema = z.object(Object.fromEntries(OVERLAY_TEXTS.map(key => [key, label])) as Record<(typeof OVERLAY_TEXTS)[number], typeof label>).strict();
 export type OverlayTexts = z.infer<typeof overlayTextsSchema>;
@@ -66,6 +78,34 @@ export const taskModelSchema = z.object({
 }).strict();
 export type TaskModel = z.infer<typeof taskModelSchema>;
 
+const savedSelection = z.object({ recordId, updatedAt: z.number().int().nonnegative() }).strict();
+export const notesRequestSchema = z.object({
+  id: z.string().uuid(),
+  source: z.union([
+    z.object({ sessionId: z.string().min(1).max(80) }).strict(),
+    savedSelection,
+  ]),
+  ids: z.array(z.string().min(1).max(40)).min(1).max(4800),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  model: taskModelSchema,
+  language: z.enum(['zh', 'en', 'zh-Hant', 'ja']),
+  tokenLimit: z.number().int().min(LIMITS.tokens.min).max(LIMITS.tokens.max),
+  confirmed: z.literal(true),
+}).strict();
+export type NotesRequest = z.infer<typeof notesRequestSchema>;
+export const speakerEditSchema = z.object({
+  sessionId: z.string().min(1).max(80),
+  edit: z.discriminatedUnion('action', [
+    z.object({ action: z.literal('rename'), id: speakerId, name: speakerNameSchema }).strict(),
+    z.object({ action: z.literal('assign'), unit: z.string().min(1).max(40), id: speakerId.nullable() }).strict(),
+    z.object({ action: z.literal('create'), unit: z.string().min(1).max(40), name: speakerNameSchema }).strict(),
+  ]),
+}).strict();
+export type SpeakerEdit = z.infer<typeof speakerEditSchema>;
+export const SPEAKER_MARKS = ['name', 'color', 'off'] as const;
+
+export const CAPTURE_KINDS = ['system', 'microphone', 'both'] as const;
+export type CaptureKind = (typeof CAPTURE_KINDS)[number];
 export const startRequestSchema = z.object({
   region: z.enum(REGIONS),
   language: z.enum(SPEECH_LANGUAGES),
@@ -74,6 +114,12 @@ export const startRequestSchema = z.object({
   engine: z.enum(TRANSLATION_ENGINES),
   scene: z.enum(SCENES),
   sentenceSilence: z.literal(SENTENCE_SILENCES),
+  diarization: z.boolean().optional(),
+  smartSplit: z.boolean().optional(),
+  autoSave: z.boolean().optional(),
+  /** Always explicit per start. The normal acknowledgement alone cannot request microphone access. */
+  microphone: z.object({ inputId: inputIdSchema, dual: z.boolean(), confirmed: z.literal(true) }).strict().optional(),
+  pretranslate: z.boolean().optional(),
   glossary: z.string().max(GLOSSARY_MAX_CHARACTERS),
   limits: limitsSchema,
   /** Required when `engine` is the task model. */
@@ -108,10 +154,11 @@ export const overlayStyleSchema = z.object({
   sentences: z.number().int().min(1).max(4),
   /** Stays until the next sentence, also through a long silence. */
   keep: z.boolean(),
+  speakerMark: z.enum(SPEAKER_MARKS),
 }).strict();
 export type OverlayStyle = z.infer<typeof overlayStyleSchema>;
 export const DEFAULT_OVERLAY: Readonly<OverlayStyle> = Object.freeze({
-  visible: true, locked: false, fontSize: OVERLAY_FONT.initial, opacity: 65, background: '#0a0a0c', color: '#ffffff', sourceColor: '#ffffff', sourceSize: 70, font: 'sans', bold: true, edge: 'shadow', align: 'center', first: 'target', sentences: 2, keep: false,
+  visible: true, locked: false, fontSize: OVERLAY_FONT.initial, opacity: 65, background: '#0a0a0c', color: '#ffffff', sourceColor: '#ffffff', sourceSize: 70, font: 'sans', bold: true, edge: 'shadow', align: 'center', first: 'target', sentences: 2, keep: false, speakerMark: 'name',
 });
 
 const amount = z.number().nonnegative();
@@ -148,9 +195,13 @@ export const realtimeStatusSchema = z.object({
   /** Nothing has been audible for a while: no task is open and nothing is billed. */
   standby: z.boolean(),
   session: z.object({
-    id: z.string().max(80), startedAt: count, region: z.enum(REGIONS), language: z.enum(SPEECH_LANGUAGES), target: z.enum(TARGET_LANGUAGES), engine: z.enum(TRANSLATION_ENGINES), limits: limitsSchema,
+    capture: z.enum(CAPTURE_KINDS), inputLabel: z.string().max(256).optional(),
+    autoSave: z.boolean().optional(), id: z.string().max(80), startedAt: count, region: z.enum(REGIONS), language: z.enum(SPEECH_LANGUAGES), target: z.enum(TARGET_LANGUAGES), engine: z.enum(TRANSLATION_ENGINES), limits: limitsSchema,
   }).strict().nullable(),
   display: z.enum(DISPLAY_MODES),
+  recording: z.enum(['off', 'ready', 'saving', 'saved', 'failed']),
+  activeRecord: recordId.optional(),
+  speakers: z.enum(['off', 'pending', 'active', 'unassigned', 'unavailable']),
   /** Translation stopped by itself, while the speech goes on. */
   translationError: realtimeErrorCodeSchema.nullable(),
   activeMs: count,
@@ -161,7 +212,7 @@ export const realtimeStatusSchema = z.object({
   level: z.number().min(0).max(1),
   usage: usageSchema,
   /** The middle of the last results: from the end of a sentence to its text, and on to its translation. */
-  latency: z.object({ speechMs: count.nullable(), translationMs: count.nullable() }).strict(),
+  latency: z.object({ speechMs: count.nullable(), translationMs: count.nullable(), modelMs: count.nullable().optional(), earlyEnds: count.optional() }).strict(),
   waiting: count,
   untranslated: count,
   trimmed: count,
@@ -173,12 +224,16 @@ export const realtimeStatusSchema = z.object({
   preview: z.boolean(),
   /** The keys that lock and unlock the subtitle window now; null: another program holds them, or the window is not open. */
   lockShortcut: z.string().max(60).nullable(),
+  shortcuts: captionKeyState.optional(),
 }).strict();
 export type RealtimeStatus = z.infer<typeof realtimeStatusSchema>;
 
 const cueSchema: z.ZodType<Cue> = z.object({
   id: z.string().max(40), epoch: count, sentence: count, beginMs: count, endMs: count.nullable(), source: z.string(), status: z.enum(['partial', 'final', 'interrupted']),
   language: z.string().max(20).nullable(), unit: z.string().max(40),
+  part: count.optional(), estimated: z.boolean().optional(),
+  speaker: speakerSchema.optional(), channel: z.enum(['MIC', 'SYS']).optional(),
+  draft: z.object({ source: z.string(), text: z.string() }).strict().optional(),
   translation: z.object({ state: z.enum(['waiting', 'running', 'done', 'failed', 'skipped']), text: z.string(), language: z.string(), error: realtimeErrorCodeSchema.nullable() }).strict().nullable(),
 }).strict();
 export const cueEventSchema = z.object({
@@ -192,11 +247,22 @@ export type RealtimeSnapshot = z.infer<typeof realtimeSnapshotSchema>;
 const none = z.object({}).strict();
 export const realtimeRequestSchemas = {
   getSnapshot: none,
+  changeShortcut: changeCaptionKey,
+  showMain: none,
   start: startRequestSchema,
   pause: none,
   /** The limits as they are now: raising them is how a session that reached one goes on. */
   resume: z.object({ limits: limitsSchema }).strict(),
   stop: none,
+  editSpeaker: speakerEditSchema,
+  makeNotes: notesRequestSchema,
+  closeNotes: z.object({ id: z.string().uuid() }).strict(),
+  exportNotes: z.object({ id: z.string().uuid(), format: z.enum(DOCUMENT_FORMATS), name: label, labels: noteLabelsSchema }).strict(),
+  saveRecord: z.object({ sessionId: z.string().min(1).max(80) }).strict(),
+  listRecords: none,
+  listInputs: none,
+  readRecord: z.object({ id: recordId }).strict(),
+  deleteRecord: z.object({ id: recordId }).strict(),
   setDisplay: z.object({ display: z.enum(DISPLAY_MODES) }).strict(),
   setOverlay: overlayStyleSchema.partial().strict(),
   resetOverlay: none,
@@ -209,26 +275,35 @@ export const realtimeRequestSchemas = {
   saveConnection: z.object({ region: z.enum(REGIONS), workspaceId: workspaceIdSchema, /** Null keeps the saved one. */ apiKey: z.string().trim().min(8).max(400).regex(/^[\x21-\x7e]+$/).nullable() }).strict(),
   forgetKey: z.object({ region: z.enum(REGIONS) }).strict(),
   testConnection: z.object({ region: z.enum(REGIONS), model: z.enum(MT_MODELS).nullable() }).strict(),
-  openPrivacySettings: none,
+  openPrivacySettings: z.object({ microphone: z.boolean().optional() }).strict(),
   /** Asks where to save; the content is what the page shows. */
-  exportSubtitles: z.object({ format: z.enum(EXPORT_FORMATS), content: z.enum(DISPLAY_MODES), name: z.string().min(1).max(60) }).strict(),
+  exportSubtitles: z.object({ record: savedSelection.optional(), format: z.enum([...EXPORT_FORMATS, ...DOCUMENT_FORMATS]), content: z.enum(DISPLAY_MODES), name: z.string().min(1).max(60) }).strict(),
   /** Writes the session for Subtitle Studio to read; the file goes when FusionKit quits. */
   prepareStudio: z.object({ content: z.enum(DISPLAY_MODES), name: z.string().min(1).max(60) }).strict(),
 } as const;
 export type RealtimeMethod = keyof typeof realtimeRequestSchemas;
 export type RealtimeRequest<K extends RealtimeMethod> = z.input<(typeof realtimeRequestSchemas)[K]>;
 export interface RealtimeValues {
-  getSnapshot: RealtimeSnapshot; start: object; pause: object; resume: object; stop: object; setDisplay: object; setOverlay: object; resetOverlay: object; adjustOverlay: object; closePreview: object;
+  changeShortcut: object; showMain: object;
+  getSnapshot: RealtimeSnapshot; start: object; pause: object; resume: object; stop: object; editSpeaker: object; setDisplay: object; setOverlay: object; resetOverlay: object; adjustOverlay: object; closePreview: object;
   translate: { units: number }; clear: object; saveConnection: { stored: boolean }; forgetKey: object;
   /** What each part answered; null: it works, or it was not asked. */
   testConnection: { speech: RealtimeErrorCode | null; translation: RealtimeErrorCode | null };
   openPrivacySettings: object;
   /** Null: the user cancelled. */
   exportSubtitles: { fileName: string; path: string; missing: number } | null;
+  listInputs: InputDevice[];
+  listRecords: { entries: RecordInfo[]; unreadable: number };
+  readRecord: Transcript;
+  saveRecord: { id: string };
+  makeNotes: NotesResult;
+  closeNotes: object;
+  exportNotes: RealtimeValues['exportSubtitles'];
+  deleteRecord: object;
   prepareStudio: { path: string; missing: number };
 }
 export type RealtimeResult<T> = { ok: true; value: T } | { ok: false; error: { code: RealtimeErrorCode } };
 export type RealtimeApi = { readonly supported: boolean; readonly platform: 'win32' | 'darwin' | 'other' } & {
   [K in RealtimeMethod]: (request: RealtimeRequest<K>) => Promise<RealtimeResult<RealtimeValues[K]>>;
-} & { onStatus(listener: (status: RealtimeStatus) => void): () => void; onCues(listener: (event: CueEvent) => void): () => void };
+} & { onShortcut(listener: (event: CaptionShortcutEvent) => void): () => void; onStatus(listener: (status: RealtimeStatus) => void): () => void; onCues(listener: (event: CueEvent) => void): () => void };
 export type { Region };

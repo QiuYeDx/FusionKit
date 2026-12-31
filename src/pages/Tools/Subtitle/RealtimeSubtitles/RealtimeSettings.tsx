@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { DISPLAY_MODES, LIMITS, OVERLAY_FONT, SCENES, SENTENCE_SILENCES, type OverlayStyle, type RealtimeStatus, type SentenceSilence, type TranslationEngine } from "@/realtime-subtitles/contract";
+import { SPEAKER_MARKS, DISPLAY_MODES, LIMITS, OVERLAY_FONT, SCENES, SENTENCE_SILENCES, type OverlayStyle, type RealtimeStatus, type SentenceSilence, type TranslationEngine } from "@/realtime-subtitles/contract";
 import { GLOSSARY_MAX_CHARACTERS, parseGlossary } from "@/realtime-subtitles/glossary";
 import { SPEECH_LANGUAGES, TARGET_LANGUAGES, type SpeechLanguage, type TargetLanguage } from "@/realtime-subtitles/languages";
 import { MT_MODELS } from "@/realtime-subtitles/pricing";
@@ -19,6 +19,8 @@ import { ToolConfigPanel } from "../../_shared/ui/ToolConfigPanel";
 import { ToolField } from "../../_shared/ui/ToolField";
 import { ToolRadioButtonGroup } from "../../_shared/ui/ToolRadioButtonGroup";
 import { ToolSwitchRow } from "../../_shared/ui/ToolSwitchRow";
+import { CaptionKeys } from "./CaptionKeys";
+import { AudioSelection } from "./AudioSelection";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { LibraryTerms } from "./LibraryTerms";
 import { DISPLAY_LABELS, isMac, LANGUAGE_LABELS, MODEL_HINTS, overlayTexts, REGION_LABELS, SCENE_LABELS, SILENCE_LABELS } from "./labels";
@@ -42,13 +44,14 @@ export function RealtimeSettings({ status, controller }: { status: RealtimeStatu
   const style = (change: Partial<OverlayStyle>) => { controller.call("setOverlay", change).catch(failed); };
 
   return <div data-testid="realtime-settings" data-locked={locked || undefined}>
-    <ToolConfigPanel icon={Settings2} title={t("settings.title")}>
+    <ToolConfigPanel icon={Settings2} title={t("settings.title")} action={<CaptionKeys status={status} controller={controller} />}>
       <ToolField label={t("settings.service")} hint={t("settings.service_hint")}>
         <Button type="button" variant="outline" className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal" data-testid="realtime-connect" data-key={connection?.key} disabled={!status} onClick={() => setConnecting(true)}>
           <KeyRound aria-hidden className="size-3.5 text-muted-foreground" /><span className="truncate">{t("settings.service_name")} · {t(REGION_LABELS[preferences.region])}</span>
           <span className={configured ? "ml-auto text-muted-foreground" : "ml-auto text-amber-700 dark:text-amber-400"}>{t(configured ? "settings.configured" : "settings.not_configured")}</span>
         </Button>
       </ToolField>
+      <AudioSelection controller={controller} locked={locked} status={status} />
       <ToolField label={t("settings.language")} htmlFor="realtime-language">
         <Select value={preferences.language} disabled={locked} onValueChange={value => set({ language: value as SpeechLanguage })}>
           <SelectTrigger id="realtime-language" data-testid="realtime-language" className="h-8 w-full text-xs"><SelectValue /></SelectTrigger>
@@ -75,6 +78,14 @@ export function RealtimeSettings({ status, controller }: { status: RealtimeStatu
             </SelectContent>
           </Select>
         </ToolField>
+        <ToolField label={t("settings.strategy")}>
+          <ToolRadioButtonGroup value={preferences.pretranslate ? "live" : "final"} ariaLabel={t("settings.strategy")} disabled={locked}
+            onValueChange={value => set({ pretranslate: value === "live" })} options={[
+              { value: "final", label: t("settings.whole"), testId: "realtime-whole" },
+              { value: "live", label: t("settings.live"), testId: "realtime-pretranslate" },
+            ]} />
+          {preferences.pretranslate && <p className="text-[11px] leading-relaxed text-muted-foreground">{t("settings.live_hint")}</p>}
+        </ToolField>
       </>}</DialogTransition>
 
       {locked && <p className="text-[11px] leading-relaxed text-muted-foreground">{t("settings.locked")}</p>}
@@ -90,6 +101,12 @@ export function RealtimeSettings({ status, controller }: { status: RealtimeStatu
             </div>
             <p className="text-[11px] leading-relaxed text-muted-foreground">{t("window.preview_hint")}</p>
           </div>
+          <ToolField label={t("speakers.mark")}>
+            <ToolRadioButtonGroup value={overlay?.speakerMark ?? "name"} disabled={!overlay} ariaLabel={t("speakers.mark")}
+              onValueChange={speakerMark => style({ speakerMark })} options={SPEAKER_MARKS.map(value => ({
+                value, label: t(({ name: "speakers.name", color: "speakers.color", off: "speakers.off" } as const)[value]), testId: "realtime-mark-" + value,
+              }))} />
+          </ToolField>
           <ToolSwitchRow id="realtime-visible" testId="realtime-visible" label={t("window.visible")} hint={t("window.visible_hint")} checked={overlay?.visible ?? true} disabled={!locked} onCheckedChange={visible => style({ visible })} />
           <ToolSwitchRow id="realtime-locked" testId="realtime-locked" label={t("window.locked")} hint={status?.lockShortcut ? t("window.locked_hint_keys", { keys: formatAccelerator(status.lockShortcut, isMac()) }) : t("window.locked_hint")}
             checked={overlay?.locked ?? false} disabled={!open} onCheckedChange={value => style({ locked: value })} />
@@ -103,6 +120,12 @@ export function RealtimeSettings({ status, controller }: { status: RealtimeStatu
       </ToolConfigDisclosure>
       <ToolConfigDisclosure icon={SlidersHorizontal} title={t("advanced.title")} testId="realtime-advanced" className="border-b-0" summary={glossary.terms.length ? t("advanced.summary", { count: glossary.terms.length }) : undefined}>
         <div className="space-y-4">
+          <ToolSwitchRow id="realtime-auto-save" label={t("records.autosave")} hint={t(status?.canSaveKey ? "records.auto_hint" : "records.no_storage")}
+            checked={!!preferences.autoSave} disabled={locked || (!status?.canSaveKey && !preferences.autoSave)} onCheckedChange={autoSave => set({ autoSave })} />
+          <ToolSwitchRow id="realtime-diarization" label={t("speakers.title")} hint={t("speakers.hint")}
+            checked={preferences.diarization} disabled={locked} onCheckedChange={diarization => set({ diarization })} />
+          <ToolSwitchRow id="realtime-smart-split" label={t("speakers.smart")} hint={t("speakers.smart_hint")}
+            checked={preferences.smartSplit} disabled={locked} onCheckedChange={smartSplit => set({ smartSplit })} />
           <ToolField label={t("advanced.glossary")} hint={t("advanced.glossary_hint")} htmlFor="realtime-glossary" action={<LibraryTerms disabled={locked} />}>
             <Textarea id="realtime-glossary" data-testid="realtime-glossary" value={preferences.glossary} disabled={locked} maxLength={GLOSSARY_MAX_CHARACTERS} spellCheck={false} aria-invalid={conflicts.length > 0 || undefined}
               className="max-h-48 min-h-20 text-xs leading-5 md:text-xs" placeholder={t("advanced.glossary_placeholder")} onChange={event => set({ glossary: event.target.value })} />

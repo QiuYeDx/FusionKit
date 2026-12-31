@@ -11,7 +11,7 @@ import { RealtimeSettings } from "./RealtimeSettings";
 import { SessionPanel } from "./SessionPanel";
 
 /**
- * 实时字幕 (docs/features/realtime-subtitles/design.md): the sound of the computer as subtitles on the desktop.
+ * 实时字幕 (docs/features/realtime-subtitles/design.md): live captions and transcripts for system and microphone audio.
  * Where the system sound cannot be captured, the page keeps its header and says why.
  */
 export default function RealtimeSubtitles() {

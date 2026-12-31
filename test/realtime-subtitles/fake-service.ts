@@ -14,6 +14,12 @@ export interface Script {
   /** Cut the connection once this many frames came; used once. */
   dropAfter?: number | null;
   /** What is said, one sentence for every `framesPerSentence` frames of sound. */
+  speakers?: string[];
+  /** Optional overlapping result times within a single ASR task. */
+  overlapMs?: number;
+  finalsOnly?: boolean;
+  /** Reject the invitation-only request before receiving any sound. */
+  refuseSpeakers?: boolean;
   sentences: string[];
   framesPerSentence: number;
   translate: (request: MtRequest) => { status?: number; body?: unknown; text?: string; delayMs?: number };
@@ -71,14 +77,14 @@ export async function startFakeService(initial: Partial<Script> = {}) {
       const count = log!.frames, part = script.framesPerSentence;
       const index = Math.floor((count - 1) / part), step = (count - 1) % part + 1, text = script.sentences[index];
       if (!text) { if (count % 20 === 0) result({ sentence_id: 0, begin_time: 0, end_time: null, text: '', sentence_end: false, heartbeat: true, words: [] }, Math.round(count / 10)); return; }
-      const begin = index * part * 100;
+      const begin = Math.max(0, index * part * 100 - (script.overlapMs ?? 0));
       if (step === part) {
-        const done = { sentence_id: index + 1, begin_time: begin, end_time: count * 100, text, sentence_end: true, language: 'ja', words: [], stash: { sentence_id: index + 2, text: '', begin_time: count * 100, current_time: count * 100, words: [] } };
+        const done = { ...(script.speakers?.[index] ? { speaker_id: script.speakers[index] } : {}), sentence_id: index + 1, begin_time: begin, end_time: count * 100, text, sentence_end: true, language: 'ja', words: [], stash: { sentence_id: index + 2, text: '', begin_time: count * 100, current_time: count * 100, words: [] } };
         result(done, Math.round(count / 10));
         // Packets do repeat.
         result(done, Math.round(count / 10));
         result({ ...done, sentence_end: false, end_time: null, text: text.slice(0, 3) });
-      } else if (step % 3 === 0) result({ sentence_id: index + 1, begin_time: begin, end_time: null, text: text.slice(0, Math.ceil(text.length * step / part)), sentence_end: false, words: [] });
+      } else if (!script.finalsOnly && step % 3 === 0) result({ sentence_id: index + 1, begin_time: begin, end_time: null, text: text.slice(0, Math.ceil(text.length * step / part)), sentence_end: false, words: [] });
     };
     const read = (opcode: number, payload: Buffer) => {
       if (opcode === 8) { frame(8, payload.subarray(0, 2)); socket.end(); return; }
@@ -91,6 +97,10 @@ export async function startFakeService(initial: Partial<Script> = {}) {
           const mine = log;
           tasks.push(log);
           socket.on('close', () => { mine.closed = true; });
+          if (script.refuseSpeakers && message.payload.parameters.speaker_diarization_enabled) {
+            event('task-failed', {}, { error_code: 'AccessDenied', error_message: 'Not invited' });
+            return;
+          }
           event('task-started');
         } else if (message.header.action === 'finish-task') {
           log!.finished = true;

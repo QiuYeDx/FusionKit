@@ -123,21 +123,44 @@ export class SpeechPcm {
 /** A difference below this is jitter of the delivery, not a hole. */
 export const GAP_MS = 250;
 
-/** Turns the arrival of frames into session time: steady while they follow each other, a jump where sound is missing. */
+/** Map captured audio to session time. Numbered worklet blocks keep their audio clock across delayed IPC batches. */
 export class SessionTime {
   #next: number | null = null;
   /** Time never runs backwards, also not over a pause. */
   #floor = 0;
+  #source?: { sequence: number; at: number };
+  readonly #captured: number[] = [];
+
+  /** Each worklet block spans exactly one frame. The resampler holds its tail
+   * for the next block, so assign timestamps before filtering, not on send. */
+  acceptBlock(sequence: number, arrived: number): boolean {
+    if (!Number.isSafeInteger(sequence) || sequence < 0) return false;
+    const previous = this.#source;
+    if (previous && sequence <= previous.sequence) return false;
+    const at = previous ? previous.at + (sequence - previous.sequence) * FRAME_MS : Math.max(this.#floor, arrived - FRAME_MS);
+    if (at > Number.MAX_SAFE_INTEGER) return false;
+    this.#source = { sequence, at };
+    this.#captured.push(at);
+    return true;
+  }
+
   /** `arrived`: session time at which the frame was complete. Returns when it began, and what is missing before it. */
   place(arrived: number): { at: number; missing: number } {
     const began = Math.max(this.#floor, arrived - FRAME_MS);
     const expected = this.#next;
-    const at = expected === null ? began : began - expected > GAP_MS ? began : expected;
+    // A source without block numbers has only the arrival clock.
+    const captured = this.#captured.shift();
+    const at = captured === undefined ? (expected === null || began - expected > GAP_MS ? began : expected)
+      : Math.max(this.#floor, captured);
     this.#next = this.#floor = at + FRAME_MS;
     return { at, missing: expected === null ? 0 : at - expected };
   }
   /** After a pause the hole is wanted. */
-  restart() { this.#next = null; }
+  restart() {
+    this.#next = null;
+    this.#source = undefined;
+    this.#captured.length = 0;
+  }
 }
 
 /** Where the sound of one recognition task lies in the session. The service counts from the first frame it got. */

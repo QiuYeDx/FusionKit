@@ -4,7 +4,7 @@ import { realtimeRequestSchemas, type RealtimeMethod } from './contract';
 export const REALTIME_CHANNEL_PREFIX = 'realtime-subtitles:';
 export const REALTIME_METHODS = Object.freeze(Object.keys(realtimeRequestSchemas) as RealtimeMethod[]);
 export const realtimeChannel = (method: RealtimeMethod) => REALTIME_CHANNEL_PREFIX + method;
-export const REALTIME_EVENTS = { status: 'realtime-subtitles:status', cues: 'realtime-subtitles:cues' } as const;
+export const REALTIME_EVENTS = { shortcut: 'realtime-subtitles:shortcut', status: 'realtime-subtitles:status', cues: 'realtime-subtitles:cues' } as const;
 
 /** Between the main process and the subtitle window with its panel; the public bridges never reach them (FK-PIT-0007). */
 export const REALTIME_OVERLAY_CHANNELS = {

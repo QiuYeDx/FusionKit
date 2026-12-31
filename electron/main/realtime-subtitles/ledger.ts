@@ -49,10 +49,11 @@ export class Ledger {
   #total() { const { confirmed, pending, unknown } = this.#cost(); return confirmed + pending + unknown; }
 
   /** One more frame of sound; false when it would go over the budget. */
-  sendFrame(epoch: number): boolean {
-    if (this.#total() + this.#perSecond * FRAME_MS / 1000 > this.limits.budget) return false;
+  sendFrame(epoch: number, streams: 1 | 2 = 1): boolean {
+    // Admit both channels atomically. The session clock still advances only once.
+    if (this.#total() + this.#perSecond * FRAME_MS * streams / 1000 > this.limits.budget) return false;
     const charge = this.#speech.get(epoch) ?? { sentMs: 0, billed: 0, state: 'open' as const };
-    charge.sentMs += FRAME_MS;
+    charge.sentMs += FRAME_MS * streams;
     this.#speech.set(epoch, charge);
     return true;
   }

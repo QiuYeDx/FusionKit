@@ -63,6 +63,27 @@ describe('time', () => {
     time.restart();
     expect(time.place(9000)).toEqual({ at: 8900, missing: 0 });
   });
+  it('counts gaps in captured blocks, ignoring batched IPC, duplicates and the filter tail', () => {
+    const time = new SessionTime();
+    expect(time.acceptBlock(0, 342)).toBe(true);
+    expect(time.acceptBlock(1, 442)).toBe(true);
+    expect(time.place(442)).toEqual({ at: 242, missing: 0 });
+    // Receipt paused for > 500 ms. All intervening audio later arrived in order.
+    for (let seq = 2; seq <= 6; seq++) {
+      expect(time.acceptBlock(seq, 990)).toBe(true);
+      expect(time.place(990)).toEqual({ at: 242 + (seq - 1) * 100, missing: 0 });
+    }
+    for (const duplicate of [6, 4, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
+      expect(time.acceptBlock(duplicate, 990)).toBe(false);
+    }
+    expect(time.acceptBlock(8, 1142)).toBe(true);
+    expect(time.place(1142)).toEqual({ at: 842, missing: 0 });
+    expect(time.acceptBlock(9, 1242)).toBe(true);
+    expect(time.place(1242)).toEqual({ at: 1042, missing: 100 });
+    time.restart();
+    expect(time.acceptBlock(0, 9400)).toBe(true);
+    expect(time.place(9500)).toEqual({ at: 9300, missing: 0 });
+  });
   it('maps the times of a task to the session across holes', () => {
     const times = new TaskTimes();
     for (const at of [5000, 5100, 5200, 9000, 9100]) times.add(at);

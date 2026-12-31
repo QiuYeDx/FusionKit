@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { z } from 'zod';
-import { DISPLAY_MODES, LIMITS, limitsSchema, SCENES, SENTENCE_SILENCES, TRANSLATION_ENGINES } from '@/realtime-subtitles/contract';
+import { DISPLAY_MODES, LIMITS, limitsSchema, SCENES, SENTENCE_SILENCES, TRANSLATION_ENGINES, type CaptureKind } from '@/realtime-subtitles/contract';
 import { GLOSSARY_MAX_CHARACTERS } from '@/realtime-subtitles/glossary';
 import { SPEECH_LANGUAGES, TARGET_LANGUAGES } from '@/realtime-subtitles/languages';
 import { REGIONS } from '@/realtime-subtitles/pricing';
@@ -17,6 +17,11 @@ const preferencesSchema = z.object({
   target: z.enum(TARGET_LANGUAGES).catch('zh-Hans'),
   engine: z.enum(TRANSLATION_ENGINES).catch('qwen-mt-flash'),
   scene: z.enum(SCENES).catch('stream'),
+  pretranslate: z.boolean().catch(false),
+  diarization: z.boolean().catch(true),
+  smartSplit: z.boolean().catch(true),
+  /** Missing on upgrades, so the original consent cannot opt anyone into storage. */
+  autoSave: z.boolean().nullable().catch(null),
   sentenceSilence: z.literal(SENTENCE_SILENCES).catch(800),
   glossary: z.string().max(GLOSSARY_MAX_CHARACTERS).catch(''),
   minutes: limitsSchema.shape.minutes.catch(LIMITS.minutes.initial),
@@ -24,14 +29,18 @@ const preferencesSchema = z.object({
   tokens: limitsSchema.shape.tokens.catch(LIMITS.tokens.initial),
   /** The user has read what is sent where. */
   acknowledged: z.boolean().catch(false),
+  /** Opt in independently before a system-wide key can begin sending playback in the background. */
+  quickStart: z.boolean().catch(false),
 });
 export type RealtimePreferences = z.infer<typeof preferencesSchema>;
 export const sanitizeRealtimePreferences = (value: unknown): RealtimePreferences => preferencesSchema.parse(typeof value === 'object' && value !== null ? value : {});
-export interface RealtimePreferencesState extends RealtimePreferences { set: (change: Partial<RealtimePreferences>) => void }
+/** Input selection lives only in the current renderer. A reload returns to system audio. */
+type InputSelection = { capture: CaptureKind; inputId: string };
+export interface RealtimePreferencesState extends RealtimePreferences, InputSelection { set: (change: Partial<RealtimePreferences & InputSelection>) => void }
 export const limitsOf = ({ minutes, budget, tokens }: RealtimePreferences) => ({ minutes, budget, tokens });
 
 export const useRealtimeSubtitlesPreferences = create<RealtimePreferencesState>()(persist(
-  set => ({ ...sanitizeRealtimePreferences({}), set: change => set(change) }),
+  set => ({ ...sanitizeRealtimePreferences({}), capture: 'system', inputId: 'default', set: change => set(change) }),
   {
     name: REALTIME_PREFERENCES_KEY,
     version: 1,

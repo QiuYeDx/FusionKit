@@ -21,10 +21,16 @@ export function useSession(controller: RealtimeController, status: RealtimeStatu
   const preferences = useRealtimeSubtitlesPreferences();
   const taskModel = useTaskModel();
   const failed = useCallback((error: unknown) => showToast(t(ERROR_LABELS[realtimeErrorCodeOf(error)]), "error"), [t]);
-  const start = useCallback(async () => {
-    const { region, language, display, target, engine, scene, sentenceSilence, glossary } = preferences;
+  const start = useCallback(async (keyboard = false) => {
+    const current = keyboard ? useRealtimeSubtitlesPreferences.getState() : preferences;
+    if (keyboard && (current.capture !== "system" || !current.acknowledged || !current.quickStart || current.autoSave === null)) return;
+    const { region, language, display, target, engine, scene, sentenceSilence, pretranslate, glossary } = current;
     await controller.call("start", {
-      region, language, display, target, engine, scene, sentenceSilence, glossary, limits: limitsOf(preferences), taskModel: engine === "task-model" ? taskModel : null, acknowledged: true, texts: overlayTexts(t),
+      microphone: keyboard || current.capture === "system" ? undefined : {
+        inputId: current.inputId, dual: current.capture === "both", confirmed: true,
+      },
+      diarization: current.diarization, smartSplit: current.smartSplit, autoSave: useRealtimeSubtitlesPreferences.getState().autoSave === true,
+      region, language, display, target, engine, scene, sentenceSilence, pretranslate, glossary, limits: limitsOf(current), taskModel: engine === "task-model" ? taskModel : null, acknowledged: true, texts: overlayTexts(t),
     });
   }, [controller, preferences, taskModel, t]);
   const setDisplay = useCallback((display: DisplayMode) => {

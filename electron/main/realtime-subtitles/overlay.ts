@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { REALTIME_OVERLAY_CHANNELS as C } from '../../../src/realtime-subtitles/channels';
 import { DEFAULT_OVERLAY, DISPLAY_MODES, OVERLAY_FONT, OVERLAY_PLACES, overlayStyleSchema, type DisplayMode, type OverlayPlace, type OverlayStyle, type OverlayTexts, type RealtimePhase } from '../../../src/realtime-subtitles/contract';
 import type { CueUnit } from '../../../src/realtime-subtitles/cues';
+import { speakerLabel, speakerPalette } from '../../../src/realtime-subtitles/speakers';
 import { markCaptureWindow } from '../audio-recorder/host';
 import { fitBounds, growBounds, nearestArea, panelPlace, placeBounds, RESIZE_EDGES, resizeBounds, scaleHeight, snapBounds, type ResizeEdge } from './geometry';
 
@@ -15,7 +16,7 @@ import { fitBounds, growBounds, nearestArea, panelPlace, placeBounds, RESIZE_EDG
  */
 export const OVERLAY_ACTIONS = ['pause', 'stop', 'hide', 'lock', 'larger', 'smaller', 'adjust', 'open'] as const;
 export type OverlayAction = (typeof OVERLAY_ACTIONS)[number];
-export interface OverlayView { phase: RealtimePhase; preview: boolean; standby: boolean; display: DisplayMode; texts: OverlayTexts; style: OverlayStyle; adjusting: boolean; units: CueUnit[] }
+export interface OverlayView { phase: RealtimePhase; microphone?: boolean; preview: boolean; standby: boolean; display: DisplayMode; texts: OverlayTexts; style: OverlayStyle; adjusting: boolean; units: CueUnit[] }
 type Shown = Omit<OverlayView, 'style' | 'adjusting'>;
 
 const rectangle = z.object({ x: z.number().int(), y: z.number().int(), width: z.number().int().positive(), height: z.number().int().positive() });
@@ -131,7 +132,7 @@ export class SubtitleOverlay {
     this.#bounds = next;
     this.#save();
     const window = this.#live(this.#window);
-    if (window && this.#options.onScreen) window.setBounds(next); else window?.setSize(next.width, next.height);
+    if (window) this.#position(window, next);
     if (!held) this.#placePanel();
   }
   #live(window: BrowserWindow | null) { return window && !window.isDestroyed() ? window : null; }
@@ -166,7 +167,8 @@ export class SubtitleOverlay {
     const panel = this.#live(this.#panel), window = this.#live(this.#window);
     if (!panel || !window) return;
     const { area } = nearestArea(window.getBounds(), this.#areas()), size = { width: PANEL_WIDTH, height: Math.min(height ?? panel.getBounds().height, area.height) };
-    if (this.#options.onScreen) panel.setBounds({ ...panelPlace(window.getBounds(), size, area), ...size }); else panel.setSize(size.width, size.height);
+    if (this.#options.onScreen) panel.setBounds({ ...panelPlace(window.getBounds(), size, area), ...size });
+    else panel.setBounds({ ...panel.getBounds(), ...size });
   }
 
   /** What the session shows now; null closes the window. */
@@ -202,9 +204,16 @@ export class SubtitleOverlay {
     const here = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     return [here, ...screen.getAllDisplays().filter(display => display.id !== here.id)].map(display => display.workArea);
   }
+  #position(window: BrowserWindow, bounds: Rectangle) {
+    // Even off-screen, use setBounds like production. On Windows setSize alone can keep an
+    // earlier minimum height on a non-resizable transparent window.
+    if (this.#options.onScreen) window.setBounds(bounds);
+    else window.setBounds({ ...window.getBounds(), width: bounds.width, height: bounds.height });
+  }
+
   #place(window: BrowserWindow) {
     const bounds = fitBounds(this.#bounds, this.#areas());
-    if (this.#options.onScreen) window.setBounds(bounds); else window.setSize(bounds.width, bounds.height);
+    this.#position(window, bounds);
   }
 
   #create(options: Electron.BrowserWindowConstructorOptions) {
@@ -242,7 +251,11 @@ export class SubtitleOverlay {
   #send() {
     if (!this.#view) return;
     const window = this.#ready ? this.#live(this.#window) : null, panel = this.#live(this.#panel);
-    const view: OverlayView = { ...this.#view, style: this.#style, adjusting: !!panel };
+    const units = this.#view.units.map(unit => {
+      const label = speakerLabel(unit);
+      return label ? { ...unit, badge: { label, ...speakerPalette(unit) } } : unit;
+    });
+    const view: OverlayView = { ...this.#view, units, style: this.#style, adjusting: !!panel };
     window?.webContents.send(C.view, view);
     panel?.webContents.send(C.view, view);
     // Windows lets the last window that asked lie on top, such as a borderless game.

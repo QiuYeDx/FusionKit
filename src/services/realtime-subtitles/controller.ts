@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import {
   REALTIME_ERROR_CODES, realtimeSnapshotSchema, type CueEvent, type RealtimeApi, type RealtimeErrorCode, type RealtimeMethod, type RealtimeRequest, type RealtimeResult, type RealtimeStatus, type RealtimeValues,
 } from '@/realtime-subtitles/contract';
-import { unitsOf, type Cue, type CueUnit } from '@/realtime-subtitles/cues';
+import { compareCues, unitsOf, type Cue, type CueUnit } from '@/realtime-subtitles/cues';
 
 /**
  * The renderer's view of realtime subtitles: one singleton that stays subscribed when the page closes. The main
@@ -14,7 +14,6 @@ export class RealtimeClientError extends Error {
 export const realtimeErrorCodeOf = (error: unknown): RealtimeErrorCode => error instanceof RealtimeClientError ? error.code : 'unknown';
 
 export interface RealtimeState { readonly status: RealtimeStatus | null; readonly error: RealtimeErrorCode | null }
-const byPlace = (a: Cue, b: Cue) => a.epoch - b.epoch || a.sentence - b.sentence;
 
 export class RealtimeController {
   #state: RealtimeState = { status: null, error: null };
@@ -24,6 +23,25 @@ export class RealtimeController {
   readonly #listeners = new Set<() => void>();
   readonly #unitListeners = new Set<() => void>();
   #loading: Promise<void> | undefined;
+  #pendingKey?: { action: 'start' | 'export'; session?: string; until: number };
+  readonly #keyListeners = new Map<'start' | 'export', () => void>();
+  /** Only an in-process, single-use UI handoff across a route change. Nothing in the URL can start capture. */
+  requestPanel(action: 'start' | 'export', session?: string) {
+    this.#pendingKey = { action, session, until: Date.now() + 5000 };
+    this.#deliverKey(action);
+  }
+  onPanelKey(action: 'start' | 'export', listener: () => void) {
+    this.#keyListeners.set(action, listener);
+    this.#deliverKey(action);
+    return () => { if (this.#keyListeners.get(action) === listener) this.#keyListeners.delete(action); };
+  }
+  #deliverKey(action: 'start' | 'export') {
+    const task = this.#pendingKey, listener = this.#keyListeners.get(action);
+    if (!task || task.action !== action || !listener) return;
+    this.#pendingKey = undefined;
+    if (task.until < Date.now() || (task.session && task.session !== this.#state.status?.session?.id)) return;
+    listener();
+  }
   #subscribed = false;
   /** Events that came while the snapshot was on its way. */
   #early: CueEvent[] | null = null;
@@ -49,8 +67,8 @@ export class RealtimeController {
     this.#sequence = event.sequence;
     let sorted = true;
     for (const id of event.removed) this.#cues.delete(id);
-    for (const cue of event.upsert) { if (!this.#cues.has(cue.id)) sorted = false; this.#cues.set(cue.id, cue); }
-    if (!sorted) this.#cues = new Map([...this.#cues.values()].sort(byPlace).map(cue => [cue.id, cue]));
+    for (const cue of event.upsert) { if (this.#cues.get(cue.id)?.beginMs !== cue.beginMs) sorted = false; this.#cues.set(cue.id, cue); }
+    if (!sorted) this.#cues = new Map([...this.#cues.values()].sort(compareCues).map(cue => [cue.id, cue]));
     this.#showUnits();
   }
   #showUnits() { this.#units = unitsOf(this.#cues.values()); for (const listener of [...this.#unitListeners]) listener(); }

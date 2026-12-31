@@ -1,11 +1,22 @@
+import { splitLongSentence, type TimedWord } from './segments';
+import type { Attribution, Speaker } from './speakers';
 import type { RealtimeErrorCode } from './contract';
 
+/** Display only. Never used as translation history, copied text or export content. */
+export interface DraftTranslation { source: string; text: string }
+
+/** A partial result may acquire punctuation as speech continues. */
+export const speechContent = (text: string) => text.replace(/[\s\p{P}]/gu, '');
+
 /** One sentence as the speech service numbers it. Its id says which task and which sentence it is; the text never does. */
-export interface Cue {
+export interface Cue extends Attribution {
   id: string;
   /** Counts the recognition tasks of a session: each reconnection, pause and quiet stretch begins a new one. */
   epoch: number;
   sentence: number;
+  /** A long final is split before translation. Part 0 inherits the partial's ID. */
+  part?: number;
+  estimated?: boolean;
   /** Time in this session, ms. */
   beginMs: number;
   /** Null while the sentence is being said, or when the service gave no usable end. */
@@ -17,6 +28,7 @@ export interface Cue {
   language: string | null;
   /** The cue whose translation covers this one; its own id unless short sentences were translated together. */
   unit: string;
+  draft?: DraftTranslation;
   /** Only on the first cue of a unit; null while nobody asked for one. */
   translation: Translation | null;
 }
@@ -28,9 +40,10 @@ export interface Translation {
 }
 
 /** What the page and the subtitle window show as one: a sentence, or short ones that were translated together. */
-export interface CueUnit {
+export interface CueUnit extends Attribution {
   id: string; members: string[]; beginMs: number; endMs: number | null; source: string;
-  status: Cue['status']; translation: Translation | null;
+  estimated?: boolean;
+  status: Cue['status']; draft?: DraftTranslation; translation: Translation | null;
 }
 const WIDE = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]$/;
 /** Japanese and Chinese sentences follow each other without a space. */
@@ -40,7 +53,7 @@ export function unitsOf(cues: Iterable<Cue>): CueUnit[] {
   const units = new Map<string, CueUnit>();
   for (const cue of cues) {
     const unit = units.get(cue.unit);
-    if (!unit) units.set(cue.unit, { id: cue.unit, members: [cue.id], beginMs: cue.beginMs, endMs: cue.endMs, source: cue.source, status: cue.status, translation: cue.translation });
+    if (!unit) units.set(cue.unit, { id: cue.unit, members: [cue.id], estimated: cue.estimated, speaker: cue.speaker, channel: cue.channel, beginMs: cue.beginMs, endMs: cue.endMs, source: cue.source, status: cue.status, draft: cue.draft, translation: cue.translation });
     else {
       unit.members.push(cue.id);
       unit.source = joinSentences(unit.source, cue.source);
@@ -51,7 +64,11 @@ export function unitsOf(cues: Iterable<Cue>): CueUnit[] {
 }
 
 /** A result of the speech service, with its times already in session time. */
-export interface SentenceResult { epoch: number; sentence: number; beginMs: number | null; endMs: number | null; text: string; final: boolean; language: string | null }
+export interface SentenceResult extends Attribution { epoch: number; sentence: number; beginMs: number | null; endMs: number | null; text: string; final: boolean; language: string | null }
+
+export function compareCues(a: Cue, b: Cue) {
+  return a.beginMs - b.beginMs || a.epoch - b.epoch || a.sentence - b.sentence || (a.part ?? 0) - (b.part ?? 0);
+}
 
 export const MAX_CUES = 5000;
 
@@ -89,27 +106,43 @@ export class CueBook {
       return { cue: null, removed: [id] };
     }
     if (final) this.#settled.add(id);
-    const last = this.#before(epoch, sentence);
+    const last = this.#before(epoch, sentence, result.channel);
     const beginMs = Math.max(last?.beginMs ?? 0, result.beginMs ?? known?.beginMs ?? last?.endMs ?? 0);
     const cue: Cue = {
-      id, epoch, sentence, beginMs, endMs: final && result.endMs !== null && result.endMs >= beginMs ? result.endMs : null, source: text, status: final ? 'final' : 'partial',
+      id, epoch, sentence, speaker: result.speaker, channel: result.channel, beginMs, endMs: final && result.endMs !== null && result.endMs >= beginMs ? result.endMs : null, source: text, status: final ? 'final' : 'partial',
       language: result.language ?? known?.language ?? null, unit: id, translation: null,
     };
-    if (known && !final && known.source === cue.source && known.beginMs === cue.beginMs) return null;
+    if (known && !final && known.source === cue.source && known.beginMs === cue.beginMs && known.language === cue.language) return null;
+    if (known?.draft && speechContent(text).startsWith(speechContent(known.draft.source))) cue.draft = known.draft;
     this.#cues.set(id, cue);
-    if (!known && this.all().at(-2) !== last) this.#sort();
+    if (known ? known.beginMs !== cue.beginMs : cue.channel || this.all().at(-2) !== last) this.#sort();
     return { cue, removed: this.#trim() };
   }
 
+  /** Keep the upstream sentence settled as one, including for duplicate and out-of-order packets. */
+  split(cue: Cue, words?: TimedWord[]) {
+    if (cue.status !== 'final' || cue.endMs === null || cue.part !== undefined || this.get(cue.id) !== cue) return null;
+    const parts = splitLongSentence(cue.source, cue.beginMs, cue.endMs, words);
+    if (!parts.length) return null;
+    const added = parts.map((segment, part) => {
+      const id = part ? `${cue.id}.${part}` : cue.id;
+      const next = { ...cue, ...segment, id, unit: id, part, draft: undefined };
+      this.#cues.set(id, next);
+      return next;
+    });
+    this.#sort();
+    return { added, removed: this.#trim() };
+  }
+
   /** The sentence before this one; packets may come in another order than the sentences. */
-  #before(epoch: number, sentence: number): Cue | undefined {
+  #before(epoch: number, sentence: number, channel: Cue['channel']): Cue | undefined {
     const earlier = (cue: Cue) => cue.epoch < epoch || cue.epoch === epoch && cue.sentence < sentence;
     let last: Cue | undefined;
-    for (const cue of this.#cues.values()) if (earlier(cue)) last = cue;
+    for (const cue of this.#cues.values()) if (channel === cue.channel && !cue.part && earlier(cue)) last = cue;
     return last;
   }
   #sort() {
-    const cues = this.all().sort((a, b) => a.epoch - b.epoch || a.sentence - b.sentence);
+    const cues = this.all().sort(compareCues);
     this.#cues.clear();
     for (const cue of cues) this.#cues.set(cue.id, cue);
   }
@@ -127,7 +160,7 @@ export class CueBook {
   endEpoch(epoch: number): Cue[] {
     const changed: Cue[] = [];
     for (const cue of this.#cues.values()) if (cue.epoch === epoch && cue.status === 'partial') {
-      const next: Cue = { ...cue, status: 'interrupted' };
+      const next: Cue = { ...cue, status: 'interrupted', draft: undefined };
       this.#cues.set(cue.id, next);
       changed.push(next);
     }
@@ -141,16 +174,37 @@ export class CueBook {
     return ids.flatMap(id => {
       const cue = this.#cues.get(id);
       if (!cue) return [];
-      const next: Cue = { ...cue, unit: head, translation: id === head ? cue.translation : null };
+      const next: Cue = { ...cue, unit: head, draft: undefined, translation: id === head ? cue.translation : null };
       this.#cues.set(id, next);
       return [next];
     });
   }
 
+  /** Identity edits affect all members of a unit, never a still-changing partial. */
+  attribute(matches: (cue: Cue) => boolean, speaker?: Speaker): Cue[] {
+    const changed: Cue[] = [];
+    for (const cue of this.#cues.values()) {
+      if (cue.status === 'partial' || !matches(cue)) continue;
+      const next = { ...cue, speaker };
+      this.#cues.set(cue.id, next);
+      changed.push(next);
+    }
+    return changed;
+  }
+
+  setDraft(id: string, draft?: DraftTranslation): Cue | null {
+    const cue = this.#cues.get(id);
+    if (!cue || (draft ? cue.status !== 'partial' || !speechContent(cue.source).startsWith(speechContent(draft.source)) : !cue.draft)) return null;
+    const next = { ...cue, draft };
+    this.#cues.set(id, next);
+    return next;
+  }
+
   translate(unit: string, translation: Translation | null): Cue | null {
     const cue = this.#cues.get(unit);
     if (!cue || cue.status !== 'final' || cue.unit !== unit) return null;
-    const next: Cue = { ...cue, translation };
+    const pending = translation?.state === 'waiting' || translation?.state === 'running';
+    const next: Cue = { ...cue, translation, draft: pending ? cue.draft : undefined };
     this.#cues.set(unit, next);
     return next;
   }

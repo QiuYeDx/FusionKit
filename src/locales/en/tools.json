@@ -41,7 +41,7 @@
     "audio_recorder": "Record system sound, an audio input or both. Save a mix and separate tracks locally.",
     "screen_recorder": "Record a screen, a window or an area with system sound and microphone, then trim or transcribe it.",
     "subtitle_studio": "Transcribe, translate and batch export bilingual subtitles",
-    "realtime_subtitles": "Live subtitles on your desktop for streams and videos, recognised from the system sound and translated"
+    "realtime_subtitles": "Transcribe system or microphone audio on your desktop, with optional translation and saving"
   },
   "chips": {
     "video_trimmer": "Keyframes · Text selection",

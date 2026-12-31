@@ -15,6 +15,7 @@
     var translation = unit.translation, source = unit.source;
     if (view.display === 'source') return { main: source, mainKind: 'source', second: '' };
     var done = translation && translation.state === 'done';
+    if (!done && unit.draft) return { main: unit.draft.text, mainKind: 'target draft', second: view.display === 'target' ? '' : source };
     var coming = unit.status === 'partial' || translation && (translation.state === 'waiting' || translation.state === 'running');
     if (view.display === 'target') return done ? { main: translation.text, mainKind: 'target', second: '' } : coming ? { main: '…', mainKind: 'wait', second: '' } : { main: source, mainKind: 'source', second: '' };
     // The original keeps its place; the translation comes in above it.
@@ -24,10 +25,12 @@
   /** Long enough to be read: six seconds, more for long sentences, never more than fourteen. */
   function stay(text) { return Math.min(14000, Math.max(6000, 2500 + 180 * text.length)); }
 
-  function remove(id) {
+  function remove(id, replaced) {
     var entry = shown.get(id);
     if (!entry) return;
     shown.delete(id);
+    // An outgoing item in the flex layout would push a new one out of view while fading.
+    if (replaced) { entry.node.remove(); return; }
     entry.node.classList.add('leaving');
     setTimeout(function () { entry.node.remove(); mark(); }, FADE);
   }
@@ -59,10 +62,85 @@
     body.dataset.locked = String(style.locked);
   }
 
+  var playout = window.createSubtitlePlayout();
+  var tick = 0;
+
+  function identify(entry, unit, text) {
+    var mark = view.style.speakerMark, badge = unit.badge, node = entry.node;
+    var leading = text.second && (!text.main || view.style.first === 'source') ? entry.second : entry.main;
+    [entry.main, entry.second].forEach(function (line) {
+      if (line !== leading || !badge || mark === 'off') {
+        line.removeAttribute('data-speaker');
+        line.removeAttribute('data-marker');
+        return;
+      }
+      line.dataset.speaker = badge.label;
+      line.dataset.marker = mark;
+      line.style.setProperty('--speaker-color', body.dataset.light === 'true' ? badge.dark : badge.light);
+    });
+    node.classList.toggle('reading', unit.id === playout.focus());
+  }
+
+  /** A user can resize the window to less than a bilingual line. First fit both languages,
+   * then prefer the primary text, and only then show an ellipsis rather than half a glyph.
+   * This is a local reading adjustment; it never changes the selected font or the transcript. */
+  function fitPrimary(node) {
+    var space = lines.clientHeight - 22;
+    if (space <= 0 || node.offsetHeight <= space) return;
+    var size = view.style.fontSize, floor = Math.max(14, Math.floor(size * .76));
+    while (size > floor && node.offsetHeight > space) {
+      size = Math.max(floor, Math.floor(size * .9));
+      node.style.fontSize = size + 'px';
+    }
+    if (node.offsetHeight <= space) return;
+    node.classList.add('compact');
+    var main = node.querySelector('.main'), secondary = node.querySelector('.second');
+    var visible = main.textContent ? main : secondary;
+    if (visible === main && secondary.dataset.speaker) {
+      main.dataset.speaker = secondary.dataset.speaker;
+      main.dataset.marker = secondary.dataset.marker;
+      main.style.setProperty('--speaker-color', secondary.style.getPropertyValue('--speaker-color'));
+      secondary.removeAttribute('data-speaker');
+    }
+    node.style.fontSize = Math.min(size, Math.floor(space / 1.5)) + 'px';
+    var height = parseFloat(getComputedStyle(visible).lineHeight);
+    node.style.setProperty('--line-limit', Math.max(1, Math.floor(space / height)));
+  }
+
   /** An earlier sentence is shown whole or not at all, and the background is behind what is shown. */
   function fit() {
     var nodes = Array.from(lines.children).filter(function (node) { return !node.classList.contains('leaving'); });
-    nodes.forEach(function (node, index) { node.classList.toggle('hidden', index < nodes.length - 1 && node.offsetTop < 6); });
+    // Make room for the fresh translation before dropping a previous sentence. A label
+    // and a draft are part of their unit and can never float on their own.
+    var focus = nodes.find(function (node) { return node.classList.contains('reading'); });
+    nodes.forEach(function (node) { node.classList.remove('deferred', 'compact'); node.style.removeProperty('font-size'); });
+    var primary = focus || nodes[nodes.length - 1];
+    if (primary) fitPrimary(primary);
+    // A burst can use two places from the outset. Fit both complete pairs together before
+    // choosing to show just the first row, without changing the requested window size.
+    if (focus && nodes.length === 2 && nodes[0] === focus && focus.offsetTop < 6 &&
+        nodes.every(function (n) { return n.classList.contains('translated'); })) {
+      var min = Math.max(14, Math.floor(view.style.fontSize * .78));
+      for (var size = view.style.fontSize; size > min && focus.offsetTop < 6;) {
+        size = Math.max(min, Math.floor(size * .9));
+        nodes.forEach(function (n) { n.style.fontSize = size + 'px'; });
+      }
+      if (focus.offsetTop < 6) {
+        nodes.forEach(function (n) { n.style.removeProperty('font-size'); });
+        fitPrimary(focus);
+      }
+    }
+    if (focus && focus.offsetTop < 6) {
+      nodes.forEach(function (node) { if (node !== focus) node.classList.add('deferred'); });
+    }
+    nodes.forEach(function (node, index) {
+      node.classList.toggle('hidden', node.classList.contains('deferred') || (node !== focus && index < nodes.length - 1 && node.offsetTop < 6));
+    });
+    nodes.forEach(function (node) {
+      if (node.classList.contains('translated') && !node.classList.contains('hidden') && node.offsetHeight > 0 && node.offsetTop >= 0) {
+        playout.displayed(node.dataset.unit, Date.now(), node.querySelector('.main').textContent.length);
+      }
+    });
     var first = nodes.find(function (node) { return !node.classList.contains('hidden'); }), top = first ? first.offsetTop : note.offsetTop;
     body.style.setProperty('--top', Math.max(0, top - 10) + 'px');
   }
@@ -74,8 +152,13 @@
     body.dataset.preview = String(view.preview);
     body.dataset.adjusting = String(view.adjusting);
     body.dataset.resting = String(view.phase === 'paused');
-    var now = Date.now(), units = view.units.slice(-view.style.sentences), ids = new Set(units.map(function (unit) { return unit.id; }));
-    Array.from(shown.keys()).forEach(function (id) { if (!ids.has(id)) remove(id); });
+    body.dataset.mic = String(!!view.microphone && view.phase !== 'paused' && view.phase !== 'idle');
+    document.getElementById('mic').setAttribute('aria-label', view.texts.microphone);
+    var now = Date.now(), units = playout.choose(view, now), ids = new Set(units.map(function (unit) { return unit.id; }));
+    if (units.some(function (u) { return !shown.has(u.id); })) {
+      lines.querySelectorAll('.leaving').forEach(function (node) { node.remove(); });
+    }
+    Array.from(shown.keys()).forEach(function (id) { if (!ids.has(id)) remove(id, true); });
     Array.from(over.keys()).forEach(function (id) { if (!ids.has(id)) over.delete(id); });
     // What is being read stays bright until the next sentence can be read as well.
     var readable = units.reduce(function (last, unit, index) { return unit.status !== 'partial' && textOf(unit).main && textOf(unit).mainKind !== 'wait' ? index : last; }, -1);
@@ -95,11 +178,14 @@
         lines.insertBefore(node, after ? after.node : null);
       }
       entry.node.dataset.status = unit.status;
+      entry.node.dataset.unit = unit.id;
+      entry.node.classList.toggle('translated', !!(unit.translation && unit.translation.state === 'done' && view.display !== 'source'));
       entry.node.classList.toggle('earlier', index < readable);
       entry.main.className = 'main ' + text.mainKind;
       entry.second.className = 'second source';
       put(entry.main, text.main);
       put(entry.second, text.second);
+      identify(entry, unit, text);
       // Every change gives it its time again.
       if (entry.all !== all) { entry.all = all; entry.until = now + stay(text.main || text.second); }
       if (unit.status === 'partial') entry.until = Math.max(entry.until, now + 3000);
@@ -116,15 +202,17 @@
     fit();
   }
 
-  addEventListener('resize', fit);
+  addEventListener('resize', function () { if (view) draw(view); });
   bridge.onView(draw);
   setInterval(function () {
     if (!view) return;
+    if (playout.due(Date.now())) draw(view);
+    if (++tick % 5) return;
     var now = Date.now(), stays = view.preview || view.adjusting || view.style.keep || view.phase === 'paused';
     shown.forEach(function (entry, id) { if (!stays && now > entry.until) { over.set(id, entry.all); remove(id); } });
     mark();
     fit();
-  }, 500);
+  }, 100);
 
   function hover(on) { if (body.dataset.hover !== String(on)) body.dataset.hover = String(on); }
   var overLock = false;

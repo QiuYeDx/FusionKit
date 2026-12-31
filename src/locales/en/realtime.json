@@ -1,6 +1,6 @@
 {
   "title": "Realtime Subtitles",
-  "description": "Turns the sound your computer plays into subtitles on the desktop, translated as you listen",
+  "description": "Show live desktop subtitles from system audio or a microphone. Translate, summarize or export the transcript.",
   "unsupported": {
     "title": "Realtime Subtitles does not run on this system",
     "body": "It needs Windows, or macOS 14.2 or later."
@@ -41,7 +41,8 @@
     "level": "Volume",
     "seconds": "{{value}} s",
     "open_privacy": "Open System Settings",
-    "translation_stopped": "Recognition goes on, but translation has stopped: {{reason}}"
+    "translation_stopped": "Recognition goes on, but translation has stopped: {{reason}}",
+    "base_estimate": "Base estimate {{price}}/h, plus drafts"
   },
   "stats": {
     "cost": "Estimated cost",
@@ -53,10 +54,12 @@
     "sent_hint": "Billed so far: {{billed}}. After 30 seconds of silence the service is disconnected and charges stop.",
     "lost": "{{seconds}} seconds of sound could not be sent.",
     "delay": "Speech / translation delay",
-    "delay_hint": "From the end of a sentence to its text and to its translation; the middle of the last 20.",
+    "delay_hint": "Median time from segment end to final recognition and translation for the last 20 items. Includes segmentation, excludes drafts and window display.",
     "translated": "Translation requests",
     "requests": "{{count}}",
-    "tokens_hint": "{{input}} input and {{output}} output tokens."
+    "tokens_hint": "{{input}} input and {{output}} output tokens.",
+    "model_time": "Median translation request time is {{ms}} ms.",
+    "early_ends": "Ended {{count}} turns early at short pauses."
   },
   "settings": {
     "title": "Subtitle settings",
@@ -71,7 +74,11 @@
     "target": "Translate into",
     "engine": "Translation model",
     "engine_hint": "qwen-mt uses the same API key as the recognition. You can also use the model assigned to translation tasks in Settings; it reads the sentences before, but is usually slower.",
-    "locked": "The service, the languages and the advanced settings can be changed after stopping."
+    "locked": "The service, the languages and the advanced settings can be changed after stopping.",
+    "strategy": "Translation mode",
+    "whole": "Full sentences",
+    "live": "Live drafts",
+    "live_hint": "Faded drafts can change. Partial transcripts are sent for translation, then the final sentence is translated again. This costs extra."
   },
   "display": {
     "bilingual": "Both",
@@ -132,7 +139,7 @@
     "preview": "Preview and adjust",
     "adjust": "Adjust look and place",
     "close_preview": "Close preview",
-    "preview_hint": "Set colours, outline, alignment and place on the desktop with sample subtitles. Nothing is captured or billed. The window stays when FusionKit is minimized."
+    "preview_hint": "Adjust style and placement with sample subtitles. A and B are examples. Actual labels depend on recognition. Preview uses no audio and costs nothing."
   },
   "advanced": {
     "title": "Advanced",
@@ -171,13 +178,14 @@
     "speech": "Recognition",
     "translation": "Translation",
     "works": "works",
-    "forget": "Remove the key"
+    "forget": "Remove the key",
+    "test_asr": "Test only the speech connection. No audio is sent and no translation is requested."
   },
   "consent": {
     "title": "Before you start",
     "sound": "Once started, all sound this computer plays is sent to Alibaba Cloud Model Studio ({{region}}), including calls and notifications of other apps. The microphone and the screen are not used.",
-    "text": "With translation on, the recognised text and matching terms are sent to the translation model you chose. No sound is saved; subtitles stay in memory and are gone when you quit.",
-    "cost": "The cost goes to your account. Nothing more is charged after you pause or stop.",
+    "text": "When translation is on, the selected model receives source text and relevant terms. Unsaved subtitles are cleared on exit.",
+    "cost": "Usage is billed to your account. Pausing or stopping ends audio uploads. Requests already sent may still incur charges.",
     "confirm": "Agree and start"
   },
   "replace": {
@@ -209,7 +217,8 @@
     "export_as": "Export {{format}} ({{content}})",
     "open_studio": "Open in Subtitle Studio",
     "exported": "Exported “{{name}}”",
-    "export_missing": "{{count}} sentences have no translation"
+    "export_missing": "{{count}} sentences have no translation",
+    "draft": "Draft"
   },
   "library": {
     "add": "Add from materials",
@@ -285,6 +294,120 @@
   "toast": {
     "paused": "Realtime subtitles paused: {{reason}}"
   },
+  "speakers": {
+    "title": "Identify speakers",
+    "hint": "Available by invitation. Only identified lines get labels. Labels may change after a pause or reconnect.",
+    "active": "Speaker labels received",
+    "pending": "Waiting for speaker labels",
+    "unassigned": "No speaker labels yet. You can label lines manually.",
+    "unavailable": "Speaker identification unavailable. Continuing with standard transcription.",
+    "mark": "Speaker",
+    "name": "Name",
+    "color": "Dot",
+    "off": "Hide",
+    "smart": "Split long sentences",
+    "smart_hint": "End long speech at short pauses, then split final text at word and punctuation boundaries. ≈ marks estimates. Dual audio, labeled speakers and slow mode only split finals.",
+    "edit": "Label speaker",
+    "edit_hint": "Changes this session, copies and exports. Names are not sent for translation.",
+    "this_line": "Speaker for this line",
+    "anonymous": "Unassigned",
+    "create": "New speaker",
+    "rename": "Rename across this session",
+    "new_name": "Display name",
+    "invalid": "Use up to 32 characters without line breaks, angle or square brackets.",
+    "estimated": "Estimated split time",
+    "search": "Find text or a speaker",
+    "no_match": "No matching subtitles",
+    "all": "All speakers",
+    "filter": "Filter by speaker"
+  },
+  "records": {
+    "title": "Local history",
+    "autosave": "Save on this device automatically",
+    "auto_hint": "Encrypt transcripts and translations with this OS account. No audio is saved. You can also save manually.",
+    "save": "Save this transcript",
+    "saved": "Saved to local history",
+    "saving": "Saving…",
+    "ready": "Auto-save on",
+    "failed": "Auto-save failed. Export before quitting.",
+    "no_storage": "Encryption unavailable for this account. File export is still available.",
+    "empty": "No saved transcripts",
+    "list_hint": "Newest saves first. Opening a transcript starts no capture or translation.",
+    "search": "Search date or language",
+    "unreadable": "Some records are unreadable. Check your OS account.",
+    "remove": "Delete saved transcript",
+    "remove_body": "Permanently delete this record from the device? Exported files are unaffected.",
+    "back": "Back to history",
+    "delete_later": "Stop this session before deleting its record",
+    "loading": "Loading history…",
+    "more": "Show more",
+    "documents": "Documents",
+    "subtitles": "Subtitles",
+    "clear": "Clear this list? Saved records and exports are kept. Ongoing transcription continues.",
+    "replacing": "Unsaved subtitles will be cleared. Saved history is unaffected.",
+    "complete": "The first {{count}} sentences have moved to local history. They are included when you export this session.",
+    "matches": "Copy matches",
+    "recent": "The first {{count}} sentences were removed. Saving and exporting will only include the remaining text.",
+    "export_all": "Export includes the entire session, regardless of filters."
+  },
+  "audio": {
+    "title": "Audio source",
+    "system": "System",
+    "microphone": "Mic",
+    "both": "Both",
+    "hint": "The app starts with system audio only. You must confirm each session that uses a mic.",
+    "default": "Default input",
+    "selected": "Selected input (refresh list)",
+    "device": "Input device",
+    "list": "Refresh input devices",
+    "no_device": "Cannot list inputs. Check permissions or use the default device.",
+    "mic_hint": "Only the selected mic is transcribed. Refresh to list inputs.",
+    "both_hint": "System (SYS) and mic (MIC) are transcribed and billed separately. Wear headphones to avoid echoes.",
+    "consent_mic": "This session sends the selected microphone audio to Alibaba Cloud Model Studio ({{region}}). Obtain consent from everyone present.",
+    "consent_both": "This session sends microphone audio and all computer sound, including calls and notifications, to Alibaba Cloud Model Studio ({{region}}). Obtain consent from participants.",
+    "starting": "Connecting the selected input and recognition service…",
+    "total": "Total across both streams. Billed duration {{billed}}.",
+    "device_error": "Mic unavailable. Check your input device and OS permissions."
+  },
+  "notes": {
+    "title": "AI notes",
+    "preview": "Review what will be sent",
+    "hint": "Only finalized originals, channel labels and anonymous speaker IDs in the selected range go to the task model below. Speech may contain personal information. Billed separately from live subtitles.",
+    "draft": "AI notes draft",
+    "verify": "Check each citation against the transcript. Copy or export the draft before closing.",
+    "from": "First line",
+    "to": "Last line",
+    "scope": "{{count}} lines, {{batches}} requests, up to an estimated {{tokens}} tokens",
+    "usage": "Usage reported by model · {{input}} in, {{output}} out",
+    "send": "Send and summarize",
+    "generating": "Working… Requests already sent may be billed.",
+    "too_long": "This selection is too large. Select fewer lines.",
+    "invalid": "Enter a valid range of lines.",
+    "need_model": "Assign a task execution model in Settings first.",
+    "none": "No supported notes found.",
+    "failed": "Could not finish. Your transcript is unchanged. Check the model or select fewer lines.",
+    "point": "Key points",
+    "decision": "Decisions",
+    "action": "Action items",
+    "owner": "Owner",
+    "due": "Due",
+    "reference": "View source"
+  },
+  "keys": {
+    "title": "Global shortcuts",
+    "enable": "Enable shortcuts",
+    "enabled_hint": "Use these keys in other apps while FusionKit is running. Click a key to change it.",
+    "quick": "Start system audio immediately",
+    "quick_hint": "After initial consent, Start sends system audio and incurs charges immediately. Microphone use always asks.",
+    "first_start": "Check to send system audio and start billing immediately on future shortcut presses. Leave unchecked to be asked each time.",
+    "pause": "Pause / resume",
+    "visible": "Show / hide window",
+    "lock": "Lock / unlock",
+    "scope": "Only available actions reserve a shortcut. Save writes an encrypted record. Export lets you choose a file format. Hiding the window does not stop billing.",
+    "close_dialog": "Close the dialog before using this shortcut.",
+    "conflict": "Key in use",
+    "reset": "Reset shortcuts"
+  },
   "errors": {
     "platform_unsupported": "Realtime Subtitles does not run on this system.",
     "invalid_request": "Some settings are not valid. Check them and try again.",
@@ -315,6 +438,8 @@
     "nothing_to_export": "There is nothing to export.",
     "save_failed": "The file could not be saved. Try another place.",
     "studio_unavailable": "It could not be opened in Subtitle Studio. Try again.",
-    "unknown": "Something went wrong. Try again."
+    "unknown": "Something went wrong. Try again.",
+    "record_changed": "This record has changed. Reopen it to check the latest text.",
+    "shortcut_duplicate": "This shortcut is assigned to another subtitle action."
   }
 }

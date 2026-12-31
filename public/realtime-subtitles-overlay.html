@@ -11,6 +11,10 @@
       <div id="panel"></div>
       <div id="lines" aria-live="off"></div>
       <p id="note" role="status"></p>
+      <svg id="mic" role="img" viewBox="0 0 24 24">
+        <rect x="9" y="3" width="6" height="11" rx="3" />
+        <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v3M9 21h6" />
+      </svg>
       <div id="bar" role="toolbar">
         <button type="button" tabindex="-1" data-action="pause">
           <svg class="running" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></svg>
@@ -28,6 +32,7 @@
       <i data-edge="n"></i><i data-edge="e"></i><i data-edge="s"></i><i data-edge="w"></i><i data-edge="ne"></i><i data-edge="nw"></i><i data-edge="sw"></i>
       <div id="grip" data-edge="se"><svg viewBox="0 0 12 12"><path d="M11 4 4 11M11 8l-3 3" /></svg></div>
     </div>
+    <script src="./realtime-subtitles-playout.js"></script>
     <script src="./realtime-subtitles-overlay.js"></script>
   </body>
 </html>

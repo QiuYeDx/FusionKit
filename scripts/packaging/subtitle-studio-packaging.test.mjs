@@ -51,6 +51,12 @@ test('validates the real electron-builder resolved configuration without modifyi
   expected.extraResources.push({ from: RESOURCE_CONTRIBUTIONS.studio.from, to: RESOURCE_CONTRIBUTIONS.studio.to, filter: ['**/*'] });
   for (const item of APPLICATION_RESOURCES) expected.extraResources.push({ from: item.from, to: item.to, filter: ['**/*'] });
   expected.mac.signIgnore.push('Contents/Resources/subtitle-studio/transcription/', 'Contents/Resources/media-tools/');
+  // The shipping app offers independent inputs. Both prompts must disclose
+  // that Realtime Subtitles sends the selected audio to the speech service.
+  expected.mac.extendInfo = {
+    NSMicrophoneUsageDescription: 'FusionKit uses the microphone when you select it for input testing, recording, screen recording, or Realtime Subtitles. Realtime Subtitles sends the selected audio to the speech service you set up.',
+    NSAudioCaptureUsageDescription: 'FusionKit captures playback when you select system audio in Audio Recorder, Screen Recorder, or Realtime Subtitles. Recordings stay on this Mac. Realtime Subtitles sends the selected audio to the speech service you set up.',
+  };
   // macOS only: the media converter's ffmpeg.
   expected.mac.extraResources = MAC_RESOURCES.map(item => ({ from: item.from, to: item.to, filter: [...item.filter] }));
   // Windows only: the VC++ redistributable and the NSIS include that installs it.

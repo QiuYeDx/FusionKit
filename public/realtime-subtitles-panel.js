@@ -92,6 +92,7 @@
   var first = options('first', ['target', 'source'], ['targetFirst', 'sourceFirst'], setting('first'), change('first'));
   range('size', 'fontSize', 16, 96, 2, 'px', 'apart');
   var sourceSize = range('sourceSize', 'sourceSize', 50, 100, 5, '%');
+  options('speakerMark', ['name', 'color', 'off'], ['speakerName', 'speakerColor', 'speakerOff'], setting('speakerMark'), change('speakerMark'));
   options('font', ['sans', 'serif'], ['sans', 'serif'], setting('font'), change('font'));
   toggle('bold', 'bold');
   var color = swatches('color', 'color', COLORS);

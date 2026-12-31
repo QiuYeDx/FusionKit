@@ -15,12 +15,31 @@ body { color: #fff; font: 28px/1.35 system-ui, "PingFang SC", "Microsoft YaHei U
   mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
 .unit { flex: none; max-width: 100%; transition: opacity 0.16s ease-out; }
 .unit.leaving, .unit.hidden { opacity: 0; }
-.unit.earlier:not(.leaving, .hidden) { opacity: 0.62; }
+.unit.hidden { visibility: hidden; }
+.unit.compact .main:not(:empty) + .second { display: none; }
+.unit.compact p:not(:empty) {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--line-limit, 1); overflow: hidden;
+}
+.unit.deferred { display: none; }
+.unit.reading:not(.leaving) { opacity: 1; }
+.unit p[data-speaker]::before {
+  content: attr(data-speaker); display: inline-block; max-width: 40%; margin-right: .55em;
+  font: 650 max(12px, .68em)/1.4 system-ui, sans-serif; color: var(--speaker-color);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  -webkit-text-stroke: 0; vertical-align: middle;
+}
+.unit p[data-marker="color"]::before {
+  content: ""; width: .52em; height: .52em; border-radius: 50%; background: var(--speaker-color);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .22); vertical-align: .18em;
+}
+.unit.earlier:not(.leaving, .hidden, .reading) { opacity: 0.62; }
 .unit { display: flex; flex-direction: column; }
 [data-first="source"] .unit .second { order: -1; }
 .unit p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; color: var(--color, #fff); }
 [data-edge-style="shadow"] .unit p { text-shadow: 0 1px 2px rgb(var(--edge) / 0.9), 0 0 6px rgb(var(--edge) / 0.55); }
 [data-edge-style="outline"] .unit p { -webkit-text-stroke: 0.14em rgb(var(--edge)); paint-order: stroke fill; }
+.unit .main.draft { opacity: 0.72; }
+.unit .main.draft::after { content: ' …'; font-weight: 400; }
 .unit .main { font-weight: var(--weight, 600); }
 .unit .second { font-size: var(--second, 0.7em); line-height: 1.4; }
 .unit .second, .unit .main.source { color: var(--source, #fff); }
@@ -33,6 +52,11 @@ body { color: #fff; font: 28px/1.35 system-ui, "PingFang SC", "Microsoft YaHei U
 
 #note { position: absolute; inset: auto 0 12px; margin: 0; padding: 0 28px; text-align: var(--align, center); font-size: 15px; color: var(--color, #fff); text-shadow: 0 1px 3px rgb(var(--edge)); }
 #note:empty { display: none; }
+
+/* Keep the active microphone visible in the left gutter, even with no words or speaker labels. */
+#mic { display: none; position: absolute; bottom: 12px; left: 5px; width: 20px; height: 20px;
+  padding: 3px; color: #fff; background: #b82b50; border-radius: 50%; pointer-events: none; }
+[data-mic="true"] #mic { display: block; }
 
 #bar, #unlock { position: absolute; top: 6px; opacity: 0; pointer-events: none; transition: opacity 0.15s ease-out; }
 #bar { right: 6px; display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgb(39 39 42 / 0.94); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12) inset; }

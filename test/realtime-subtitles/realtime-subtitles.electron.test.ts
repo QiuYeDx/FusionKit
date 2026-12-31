@@ -145,6 +145,427 @@ describe.runIf(process.env.FUSIONKIT_REALTIME_E2E === '1')('realtime subtitles (
     for (const file of (await readdir(folder, { withFileTypes: true })).filter(entry => entry.isFile()).map(entry => entry.name)) expect(await readFile(path.join(folder, file), 'utf8')).not.toContain(KEY);
   }, 90_000);
 
+  it('shows the late translation of a long split turn even after the next speaker starts', async () => {
+    const phrases = [
+      '右の扉を開けないでください。次は左に曲がって坂を下ります。',
+      'ここからは近道を使ってゴールを目指しましょう。最後のコインを取ってください。',
+    ];
+    const { root, page } = await open('long-turn', {
+      sentences: [phrases.join(''), 'はい、聞こえます。'], speakers: ['one', 'two'], framesPerSentence: 100,
+      translate: request => {
+        const source = request.messages[0].content;
+        return { text: '译文 ' + source, delayMs: source.includes('右の扉') ? 3400 : 80 };
+      },
+    });
+    await configure(page);
+    await start(page);
+    const subs = await overlay();
+    await cue(page, '最後のコイン').locator(id('realtime-edit-speaker')).waitFor();
+    const state = await page.evaluate(async () => {
+      const result = await window.realtimeSubtitles!.getSnapshot({});
+      if (!result.ok) throw Error('No transcript');
+      return result.value.cues.filter(c => c.status === 'final');
+    });
+    expect(state.length).toBeGreaterThan(1);
+    expect(state.map(c => c.source).join('')).toBe(phrases.join(''));
+    expect(state.every(c => c.estimated && c.speaker?.id === 1)).toBe(true);
+    await subs.waitForFunction(() => [...document.querySelectorAll<HTMLElement>('.unit:not(.leaving,.hidden)')].some(row =>
+      row.querySelector('.target')?.textContent?.includes('右の扉') && row.offsetTop >= 0 && row.offsetHeight > 0
+    ));
+    expect(await subs.evaluate(() => [...document.querySelectorAll<HTMLElement>('.unit:not(.hidden)')].every(row =>
+      row.offsetTop >= 0 && row.offsetTop + row.offsetHeight <= row.parentElement!.clientHeight
+    ))).toBe(true);
+    await subs.screenshot({ path: path.join(root, 'late.png') });
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    expect(media.errors).toEqual([]);
+  }, 75_000);
+
+  it('does not send a transcript until requested and shows supporting lines in AI notes', async () => {
+    const { root, page } = await open('notes', {
+      sentences: ['金曜日に公開します。', '佐藤さんは木曜日にテストをお願いします。'],
+      speakers: ['one', 'two'], framesPerSentence: 6,
+      translate: () => ({ text: JSON.stringify({ items: [
+        { kind: 'decision', text: '周五发布。', refs: [1] },
+        { kind: 'action', text: '完成测试。', refs: [2], owner: '佐藤', due: '木曜日' },
+      ] }) }),
+    });
+    await page.evaluate(address => {
+      const profile = { id: 'notes', name: 'Local test', modelKey: 'notes-model', provider: 'Other',
+        baseUrl: 'http://' + address + '/v1', apiKey: 'only-a-local-fixture', apiFormat: 'chat_completions' };
+      localStorage.setItem('fusionkit-model', JSON.stringify({ version: 6, state: {
+        profiles: [profile], assignment: { agent: null, taskExecution: profile.id },
+      } }));
+    }, service.address);
+    await page.reload(); await waitForApp(page);
+    await configure(page);
+    await page.locator(id('realtime-display-source')).click();
+    await start(page);
+    await cue(page, '佐藤さんは木曜日にテストをお願いします。').waitFor();
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    await page.locator(id('realtime-notes')).click();
+    await page.locator(id('realtime-notes-send')).waitFor();
+    const confirmation = page.locator(id('realtime-notes-dialog'));
+    await confirmation.getByText('金曜日に公開します。', { exact: true }).waitFor();
+    expect(await confirmation.innerText()).toContain(service.address);
+    expect(await confirmation.innerText()).not.toContain('only-a-local-fixture');
+    await settle(page, '[data-testid=realtime-notes-dialog]');
+    await shoot(page, root, 'scope');
+    expect(service.translations).toHaveLength(0);
+    await page.locator(id('realtime-notes-send')).click();
+    const notes = page.locator(id('realtime-notes-result'));
+    await notes.getByText('周五发布。').waitFor();
+    await notes.getByRole('button').last().click();
+    await notes.getByText('佐藤さんは木曜日にテストをお願いします。').waitFor();
+    await settle(page, '[data-testid=realtime-notes-dialog]');
+    await shoot(page, root, 'notes');
+    expect(service.translations).toHaveLength(1);
+    const data = JSON.parse(service.translations[0].messages[1].content);
+    expect(data[1]).toEqual({ line: 2, speaker: 'B', text: '佐藤さんは木曜日にテストをお願いします。' });
+    const file = path.join(root, 'notes.md');
+    await media.app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as unknown as typeof dialog.showSaveDialog; }, file);
+    await page.locator(id('realtime-notes-export')).click();
+    await page.getByRole('menuitem', { name: 'MD', exact: true }).click();
+    await page.locator('[data-sonner-toast]').filter({ hasText: 'notes.md' }).waitFor();
+    expect(await readFile(file, 'utf8')).toContain('周五发布');
+    expect(media.errors).toEqual([]);
+  }, 80_000);
+
+  it('requires mic consent on each start and handles two simultaneous channels independently', async () => {
+    const { root, page } = await open('dual', { sentences: SENTENCES.slice(0, 2) });
+    await configure(page);
+    await page.locator(id('realtime-display-source')).click();
+    await page.locator(id('realtime-audio-both')).click();
+    await page.locator(id('realtime-list-inputs')).click();
+    await page.locator(id('realtime-input')).click();
+    await page.getByRole('option', { name: 'USB Microphone' }).click();
+    await page.locator(id('realtime-start')).click();
+    await page.locator(id('realtime-audio-consent')).filter({ hasText: '麦克风' }).waitFor();
+    await settle(page);
+    await shoot(page, root, 'consent');
+    expect(service.tasks).toHaveLength(0);
+    await page.locator(id('realtime-accept')).click();
+    await page.locator(panel('running')).waitFor();
+    expect(service.tasks).toHaveLength(2);
+    // The fixture settles its first line only after 12 audio frames (1.2 s).
+    await cue(page, SENTENCES[0]).nth(1).waitFor();
+    expect(await cue(page, SENTENCES[0]).count()).toBe(2);
+    const rows = await cue(page, SENTENCES[0]).allInnerTexts();
+    expect(rows.some(text => text.includes('MIC'))).toBe(true);
+    expect(rows.some(text => text.includes('SYS'))).toBe(true);
+    expect(service.translations).toHaveLength(0);
+    await settle(page);
+    await shoot(page, root, 'both');
+    const subs = await overlay();
+    await subs.locator('#mic').waitFor();
+    await subs.screenshot({ path: path.join(root, 'both.png') });
+    await page.locator(id('realtime-pause')).click();
+    await page.locator(panel('paused')).waitFor();
+    await subs.locator('#mic').waitFor({ state: 'hidden' });
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    expect(service.tasks.every(task => task.closed)).toBe(true);
+    await page.locator(id('realtime-start')).click();
+    await page.locator(id('realtime-accept')).waitFor();
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    expect(service.tasks).toHaveLength(2);
+    await page.reload();
+    await waitForApp(page);
+    await page.locator(id('realtime-start')).waitFor();
+    expect(await page.locator(id('realtime-input')).count()).toBe(0);
+    expect(await page.evaluate(() => JSON.stringify(localStorage).includes('mic-test'))).toBe(false);
+    expect(media.errors).toEqual([]);
+  }, 80_000);
+
+  it('uses registered system shortcuts across pages without bypassing consent, then saves and exports after stop', async () => {
+    const { page, root } = await open('shortcut-keys', { sentences: SENTENCES.slice(0, 2), framesPerSentence: 9 });
+    await configure(page);
+    const change = async (enabled: boolean) => page.evaluate(async enabled =>
+      (await window.realtimeSubtitles!.changeShortcut({ kind:'enabled', enabled })).ok, enabled);
+    expect(await change(false)).toBe(true);
+    // Use the callbacks actually registered by the OS. Never synthesize keystrokes into
+    // another program on the developer's desktop.
+    await media.app.evaluate(({globalShortcut}) => {
+      const seen = new Map<string, () => void>();
+      const register = globalShortcut.register.bind(globalShortcut);
+      (globalThis as any).__captionKeys = seen;
+      globalShortcut.register = (key, cb) => {
+        const ok = register(key, cb);
+        if (ok) seen.set(key, cb);
+        return ok;
+      };
+    });
+    const key = (name: string) => 'Ctrl+Alt+Shift+' + name;
+    const press = async (name: string) => {
+      const result = await media.app.evaluate(({globalShortcut}, combo) => {
+        const callback = (globalThis as any).__captionKeys.get(combo);
+        if (!callback || !globalShortcut.isRegistered(combo)) return false;
+        callback();
+        return true;
+      }, key(name));
+      expect(result, 'native registration ' + name).toBe(true);
+    };
+    await page.locator(id('realtime-keys')).click();
+    await page.locator(id('realtime-keys-enabled')).click();
+    await page.locator('[data-testid=realtime-key-start][data-status=active]').waitFor();
+    await settle(page);
+    await shoot(page,root,'keys-defaults');
+    const edit = page.locator(id('realtime-key-start-key'));
+    await edit.click();
+    await page.locator('[data-testid=realtime-key-start][data-status=inactive]').waitFor();
+    await edit.press('Escape');
+    await page.locator('[data-testid=realtime-key-start][data-status=active]').waitFor();
+    expect(await page.locator(id('realtime-keys-dialog')).isVisible()).toBe(true);
+    await edit.click();
+    await page.locator('[data-testid=realtime-key-start][data-status=inactive]').waitFor();
+    await edit.press('Control+Alt+Shift+K');
+    await expect.poll(() => edit.innerText()).toContain('K');
+    await page.locator('[data-testid=realtime-key-start][data-status=active]').waitFor();
+    expect(await media.app.evaluate(({globalShortcut}, combo) => globalShortcut.isRegistered(combo), key('C'))).toBe(false);
+    // Rebind lock for this test only. The user's running app can already own Ctrl+Alt+Shift+L.
+    await page.evaluate(() => window.realtimeSubtitles!.changeShortcut({ kind:'bind', action:'lock', accelerator:'Ctrl+Alt+Shift+Y' }));
+    await edit.scrollIntoViewIfNeeded();
+    await settle(page);
+    await shoot(page,root,'keys');
+    await page.keyboard.press('Escape');
+    await page.locator(id('realtime-keys-dialog')).waitFor({state:'detached'});
+    await openRoute(page,'/tools');
+    await press('K');
+    await page.locator(id('realtime-accept')).waitFor();
+    expect(service.tasks.length).toBe(0);
+    const quick = page.locator(id('realtime-allow-quick'));
+    expect(await quick.getAttribute('aria-checked')).toBe('false');
+    await quick.click();
+    await page.locator(id('realtime-accept')).click();
+    await page.locator(panel('running')).waitFor();
+    await cue(page,SENTENCES[0]).filter({hasText:'大家晚上好'}).waitFor();
+    const sub = await overlay();
+    await press('Y');
+    await sub.locator('body[data-locked=true]').waitFor();
+    await press('H');
+    await expect.poll(() => page.locator(id('realtime-window-toggle')).getAttribute('aria-pressed')).toBe('false');
+    await press('Space');
+    await page.locator(panel('paused')).waitFor();
+    const frames = service.frames();
+    await page.waitForTimeout(780);
+    expect(service.frames()).toBe(frames);
+    await press('Space');
+    await page.locator(panel('running')).waitFor();
+    await press('X');
+    await page.locator(panel('idle')).waitFor();
+    await openRoute(page,'/tools');
+    await press('D');
+    await expect.poll(async () => {
+      const records = await page.evaluate(() => window.realtimeSubtitles!.listRecords({}));
+      return records.ok && records.value.entries.length;
+    }).toBe(1);
+    await press('E');
+    await page.locator(id('realtime-export-srt')).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('[role=menu]').waitFor({ state:'detached' });
+    await press('K');
+    await page.getByText('开始新的一场？').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('[role=dialog]').waitFor({state:'detached'});
+    expect(service.tasks.length).toBe(2);
+    await page.evaluate(() => window.realtimeSubtitles!.clear({}));
+    await page.locator(id('realtime-audio-microphone')).click();
+    await page.waitForTimeout(680);
+    await press('K');
+    await page.locator(id('realtime-audio-consent')).filter({hasText:'麦克风'}).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator(id('realtime-accept')).waitFor({state:'detached'});
+    expect(service.tasks.length).toBe(2);
+    await page.locator(id('realtime-audio-system')).click();
+    await openRoute(page,'/tools');
+    await page.waitForTimeout(680);
+    await press('K');
+    await page.locator('[data-testid=titlebar-realtime][data-phase=running]').waitFor();
+    expect(service.tasks.length).toBe(3);
+    await press('X');
+    await page.locator('[data-testid=titlebar-realtime]').waitFor({ state:'detached' });
+    expect(await change(false)).toBe(true);
+    expect(await media.app.evaluate(({globalShortcut}, combo) => globalShortcut.isRegistered(combo),key('K'))).toBe(false);
+    expect(media.errors).toEqual([]);
+  }, 105_000);
+
+  it('opts in explicitly, reopens an encrypted transcript and writes real document files', async () => {
+    const { root, page } = await open('history', { speakers: ['me', 'guest'], sentences: SENTENCES.slice(0, 2) });
+    await configure(page);
+    await page.locator(id('realtime-start')).click();
+    const check = page.locator(id('realtime-remember'));
+    expect(await check.getAttribute('aria-checked')).toBe('false');
+    await check.click();
+    await page.locator(id('realtime-accept')).click();
+    await page.locator(panel('running')).waitFor();
+    await cue(page, SENTENCES[1]).filter({ hasText: '今天继续玩' }).waitFor();
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    await page.getByText('已保存到本地记录').waitFor();
+    const folder = path.join(root, 'profile', 'realtime-subtitles', 'history');
+    const files = (await readdir(folder)).filter(name => name.endsWith('.fktr'));
+    expect(files).toHaveLength(1);
+    const data = await readFile(path.join(folder, files[0]));
+    expect(data.includes(Buffer.from(KEY))).toBe(false);
+    expect(data.includes(Buffer.from(SENTENCES[0]))).toBe(false);
+    await media.close();
+    const sent = service.frames(), asked = service.translations.length;
+    media = await launchMediaApp({ run: root, size: { width: 960, height: 710 } });
+    const again = media.page;
+    await setAppearance(again, { theme: 'light', language: 'zh', route: ROUTE });
+    await again.locator(id('realtime-history')).click();
+    await again.locator(id('realtime-read-record')).click();
+    const list = again.locator(id('realtime-record-lines'));
+    await list.getByText(SENTENCES[0]).waitFor();
+    expect(await list.innerText()).toContain('今天继续玩');
+    await settle(again, '[data-testid=realtime-records]');
+    await expect.poll(() => again.locator('[data-testid=realtime-records]').evaluate(node =>
+      node.getBoundingClientRect().bottom >= node.querySelector('[data-testid=realtime-record-lines]')!.getBoundingClientRect().bottom
+    )).toBe(true);
+    await shoot(again, root, 'read');
+    await again.locator(id('realtime-speaker-filter')).click();
+    await again.getByRole('option', { name: 'B', exact: true }).click();
+    await list.getByText(SENTENCES[0]).waitFor({ state: 'hidden' });
+    expect(await list.innerText()).toContain('今天继续玩');
+    // The file represents the whole record even while returning to one person's words.
+    for (const format of ['md', 'txt', 'docx', 'pdf', 'srt', 'vtt']) {
+      const file = path.join(root, 'transcript.' + format);
+      await media.app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as unknown as typeof dialog.showSaveDialog; }, file);
+      await again.locator(id('record-export')).click();
+      if (format === 'md') { await settle(again); await shoot(again, root, 'export'); }
+      await again.locator(id('record-export-' + format)).click();
+      await again.locator('[data-sonner-toast]').filter({ hasText: 'transcript.' + format }).first().waitFor();
+      await again.locator('[role=menu]').waitFor({ state: 'detached' });
+      const bytes = await readFile(file);
+      if (format === 'pdf') expect(bytes.subarray(0, 4).toString()).toBe('%PDF');
+      else if (format === 'docx') expect(bytes.subarray(0, 2).toString()).toBe('PK');
+      else expect(bytes.toString()).toContain('大家晚上好');
+    }
+    expect(service.frames()).toBe(sent);
+    expect(service.translations).toHaveLength(asked);
+    await again.getByRole('button', { name: '返回记录列表' }).click();
+    await again.locator(id('realtime-delete-record')).click();
+    await again.getByRole('dialog').last().locator('button').last().click();
+    await again.getByText('还没有保存过记录').waitFor();
+    expect((await readdir(folder)).filter(name => name.endsWith('.fktr'))).toHaveLength(0);
+    expect(media.errors).toEqual([]);
+  }, 120_000);
+
+  it('keeps speaker labels consistent between the window, a correction, search and export', async () => {
+    const { root, page } = await open('people', { speakers: ['first', 'next', 'first'], sentences: SENTENCES.slice(0, 3), framesPerSentence: 16 });
+    await configure(page);
+    await start(page);
+    const subs = await overlay();
+    await subs.locator('[data-speaker="B"]').first().waitFor();
+    expect(service.tasks[0].start.payload.parameters.speaker_diarization_enabled).toBe(true);
+    await page.locator('[data-testid=realtime-speaker-status][data-state=active]').waitFor();
+    await cue(page, SENTENCES[2]).filter({ hasText: '是 Boss 房吗' }).waitFor();
+    await subs.waitForTimeout(500);
+    await subs.screenshot({ path: path.join(root, 'people.png') });
+    await settle(page);
+    await shoot(page, root, 'people');
+    await cue(page, SENTENCES[0]).locator(id('realtime-edit-speaker')).click();
+    await page.locator(id('realtime-speaker-name')).fill('小林');
+    await settle(page);
+    await shoot(page, root, 'edit');
+    await page.locator(id('realtime-speaker-save')).click();
+    await cue(page, SENTENCES[2]).getByText('小林').waitFor();
+    await subs.locator('[data-speaker="小林"]').first().waitFor();
+    await page.locator(id('realtime-mark-color')).click();
+    await subs.locator('[data-marker=color]').first().waitFor();
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    await page.locator(id('realtime-search')).fill('小林');
+    await expect.poll(() => page.locator(id('realtime-cue')).count()).toBe(2);
+    await page.locator(id('realtime-search')).fill('');
+    await page.locator(id('realtime-speaker-filter')).click();
+    await page.getByRole('option', { name: 'B', exact: true }).click();
+    await expect.poll(() => page.locator(id('realtime-cue')).count()).toBe(1);
+    expect(await page.locator(id('realtime-cue')).textContent()).toContain(SENTENCES[1]);
+    await page.locator(id('realtime-speaker-filter')).click();
+    await page.getByRole('option', { name: '全部说话人' }).click();
+    const file = path.join(root, 'turns.srt');
+    await media.app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = (async () => ({ canceled: false, filePath })) as unknown as typeof dialog.showSaveDialog; }, file);
+    await page.locator(id('realtime-export')).click();
+    await page.locator(id('realtime-export-srt')).click();
+    await page.locator('[data-sonner-toast]').filter({ hasText: 'turns.srt' }).waitFor();
+    const saved = await readFile(file, 'utf8');
+    expect(saved).toContain('[小林] ' + SENTENCES[0]);
+    expect(saved).toContain('[B] ' + SENTENCES[1]);
+    expect(saved).not.toContain('first');
+    expect(media.errors).toEqual([]);
+  }, 70_000);
+
+  it('renders two overlapping speakers in the same mix without inventing labels for a later unknown turn', async () => {
+    const sentences = ['待って、右から来るよ！', 'こっちに任せて！', '次はどっち？'];
+    const translations = ['等等，右边有人过来！', '这边交给我！', '接下来往哪走？'];
+    const { root, page } = await open('overlap', {
+      speakers: ['0', '1'], framesPerSentence: 24, sentences, overlapMs: 1200, finalsOnly: true,
+      translate: request => ({ text: translations[sentences.indexOf(request.messages[0].content)] }),
+    });
+    await configure(page);
+    await start(page);
+    const subs = await overlay();
+    await cue(page, sentences[1]).filter({ hasText: translations[1] }).waitFor();
+    const rows = subs.locator('.unit:not(.leaving,.hidden) [data-speaker]');
+    await expect.poll(() => rows.count()).toBe(2);
+    const tags = await rows.evaluateAll(nodes => nodes.map(node => ({
+      name: node.getAttribute('data-speaker'), color: getComputedStyle(node, '::before').color,
+      y: node.getBoundingClientRect().y,
+    })));
+    expect(tags.map(t => t.name)).toEqual(['A', 'B']);
+    expect(tags[0].color).not.toBe(tags[1].color);
+    expect(tags[0].y).toBeLessThan(tags[1].y);
+    await subs.screenshot({ path: path.join(root, 'overlap.png') });
+    await cue(page, sentences[2]).filter({ hasText: translations[2] }).waitFor();
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    const result = await page.evaluate(() => window.realtimeSubtitles!.getSnapshot({}));
+    if (!result.ok) throw new Error('No transcript');
+    const { cues } = result.value;
+    expect(cues[0].endMs! - cues[1].beginMs).toBe(1200);
+    expect(cues.map(c => c.speaker?.id)).toEqual([1, 2, undefined]);
+    expect(cues.map(c => c.translation?.text)).toEqual(translations);
+    expect(media.errors).toEqual([]);
+  }, 75_000);
+
+  it('keeps ordinary source-only speech available without the invitation', async () => {
+    const { page } = await open('fall-back', { refuseSpeakers: true });
+    await configure(page);
+    await page.locator(id('realtime-display-source')).click();
+    await start(page);
+    await cue(page, SENTENCES[0]).waitFor();
+    await page.locator('[data-testid=realtime-speaker-status][data-state=unavailable]').waitFor();
+    expect(service.tasks).toHaveLength(2);
+    expect(service.tasks[0].frames).toBe(0);
+    expect(service.tasks[1].start.payload.parameters).not.toHaveProperty('speaker_diarization_enabled');
+    expect(service.translations).toHaveLength(0);
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    expect(media.errors).toEqual([]);
+  }, 60_000);
+
+  it('opts into live drafts in both views and replaces them with the final translation', async () => {
+    const { page } = await open('drafts', { framesPerSentence: 24 });
+    await configure(page);
+    await page.locator(id('realtime-pretranslate')).click();
+    await page.reload();
+    await waitForApp(page);
+    await start(page);
+    const subs = await overlay();
+    await page.locator(id('realtime-draft')).first().waitFor();
+    await subs.locator('.main.draft').first().waitFor();
+    const first = cue(page, SENTENCES[0]).filter({ hasText: '大家晚上好。' });
+    await first.waitFor();
+    expect(await first.locator(id('realtime-draft')).count()).toBe(0);
+    await subs.locator('.main.target:not(.draft)').filter({ hasText: '大家晚上好。' }).waitFor();
+    await page.locator(id('realtime-stop')).click();
+    await page.locator(panel('idle')).waitFor();
+    expect(await page.locator(id('realtime-draft')).count()).toBe(0);
+    expect(media.errors).toEqual([]);
+  }, 60_000);
+
   it('pauses, reconnects, switches what it shows, and locks the window', async () => {
     const { root, page } = await open('control');
     await configure(page);

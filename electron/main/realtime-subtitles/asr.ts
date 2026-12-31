@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { TimedWord } from '../../../src/realtime-subtitles/segments';
 import { ASR_MODEL, type Region } from '../../../src/realtime-subtitles/pricing';
 import type { SentenceSilence } from '../../../src/realtime-subtitles/contract';
 import type { SpeechLanguage } from '../../../src/realtime-subtitles/languages';
@@ -23,15 +24,16 @@ export function serviceUrls(region: Region, workspaceId: string): ServiceUrls {
   return { speech: `wss://${host}/api-ws/v1/inference`, translation: `https://${host}/compatible-mode/v1/chat/completions` };
 }
 
-export interface SpeechSettings { language: SpeechLanguage; sentenceSilence: SentenceSilence; hotwords: Record<string, number> }
-export function runTask(taskId: string, { language, sentenceSilence, hotwords }: SpeechSettings) {
+export interface SpeechSettings { diarization?: boolean; language: SpeechLanguage; sentenceSilence: SentenceSilence; hotwords: Record<string, number> }
+export function runTask(taskId: string, { language, sentenceSilence, hotwords, diarization }: SpeechSettings) {
   return {
     header: { action: 'run-task', task_id: taskId, streaming: 'duplex' },
     payload: {
       task_group: 'audio', task: 'asr', function: 'recognition', model: ASR_MODEL,
       parameters: {
         format: 'pcm', sample_rate: SPEECH_RATE, ...(language === 'auto' ? {} : { language_hints: [language] }),
-        intermediate_result_enabled: true, heartbeat: true, max_sentence_silence: sentenceSilence, multi_threshold_mode_enabled: true,
+        intermediate_result_enabled: true, heartbeat: true, max_sentence_silence: sentenceSilence,
+        ...(diarization ? { speaker_diarization_enabled: true } : {}),
         ...(Object.keys(hotwords).length ? { vocabulary: hotwords } : {}),
       },
       input: {},
@@ -40,7 +42,7 @@ export function runTask(taskId: string, { language, sentenceSilence, hotwords }:
 }
 
 /** Times are the task's own, ms from its first sound. */
-export interface SpeechResult { sentence: number; beginMs: number | null; endMs: number | null; text: string; final: boolean; language: string | null }
+export interface SpeechResult { words?: TimedWord[]; speakerId?: string; sentence: number; beginMs: number | null; endMs: number | null; text: string; final: boolean; language: string | null }
 export interface SpeechMessage { event: 'started' | 'results' | 'finished' | 'failed'; results: SpeechResult[]; billedSeconds: number | null; failure: ServiceFailure | null; providerCode: string }
 
 const record = (value: unknown): Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -67,7 +69,21 @@ export function readMessage(raw: string, taskId: string): SpeechMessage | null {
   if (sentence.heartbeat !== true && Number.isSafeInteger(number) && (number as number) > 0) {
     const begin = time(sentence.begin_time), end = time(sentence.end_time), language = text(sentence.language, 20);
     const final = sentence.sentence_end === true;
-    message.results.push({ sentence: number as number, beginMs: begin, endMs: end !== null && begin !== null && end < begin ? null : end, text: text(sentence.text), final, language: language && language !== 'unknown' ? language : null });
+    // The service documents a session-scoped string at sentence end; 0 is a valid first speaker.
+    const rawId = sentence.speaker_id;
+    const speakerId = typeof rawId === 'string' ? rawId.trim() : typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0 ? String(rawId) : '';
+    const identified = final && /^[a-z0-9][a-z0-9_.:-]{0,63}$/i.test(speakerId) && !/^(?:unknown|null|none|undefined)$/i.test(speakerId);
+    let words: TimedWord[] | undefined;
+    if (final && Array.isArray(sentence.words) && sentence.words.length && sentence.words.length <= 4000) {
+      const timed: TimedWord[] = [];
+      for (const word of sentence.words) {
+        const item = record(word), beginMs = time(item.begin_time), endMs = time(item.end_time);
+        if (beginMs === null || endMs === null || typeof item.text !== 'string' || item.text.length > 256) break;
+        timed.push({ text: item.text, beginMs, endMs });
+      }
+      if (timed.length === sentence.words.length) words = timed;
+    }
+    message.results.push({ ...(words ? { words } : {}), ...(identified ? { speakerId } : {}), sentence: number as number, beginMs: begin, endMs: end !== null && begin !== null && end < begin ? null : end, text: text(sentence.text), final, language: language && language !== 'unknown' ? language : null });
     // The beginning of the next sentence comes with the end of this one: a preview, nothing more.
     const stash = record(sentence.stash);
     if (Number.isSafeInteger(stash.sentence_id) && (stash.sentence_id as number) > (number as number) && text(stash.text)) {
@@ -92,7 +108,7 @@ export interface SpeechTaskHandlers {
 export interface SpeechTask {
   /** Resolves when the service takes sound; rejects with a `SpeechError`. */
   start(): Promise<void>;
-  send(frame: Buffer): void;
+  send(frame: Buffer, input?: Buffer): void;
   readonly buffered: number;
   /** No more sound: resolves when the last results are in, or after a while without them. */
   finish(): Promise<void>;

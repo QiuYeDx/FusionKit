@@ -77,7 +77,7 @@ export function ConnectionDialog({ open, onOpenChange, status, controller }: { o
       </div>
       <DialogFooter>
         {saved && <Button type="button" variant="ghost" className="sm:mr-auto" data-testid="realtime-forget" disabled={working !== null || status.phase !== "idle"} onClick={() => void run("save", async () => { await controller.call("forgetKey", { region }); })}>{t("connection.forget")}</Button>}
-        <Button type="button" variant="outline" data-testid="realtime-test" title={t("connection.test_hint")} disabled={!usable || working !== null || status.phase !== "idle"}
+        <Button type="button" variant="outline" data-testid="realtime-test" title={t(model ? "connection.test_hint" : "connection.test_asr")} disabled={!usable || working !== null || status.phase !== "idle"}
           onClick={() => void run("test", async () => { await save(); setResult(await controller.call("testConnection", { region, model })); })}>{t("connection.test")}</Button>
         <Button type="button" data-testid="realtime-save" disabled={!usable || working !== null} onClick={() => void run("save", async () => { await save(); onOpenChange(false); })}>{t("common:action.save")}</Button>
       </DialogFooter>

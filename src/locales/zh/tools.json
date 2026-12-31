@@ -41,7 +41,7 @@
     "audio_recorder": "录制系统声音或输入设备，也可同时录制，保存混音和独立原轨。",
     "screen_recorder": "录制屏幕、窗口或框选区域，可带系统声音和麦克风，录完直接裁剪或转写。",
     "subtitle_studio": "本地转写音视频、AI 翻译字幕，批量导出双语文件",
-    "realtime_subtitles": "看直播和视频时，把系统声音实时识别并翻译成桌面字幕"
+    "realtime_subtitles": "实时转写系统声音或麦克风，显示桌面字幕，按需翻译和保存"
   },
   "chips": {
     "video_trimmer": "关键帧 · 按文字选段",
