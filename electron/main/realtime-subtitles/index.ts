@@ -91,7 +91,12 @@ export function registerRealtimeSubtitles(options: RegisterRealtimeSubtitlesOpti
     press: action => {
       const { phase } = service.status();
       const work = action === 'stop' ? service.stop() : phase === 'paused' ? service.resume(service.status().session!.limits) : service.pause();
-      work.catch(error => log(`The button ${action} came too late.`, error));
+      work.catch(error => {
+        // The limits are raised in the application's own window, which also says so.
+        const window = getWindow();
+        if (error instanceof RealtimeError && ['budget_reached', 'duration_reached'].includes(error.code) && window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); }
+        else log(`The button ${action} came too late.`, error);
+      });
     },
   });
 
