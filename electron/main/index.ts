@@ -590,7 +590,9 @@ app.whenReady().then(async () => {
   // The Windows build ships the VC++ redistributable in resources/vc-redist; from source there is none.
   setupSystemSetupIPC({ resourcesPath: app.isPackaged ? process.resourcesPath : undefined });
 
-  app.on("activate", showMainWindow);
+  app.on("activate", () => {
+    showMainWindow();
+  });
 });
 
 // While the subtitle window is open macOS counts a window as visible, and leaves a minimized or hidden one where it is.
